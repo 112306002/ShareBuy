@@ -93,6 +93,19 @@ FINANCE_ADMIN_ROLES = {'super_admin', 'finance'}
 # 撥款（廠商貨款月結、KOC 分潤撥款）同樣由 finance / super_admin 處理，
 # 但每次確認撥款都必須完成電子簽核（見 api/payout_signature.py）。
 
+# KOC / 廠商的核准、退回只有 super_admin / reviewer 能做（finance 不負責審核）。
+REVIEW_ADMIN_ROLES = {'super_admin', 'reviewer'}
+
+
+def reject_unless_review_admin(admin_obj):
+    """審核類 API 已經自己取到 admin_obj 時用；角色不對回傳 403 Response，通過回傳 None。"""
+    if normalize_admin_role(admin_obj.role) in REVIEW_ADMIN_ROLES:
+        return None
+    return Response({
+        'success': False,
+        'err': f'此帳號角色「{admin_obj.role}」無權限執行此操作'
+    }, status=status.HTTP_403_FORBIDDEN)
+
 
 def normalize_admin_role(value):
     """把 Super Admin / super admin / super_admin 統一成 super_admin。"""
@@ -3484,6 +3497,10 @@ def admin_vendor_audit(request):
             "err": "Admin not found"
         }, status=status.HTTP_404_NOT_FOUND)
 
+    role_err = reject_unless_review_admin(admin_obj)
+    if role_err:
+        return role_err
+
     try:
         vendor = Vendor.objects.get(vendor_id=vendor_id)
     except Vendor.DoesNotExist:
@@ -3561,6 +3578,10 @@ def admin_vendor_review(request):
             "success": False,
             "err": "Admin not found"
         }, status=status.HTTP_404_NOT_FOUND)
+
+    role_err = reject_unless_review_admin(admin_obj)
+    if role_err:
+        return role_err
 
     try:
         vendor = Vendor.objects.get(vendor_id=vendor_id)
@@ -3948,6 +3969,10 @@ def koc_approve(request):
             "err": "找不到對應的管理員"
         }, status=http_status.HTTP_404_NOT_FOUND)
 
+    role_err = reject_unless_review_admin(admin)
+    if role_err:
+        return role_err
+
     try:
         koc = KOC.objects.select_related('user').get(pk=data['koc_id'])
     except KOC.DoesNotExist:
@@ -4014,6 +4039,10 @@ def koc_reject(request):
             "success": False,
             "err": "找不到對應的管理員"
         }, status=http_status.HTTP_404_NOT_FOUND)
+
+    role_err = reject_unless_review_admin(admin)
+    if role_err:
+        return role_err
 
     try:
         koc = KOC.objects.select_related('user').get(pk=data['koc_id'])

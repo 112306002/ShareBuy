@@ -48,7 +48,7 @@ export default function AdminKOCPending() {
     try {
       const res = await approveKOC({
         koc_id: koc.koc_id,
-        admin_id: parseInt(localStorage.getItem('admin_id')) || 1,
+        admin_id: Number(localStorage.getItem('admin_id')),
       });
       if (res.data.success) {
         setPendingList((prev) =>
@@ -82,7 +82,7 @@ export default function AdminKOCPending() {
   const handleReject = async () => {
     if (!rejectTarget) return;
 
-    const adminId = Number(localStorage.getItem('admin_id')) || 1;
+    const adminId = Number(localStorage.getItem('admin_id'));
 
     setActioningId(rejectTarget.koc_id);
 
