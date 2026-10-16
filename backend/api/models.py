@@ -2161,7 +2161,7 @@ class AdminAuditLogs(models.Model):
 
 class PayoutSignature(models.Model):
     """
-    金流管理員（treasurer）確認撥款時留下的電子簽核紀錄。
+    財務管理員（finance / super_admin）確認撥款時留下的電子簽核紀錄。
 
     比照電子簽章的做法，一筆簽核同時保存：
     - 簽署人身分快照（姓名／信箱／角色），之後管理員改名或被刪除也查得到當時是誰簽的

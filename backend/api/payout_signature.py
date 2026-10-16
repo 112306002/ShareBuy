@@ -1,7 +1,7 @@
 """
 撥款電子簽核（PayoutSignature）的共用邏輯。
 
-流程：金流管理員在前端按「確認已匯款／匯款失敗」→ 跳出簽核視窗，重新輸入密碼、
+流程：財務管理員在前端按「確認已匯款／匯款失敗」→ 跳出簽核視窗，重新輸入密碼、
 勾選聲明、在手寫板簽名 → 前端把 Password / Signature_image / Agree 跟原本的撥款
 參數一起送到確認撥款 API → API 先呼叫 validate_signature_request 驗證，通過後在
 同一個 transaction 裡更新撥款狀態並呼叫 create_payout_signature 留下紀錄。
@@ -39,7 +39,7 @@ PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
 
 PAYOUT_TYPE_LABELS = dict(PayoutSignature.PAYOUT_TYPE_CHOICES)
 SIGNER_ROLE_LABELS = {
-    'treasurer': '金流管理員',
+    'finance': '財務管理員',
     'super_admin': '超級管理員',
 }
 ACTION_LABELS = {
