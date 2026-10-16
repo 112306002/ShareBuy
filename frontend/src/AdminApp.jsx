@@ -92,6 +92,7 @@ export default function AdminApp() {
     localStorage.removeItem('admin_token');
     localStorage.removeItem('admin_email');
     localStorage.removeItem('admin_role');
+    localStorage.removeItem('admin_name');
     // admin_id 也要清，不然換帳號登入前殘留的會是上一位管理員的 id
     localStorage.removeItem('admin_id');
     navigate('/admin-login');
@@ -101,16 +102,16 @@ export default function AdminApp() {
 
   // 根據角色定義左側選單與允許的路由
   const allMenuItems = [
-    { id: 'overview', label: '平台總覽', icon: <LayoutDashboard size={20} />, path: '/admin', roles: ['super_admin', 'finance', 'reviewer'] },
+    { id: 'overview', label: '平台總覽', icon: <LayoutDashboard size={20} />, path: '/admin', roles: ['super_admin', 'finance', 'treasurer', 'reviewer'] },
     { id: 'vendors', label: '廠商管理', icon: <Store size={20} />, path: '/admin/vendors', roles: ['super_admin', 'reviewer', 'finance'] },
     { id: 'koc', label: 'KOC 管理', icon: <UserCheck size={20} />, path: '/admin/koc', roles: ['super_admin', 'reviewer', 'finance'] },
     { id: 'consumers', label: '一般使用者', icon: <Users size={20} />, path: '/admin/consumers', roles: ['super_admin', 'reviewer'] },
     { id: 'missions', label: '任務與活動追蹤', icon: <ClipboardList size={20} />, path: '/admin/missions', roles: ['super_admin', 'reviewer'] },
-    { id: 'finance', label: '訂單與財務', icon: <CreditCard size={20} />, path: '/admin/finance', roles: ['super_admin', 'finance'] },
+    { id: 'finance', label: '訂單與財務', icon: <CreditCard size={20} />, path: '/admin/finance', roles: ['super_admin', 'finance', 'treasurer'] },
     { id: 'taxForms', label: '勞報單審核', icon: <FileText size={20} />, path: '/admin/tax-forms', roles: ['super_admin', 'finance'] },
     { id: 'support', label: '客服聊天室', icon: <Headset size={20} />, path: '/admin/support', roles: ['super_admin', 'reviewer', 'finance'] },
-    { id: 'logs', label: '操作紀錄', icon: <History size={20} />, path: '/admin/logs', roles: ['super_admin', 'reviewer', 'finance'] },
-    { id: 'security', label: '登入與安全性', icon: <ShieldCheck size={20} />, path: '/admin/security', roles: ['super_admin', 'reviewer', 'finance'] },
+    { id: 'logs', label: '操作紀錄', icon: <History size={20} />, path: '/admin/logs', roles: ['super_admin', 'reviewer', 'finance', 'treasurer'] },
+    { id: 'security', label: '登入與安全性', icon: <ShieldCheck size={20} />, path: '/admin/security', roles: ['super_admin', 'reviewer', 'finance', 'treasurer'] },
   ];
 
   const allowedMenuItems = allMenuItems.filter(item => item.roles.includes(adminRole));
@@ -257,7 +258,7 @@ export default function AdminApp() {
         <div className="p-4 sm:p-6 md:p-10 flex-1 overflow-x-hidden">
           <Routes>
             <Route path="/" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'finance', 'reviewer']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'finance', 'treasurer', 'reviewer']} adminRole={adminRole}>
                 <AdminOverview currentRole={adminRole} />
               </ProtectedRoute>
             } />
@@ -308,8 +309,8 @@ export default function AdminApp() {
             } />
 
             <Route path="/finance" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'finance']} adminRole={adminRole}>
-                <AdminFinance />
+              <ProtectedRoute allowedRoles={['super_admin', 'finance', 'treasurer']} adminRole={adminRole}>
+                <AdminFinance currentRole={adminRole} />
               </ProtectedRoute>
             } />
 
@@ -326,13 +327,13 @@ export default function AdminApp() {
             } />
 
             <Route path="/logs" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance', 'treasurer']} adminRole={adminRole}>
                 <AdminLogs />
               </ProtectedRoute>
             } />
 
             <Route path="/security" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance', 'treasurer']} adminRole={adminRole}>
                 <AdminSecurity onLogout={handleLogout} />
               </ProtectedRoute>
             } />

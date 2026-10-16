@@ -35,3 +35,27 @@ def upload_image_to_r2(file_obj, original_filename):
         # 沒有設定自訂網域時，用 R2 的預設公開路徑（需要先在 Cloudflare 開啟 public access）
         account_id = os.getenv('R2_ACCOUNT_ID')
         return f"https://{bucket_name}.{account_id}.r2.dev/{key}"
+
+def _private_bucket_name():
+    # 敏感檔案（例如撥款簽名圖）建議放在沒開 public access 的獨立 bucket；
+    # 沒設定 R2_PRIVATE_BUCKET_NAME 時退回共用的 R2_BUCKET_NAME。
+    return os.getenv('R2_PRIVATE_BUCKET_NAME') or os.getenv('R2_BUCKET_NAME')
+
+
+def upload_private_bytes(data, key, content_type):
+    """
+    上傳敏感檔案到 R2，只回傳 object key，不組公開網址；
+    讀取一律透過 download_private_bytes 由後端代為取回。
+    """
+    get_r2_client().put_object(
+        Bucket=_private_bucket_name(),
+        Key=key,
+        Body=data,
+        ContentType=content_type,
+    )
+    return key
+
+
+def download_private_bytes(key):
+    response = get_r2_client().get_object(Bucket=_private_bucket_name(), Key=key)
+    return response['Body'].read()

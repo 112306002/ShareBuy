@@ -183,6 +183,16 @@ export const confirmAdminKocPayout = (data) => {
   return api.post('/platform/koc/payout/confirm', data)
 }
 
+// 撥款電子簽核紀錄列表（不含簽名圖）
+export const getPayoutSignatures = (params = {}) => {
+  return api.get('/platform/payout-signatures', { params })
+}
+
+// 單筆撥款電子簽核紀錄（含簽名圖與 hash 驗證結果）
+export const getPayoutSignatureDetail = (params = {}) => {
+  return api.get('/platform/payout-signatures/detail', { params })
+}
+
 // KOC 銀行批次轉帳 CSV
 export const exportKocPayoutTransfers = (params = {}) => {
   return api.get('/platform/payouts/export', {

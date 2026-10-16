@@ -164,6 +164,8 @@ export default function AdminLogin() {
       localStorage.setItem('admin_email', data.Email);
       localStorage.setItem('admin_id', String(data.Admin_id));
       localStorage.setItem('admin_role', data.Role);
+      // 撥款電子簽核視窗的簽署聲明會帶出管理員姓名
+      localStorage.setItem('admin_name', data.Name || '');
 
       navigate('/admin');
     } catch (err) {
