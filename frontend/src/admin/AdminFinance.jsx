@@ -13,6 +13,7 @@ import {
   Loader2,
   RefreshCw,
   ReceiptText,
+  ShieldCheck,
   XCircle,
 } from 'lucide-react'
 
@@ -31,8 +32,12 @@ import {
   getAdminKocPayouts,
   confirmAdminKocPayout,
   exportKocPayoutTransfers,
+  getPayoutSignatures,
+  getPayoutSignatureDetail,
 } from '../api/platform'
 import { getErrorMessage } from '../errorMessage'
+import PayoutSignatureModal from './PayoutSignatureModal'
+import { buildStatement } from './payoutSignatureStatement'
 
 
 // ======================================================
@@ -328,9 +333,31 @@ function ActionButton({
 // 主頁
 // ======================================================
 
-export default function AdminFinance() {
+export default function AdminFinance({ currentRole }) {
   const adminId =
     localStorage.getItem('admin_id')
+
+  // 確認撥款只有金流管理員與超級管理員能做（且要電子簽核，跟後端
+  // PAYOUT_ADMIN_ROLES 一致）；產生月結單、確認服務費收款則是 finance /
+  // super_admin 的工作，金流管理員只看不改。
+  const canSignPayout =
+    currentRole === 'treasurer' ||
+    currentRole === 'super_admin'
+
+  const canManageFinance =
+    currentRole === 'super_admin' ||
+    currentRole === 'finance'
+
+  // 電子簽核視窗：{ title, summary, statement, action, showReference, submit }
+  const [signRequest, setSignRequest] =
+    useState(null)
+
+  // 簽核紀錄
+  const [signatures, setSignatures] =
+    useState([])
+
+  const [signatureDetail, setSignatureDetail] =
+    useState(null)
 
   const [activeTab, setActiveTab] =
     useState('goods')
@@ -407,6 +434,7 @@ export default function AdminFinance() {
           settlementRes,
           kocRes,
           invoiceRes,
+          signatureRes,
         ] = await Promise.all([
           getMonthlyPayoutReadyVendors({
             Admin_id: adminId,
@@ -432,6 +460,10 @@ export default function AdminFinance() {
           }),
 
           getVendorSettlementInvoices({
+            Admin_id: adminId,
+          }),
+
+          getPayoutSignatures({
             Admin_id: adminId,
           }),
         ])
@@ -462,6 +494,10 @@ export default function AdminFinance() {
 
         setInvoices(
           invoiceRes.data?.invoices || []
+        )
+
+        setSignatures(
+          signatureRes.data?.signatures || []
         )
       } catch (err) {
         console.error(
@@ -735,7 +771,7 @@ export default function AdminFinance() {
 
 
   const handleConfirmGoodsBatch =
-    async (batch, newStatus) => {
+    (batch, newStatus) => {
       const batchId =
         batch.Batch_id
 
@@ -748,58 +784,50 @@ export default function AdminFinance() {
       const success =
         newStatus === 'completed'
 
-      const message = success
-        ? `確定已將 ${money(
-            amount
-          )} 匯給 ${vendorName} 嗎？`
-        : `確定要將 ${vendorName} 的這期貨款標記為撥款失敗嗎？`
+      setSignRequest({
+        title: success
+          ? '簽核：確認廠商貨款已匯出'
+          : '簽核：廠商貨款匯款失敗',
+        action: newStatus,
+        showReference: success,
+        summary: [
+          { label: '月結單號', value: `#${batchId}` },
+          { label: '收款廠商', value: vendorName },
+          {
+            label: '收款帳戶',
+            value: [
+              batch.Bank_code,
+              batch.Bank_account_last4 && `末四碼 ${batch.Bank_account_last4}`,
+              batch.Bank_account_name,
+            ].filter(Boolean).join('／'),
+          },
+          { label: '金額', value: money(amount) },
+        ],
+        statement: buildStatement({
+          typeLabel: '廠商貨款月結',
+          refId: batchId,
+          payeeName: vendorName,
+          amount,
+          action: newStatus,
+        }),
+        submit: async (signature) => {
+          const res =
+            await confirmVendorPayoutBatch({
+              Admin_id: adminId,
+              batch_id: batchId,
+              status: newStatus,
+              transaction_reference:
+                signature.reference,
+              Password: signature.Password,
+              Agree: signature.Agree,
+              Signature_image: signature.Signature_image,
+            })
 
-      if (!window.confirm(message)) {
-        return
-      }
-
-      let reference = ''
-
-      if (success) {
-        reference =
-          window.prompt(
-            '可輸入銀行交易編號／匯款備註（可留空）',
-            ''
-          ) || ''
-      }
-
-      const key =
-        `goods-confirm-${batchId}`
-
-      setProcessingKey(key)
-
-      try {
-        const res =
-          await confirmVendorPayoutBatch({
-            Admin_id: adminId,
-            batch_id: batchId,
-            status: newStatus,
-            transaction_reference:
-              reference,
-          })
-
-        if (
-          res.data?.success === false
-        ) {
-          throw new Error(
-            res.data.err ||
-              '處理貨款月結失敗'
-          )
-        }
-
-        await loadAll(false)
-      } catch (err) {
-        alert(
-          getErrorMessage(err, '處理貨款月結失敗')
-        )
-      } finally {
-        setProcessingKey('')
-      }
+          if (res.data?.success === false) {
+            throw new Error(res.data.err || '處理貨款月結失敗')
+          }
+        },
+      })
     }
 
 
@@ -970,7 +998,7 @@ export default function AdminFinance() {
   // ======================================================
 
   const handleConfirmKocPayout =
-    async (payout, newStatus) => {
+    (payout, newStatus) => {
       const payoutId =
         payout.Payout_id ??
         payout.payout_id
@@ -980,52 +1008,73 @@ export default function AdminFinance() {
         payout.amount ??
         0
 
-      const complete =
-        newStatus === 'completed'
+      const payeeName =
+        payout.Koc_name ?? ''
 
-      if (
-        !window.confirm(
-          complete
-            ? `確定已完成這筆 KOC 匯款 ${money(
-                amount
-              )} 嗎？`
-            : '確定要把這筆 KOC 撥款標記為失敗嗎？'
-        )
-      ) {
-        return
-      }
+      setSignRequest({
+        title:
+          newStatus === 'completed'
+            ? '簽核：確認 KOC 撥款已匯出'
+            : '簽核：KOC 撥款匯款失敗',
+        action: newStatus,
+        summary: [
+          { label: '撥款單號', value: `#${payoutId}` },
+          { label: '收款 KOC', value: payeeName },
+          { label: '收款帳戶', value: payout.Bank_display },
+          { label: '金額', value: money(amount) },
+          { label: '申請日期', value: dateText(payout.Payout_date) },
+        ],
+        statement: buildStatement({
+          typeLabel: 'KOC 分潤撥款',
+          refId: payoutId,
+          payeeName,
+          amount,
+          action: newStatus,
+        }),
+        submit: async (signature) => {
+          const res =
+            await confirmAdminKocPayout({
+              Admin_id: adminId,
+              payout_id: payoutId,
+              status: newStatus,
+              Password: signature.Password,
+              Agree: signature.Agree,
+              Signature_image: signature.Signature_image,
+            })
 
-      const key =
-        `koc-${payoutId}`
-
-      setProcessingKey(key)
-
-      try {
-        const res =
-          await confirmAdminKocPayout({
-            Admin_id: adminId,
-            payout_id: payoutId,
-            status: newStatus,
-          })
-
-        if (
-          res.data?.success === false
-        ) {
-          throw new Error(
-            res.data.err ||
-              'KOC 撥款處理失敗'
-          )
-        }
-
-        await loadAll(false)
-      } catch (err) {
-        alert(
-          getErrorMessage(err, 'KOC 撥款處理失敗')
-        )
-      } finally {
-        setProcessingKey('')
-      }
+          if (res.data?.success === false) {
+            throw new Error(res.data.err || 'KOC 撥款處理失敗')
+          }
+        },
+      })
     }
+
+
+  const handleSignSubmit = async (signature) => {
+    try {
+      await signRequest.submit(signature)
+    } catch (err) {
+      throw new Error(getErrorMessage(err, '簽核失敗，請稍後再試'))
+    }
+
+    setSignRequest(null)
+    await loadAll(false)
+  }
+
+
+  const handleViewSignature = async (signatureId) => {
+    try {
+      const res =
+        await getPayoutSignatureDetail({
+          Admin_id: adminId,
+          signature_id: signatureId,
+        })
+
+      setSignatureDetail(res.data?.signature || null)
+    } catch (err) {
+      alert(getErrorMessage(err, '讀取簽核紀錄失敗'))
+    }
+  }
 
 
   const handleExportKoc = async () => {
@@ -1087,6 +1136,11 @@ export default function AdminFinance() {
       key: 'koc',
       label: 'KOC 分潤',
       icon: Banknote,
+    },
+    {
+      key: 'signatures',
+      label: '撥款簽核紀錄',
+      icon: ShieldCheck,
     },
   ]
 
@@ -1330,7 +1384,8 @@ export default function AdminFinance() {
                 </p>
               </div>
 
-              {readyVendors.length >
+              {canManageFinance &&
+                readyVendors.length >
                 0 && (
                 <ActionButton
                   primary
@@ -1444,6 +1499,7 @@ export default function AdminFinance() {
                           <td className="px-5 py-4">
                             <ActionButton
                               disabled={
+                                !canManageFinance ||
                                 !vendor.Has_bank_account ||
                                 processingKey ===
                                   `goods-generate-${vendor.Vendor_id}`
@@ -1599,7 +1655,14 @@ export default function AdminFinance() {
                           </td>
 
                           <td className="px-5 py-4">
-                            {batch.Status ===
+                            {!canSignPayout &&
+                            ['ready', 'failed'].includes(
+                              batch.Status
+                            ) ? (
+                              <span className="text-[10px] font-bold text-[#8A6734]">
+                                待金流管理員簽核
+                              </span>
+                            ) : batch.Status ===
                             'ready' ? (
                               <div className="flex flex-wrap gap-2">
                                 <ActionButton
@@ -1767,7 +1830,8 @@ export default function AdminFinance() {
                 </p>
               </div>
 
-              {settleableVendors.length >
+              {canManageFinance &&
+                settleableVendors.length >
                 0 && (
                 <ActionButton
                   primary
@@ -1862,6 +1926,7 @@ export default function AdminFinance() {
                           <td className="px-5 py-4">
                             <ActionButton
                               disabled={
+                                !canManageFinance ||
                                 processingKey ===
                                 `settlement-generate-${vendor.Vendor_id}`
                               }
@@ -2067,6 +2132,7 @@ export default function AdminFinance() {
                                   <div className="flex gap-2">
                                     <ActionButton
                                       disabled={
+                                        !canManageFinance ||
                                         processingKey ===
                                         `settlement-remittance-${item.latest_payment.payment_id}`
                                       }
@@ -2082,6 +2148,7 @@ export default function AdminFinance() {
                                     <ActionButton
                                       primary
                                       disabled={
+                                        !canManageFinance ||
                                         processingKey ===
                                         `settlement-remittance-${item.latest_payment.payment_id}`
                                       }
@@ -2460,39 +2527,45 @@ export default function AdminFinance() {
                             </td>
 
                             <td className="px-5 py-4">
-                              <div className="flex flex-wrap gap-2">
-                                <ActionButton
-                                  primary
-                                  disabled={
-                                    processingKey ===
-                                    `koc-${payoutId}`
-                                  }
-                                  onClick={() =>
-                                    handleConfirmKocPayout(
-                                      payout,
-                                      'completed'
-                                    )
-                                  }
-                                >
-                                  確認已匯款
-                                </ActionButton>
-
-                                <ActionButton
-                                  danger
-                                  disabled={
-                                    processingKey ===
-                                    `koc-${payoutId}`
-                                  }
-                                  onClick={() =>
-                                    handleConfirmKocPayout(
-                                      payout,
-                                      'failed'
-                                    )
-                                  }
-                                >
-                                  匯款失敗
-                                </ActionButton>
-                              </div>
+                              {canSignPayout ? (
+                                <div className="flex flex-wrap gap-2">
+                                  <ActionButton
+                                    primary
+                                    disabled={
+                                      processingKey ===
+                                      `koc-${payoutId}`
+                                    }
+                                    onClick={() =>
+                                      handleConfirmKocPayout(
+                                        payout,
+                                        'completed'
+                                      )
+                                    }
+                                  >
+                                    確認已匯款
+                                  </ActionButton>
+  
+                                  <ActionButton
+                                    danger
+                                    disabled={
+                                      processingKey ===
+                                      `koc-${payoutId}`
+                                    }
+                                    onClick={() =>
+                                      handleConfirmKocPayout(
+                                        payout,
+                                        'failed'
+                                      )
+                                    }
+                                  >
+                                    匯款失敗
+                                  </ActionButton>
+                                </div>
+                              ) : (
+                                <span className="text-[10px] font-bold text-[#8A6734]">
+                                  待金流管理員簽核
+                                </span>
+                              )}
                             </td>
                           </tr>
                         )
@@ -2504,6 +2577,164 @@ export default function AdminFinance() {
             )}
           </div>
         </section>
+      )}
+
+
+      {/* ==================================================
+          撥款簽核紀錄
+      ================================================== */}
+      {activeTab === 'signatures' && (
+        <section className="space-y-5">
+          <div className="overflow-hidden rounded-[1.5rem] border border-[#E2DDD4] bg-white">
+            <div className="border-b border-[#E2DDD4] bg-[#F8F9FA] px-5 py-4">
+              <h2 className="text-sm font-black text-[#1A1A18]">
+                撥款電子簽核紀錄
+              </h2>
+
+              <p className="mt-1 text-[10px] text-[#8C8880]">
+                每次撥款都由金流管理員重新驗證密碼並手寫簽名，系統保存撥款內容快照與 SHA-256 雜湊；紀錄被竄改時會顯示「驗證失敗」。
+              </p>
+            </div>
+
+            {signatures.length === 0 ? (
+              <EmptyState>
+                目前還沒有撥款簽核紀錄
+              </EmptyState>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[820px]">
+                  <thead className="border-b border-[#E2DDD4]">
+                    <tr className="text-left text-[10px] font-bold text-[#8C8880]">
+                      <th className="px-5 py-3">簽核時間</th>
+                      <th className="px-5 py-3">類型／單號</th>
+                      <th className="px-5 py-3">收款人</th>
+                      <th className="px-5 py-3">金額</th>
+                      <th className="px-5 py-3">動作</th>
+                      <th className="px-5 py-3">簽署人</th>
+                      <th className="px-5 py-3">驗證</th>
+                      <th className="px-5 py-3">操作</th>
+                    </tr>
+                  </thead>
+
+                  <tbody className="divide-y divide-[#E2DDD4]">
+                    {signatures.map((sig) => (
+                      <tr key={sig.Signature_id} className="text-xs text-[#1A1A18]">
+                        <td className="px-5 py-4 text-[10px] text-[#8C8880]">
+                          {dateTimeText(sig.Signed_at)}
+                        </td>
+                        <td className="px-5 py-4">
+                          <p className="font-bold">{sig.Payout_type_label}</p>
+                          <p className="text-[10px] text-[#8C8880]">#{sig.Payout_ref_id}</p>
+                        </td>
+                        <td className="px-5 py-4 font-bold">{sig.Payee_name || '—'}</td>
+                        <td className="px-5 py-4 font-black">{money(sig.Amount)}</td>
+                        <td className="px-5 py-4 text-[10px]">{sig.Action_label}</td>
+                        <td className="px-5 py-4">
+                          <p className="font-bold">{sig.Signer_name}</p>
+                          <p className="text-[10px] text-[#8C8880]">{sig.Signer_email}</p>
+                        </td>
+                        <td className="px-5 py-4">
+                          {sig.Is_valid ? (
+                            <span className="rounded-full bg-[#EEF7F0] px-2 py-1 text-[10px] font-bold text-[#2F6F45]">
+                              驗證通過
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-[#FFF0F0] px-2 py-1 text-[10px] font-bold text-[#D93025]">
+                              驗證失敗
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-5 py-4">
+                          <ActionButton
+                            onClick={() =>
+                              handleViewSignature(sig.Signature_id)
+                            }
+                          >
+                            查看簽章
+                          </ActionButton>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+
+      {signRequest && (
+        <PayoutSignatureModal
+          title={signRequest.title}
+          summary={signRequest.summary}
+          statement={signRequest.statement}
+          action={signRequest.action}
+          showReference={signRequest.showReference}
+          onClose={() => setSignRequest(null)}
+          onSubmit={handleSignSubmit}
+        />
+      )}
+
+
+      {signatureDetail && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4">
+          <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-6">
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <ShieldCheck size={20} className="text-[#C8522A]" />
+                <h2 className="text-base font-black text-[#1A1A18]">
+                  電子簽核 #{signatureDetail.Signature_id}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSignatureDetail(null)}
+                className="rounded-lg p-1 text-[#8C8880] hover:bg-[#F5F0E8]"
+              >
+                <XCircle size={18} />
+              </button>
+            </div>
+
+            <div className="mb-4 rounded-2xl border border-[#E2DDD4] p-4 text-[11px] leading-relaxed text-[#1A1A18]">
+              {signatureDetail.Statement}
+            </div>
+
+            {signatureDetail.Signature_image ? (
+              <img
+                src={signatureDetail.Signature_image}
+                alt={`${signatureDetail.Signer_name} 的簽名`}
+                className="mb-4 w-full rounded-xl border border-[#E2DDD4] bg-white"
+              />
+            ) : (
+              <p className="mb-4 rounded-xl bg-[#FFF0F0] px-3 py-6 text-center text-[11px] font-bold text-[#D93025]">
+                簽名圖讀取失敗，請稍後再試
+              </p>
+            )}
+
+            <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-1.5 rounded-2xl bg-[#F8F6F2] p-4 text-[11px]">
+              {[
+                ['簽署人', `${signatureDetail.Signer_name}（${signatureDetail.Signer_email}）`],
+                ['簽署時間', dateTimeText(signatureDetail.Signed_at)],
+                ['身分驗證', signatureDetail.Auth_method === 'password' ? '重新輸入登入密碼' : signatureDetail.Auth_method],
+                ['IP 位址', signatureDetail.Ip_address],
+                ['裝置', signatureDetail.User_agent],
+                ['交易編號', signatureDetail.Payload?.transaction_reference],
+                ['雜湊值', signatureDetail.Record_hash],
+                ['完整性', signatureDetail.Is_valid
+                  ? '驗證通過，紀錄與簽名圖皆未被竄改'
+                  : signatureDetail.Image_valid === false
+                    ? '驗證失敗，簽名圖與簽署時不一致或無法讀取'
+                    : '驗證失敗，紀錄內容與簽署時不一致'],
+              ].map(([label, value]) => (
+                <React.Fragment key={label}>
+                  <dt className="font-bold text-[#8C8880]">{label}</dt>
+                  <dd className="break-all font-bold text-[#1A1A18]">{value || '—'}</dd>
+                </React.Fragment>
+              ))}
+            </dl>
+          </div>
+        </div>
       )}
     </div>
   )

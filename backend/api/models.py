@@ -2157,7 +2157,76 @@ class AdminAuditLogs(models.Model):
 
     def __str__(self):
         return f"AuditLog {self.log_id}"
-    
+
+
+class PayoutSignature(models.Model):
+    """
+    金流管理員（treasurer）確認撥款時留下的電子簽核紀錄。
+
+    比照電子簽章的做法，一筆簽核同時保存：
+    - 簽署人身分快照（姓名／信箱／角色），之後管理員改名或被刪除也查得到當時是誰簽的
+    - 簽署當下的撥款內容快照（金額、收款人、帳戶、交易編號……）
+    - 簽名圖（PNG 存在 R2，這裡只記 object key 跟圖檔 SHA-256）與簽署聲明文字
+    - 驗證方式（簽署前重新輸入密碼）、IP、User-Agent、時間
+    - record_hash：把上面全部內容做 SHA-256，之後任何欄位被改動都能驗出來
+
+    紀錄建立後不可修改、不可刪除（save / delete 都會擋）。
+    """
+
+    PAYOUT_TYPE_CHOICES = [
+        ('vendor_payout_batch', '廠商貨款月結'),
+        ('koc_payout', 'KOC 分潤撥款'),
+    ]
+
+    signature_id = models.AutoField(primary_key=True)
+    admin = models.ForeignKey(
+        Admins,
+        on_delete=models.PROTECT,
+        db_column='admin_id',
+        related_name='payout_signatures'
+    )
+    signer_name = models.CharField(max_length=200)
+    signer_email = models.EmailField(max_length=255)
+    signer_role = models.CharField(max_length=50)
+
+    payout_type = models.CharField(max_length=30, choices=PAYOUT_TYPE_CHOICES)
+    # 對應 VendorPayoutBatch.batch_id 或 Payouts.payout_id，依 payout_type 而定，不是外鍵
+    payout_ref_id = models.CharField(max_length=50)
+    # 簽核的動作：completed（確認已匯款）/ failed / cancelled
+    action = models.CharField(max_length=20)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    payee_name = models.CharField(max_length=200, blank=True, default='')
+    payload = models.JSONField()
+
+    statement = models.TextField()
+    # 簽名圖放在 R2 且不組公開網址，查看時由後端讀出再回給前端
+    signature_image_key = models.CharField(max_length=255)
+    signature_image_sha256 = models.CharField(max_length=64)
+    auth_method = models.CharField(max_length=30, default='password')
+
+    ip_address = models.CharField(max_length=50, blank=True, default='')
+    user_agent = models.CharField(max_length=255, blank=True, default='')
+    signed_at = models.DateTimeField()
+    record_hash = models.CharField(max_length=64)
+
+    class Meta:
+        db_table = 'Payout_Signature'
+        ordering = ['-signed_at']
+        indexes = [
+            models.Index(fields=['payout_type', 'payout_ref_id'], name='idx_psig_payout'),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk and PayoutSignature.objects.filter(pk=self.pk).exists():
+            raise ValueError('撥款簽核紀錄建立後不可修改')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError('撥款簽核紀錄不可刪除')
+
+    def __str__(self):
+        return f"PayoutSignature {self.signature_id} {self.payout_type}#{self.payout_ref_id}"
+
 # ==============================================================================
 # 5. 聊天室
 # ==============================================================================

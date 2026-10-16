@@ -6,6 +6,7 @@ import { formatApiError } from "../errorMessage";
 const ROLE_LABELS = {
   super_admin: "超級管理員",
   finance: "財務管理",
+  treasurer: "金流管理員",
   reviewer: "審核員",
 };
 

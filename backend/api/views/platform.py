@@ -48,8 +48,8 @@ from api.models import (
     VendorPayoutBatch,
     Payouts,
     ReturnRequest,
-    Submissions
-
+    Submissions,
+    PayoutSignature,
 )
 
 from api.serializers import KOCApproveSerializer, KOCRejectSerializer
@@ -57,6 +57,12 @@ from api.views.constants import ROLE_CODE_MAP, STAGE_CODE_MAP, SUBMISSION_REMIND
 from api.emails import send_koc_approval_email, send_vendor_approval_email, send_tax_form_rejected_email
 from api.views.admin_auth import record_admin_login
 from api.notifications import create_notification
+from api.payout_signature import (
+    create_payout_signature,
+    serialize_payout_signature,
+    store_signature_image,
+    validate_signature_request,
+)
 from payments.services import pick_relevant_payment
 from api.koc_commission import (
     commission_amount_for,
@@ -84,6 +90,14 @@ logger = logging.getLogger(__name__)
 # ==============================================================================
 
 FINANCE_ADMIN_ROLES = {'super_admin', 'finance'}
+
+# 金流管理員（treasurer）：專責「實際把錢撥出去」的角色。
+# - 確認撥款（廠商貨款月結、KOC 分潤撥款）只有 treasurer 跟 super_admin 能做，而且
+#   每次都要電子簽核（見 api/payout_signature.py）；finance 負責「產生月結單／對帳」，
+#   不能確認撥款，避免同一個人自己開單又自己確認撥款。
+# - 讀取類的財務 API（GET）也開放給 treasurer，撥款前才看得到要匯給誰、匯多少。
+FINANCE_READ_ROLES = FINANCE_ADMIN_ROLES | {'treasurer'}
+PAYOUT_ADMIN_ROLES = {'treasurer', 'super_admin'}
 
 
 def normalize_admin_role(value):
@@ -1101,7 +1115,7 @@ admin_generate_vendor_settlement = admin_settle_vendor_earnings
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_list_vendor_invoices(request):
-    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
     if err:
         return err
     vendor_id = request.query_params.get('vendor_id')
@@ -1359,7 +1373,7 @@ def admin_list_settleable_vendors(request):
     """
     _admin_obj, err = require_admin_role(
         request,
-        FINANCE_ADMIN_ROLES,
+        FINANCE_READ_ROLES,
         source='query'
     )
     if err:
@@ -1454,7 +1468,7 @@ def admin_list_settleable_vendors(request):
 @permission_classes([AllowAny])
 def admin_list_vendor_payouts(request):
     """相容舊 URL；現在列的是 Vendor 應繳結算單，不是平台撥給 Vendor 的款項。"""
-    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
     if err:
         return err
     requested_status = request.query_params.get('status')
@@ -1543,7 +1557,7 @@ admin_list_vendor_settlements = admin_list_vendor_payouts
 @permission_classes([AllowAny])
 def admin_export_payout_transfers(request):
     """此舊匯出端點目前只處理 KOC；Vendor 貨款改由月結批次處理。"""
-    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
     if err:
         return err
     export_type = request.query_params.get('type')
@@ -1725,7 +1739,7 @@ def admin_list_vendor_receivables(request):
     """
     _admin_obj, err = require_admin_role(
         request,
-        FINANCE_ADMIN_ROLES,
+        FINANCE_READ_ROLES,
         source='query'
     )
     if err:
@@ -1842,7 +1856,7 @@ def admin_list_monthly_payout_ready_vendors(request):
     """
     _admin_obj, err = require_admin_role(
         request,
-        FINANCE_ADMIN_ROLES,
+        FINANCE_READ_ROLES,
         source='query'
     )
     if err:
@@ -2247,7 +2261,7 @@ def admin_list_vendor_payout_batches(request):
     """
     _admin_obj, err = require_admin_role(
         request,
-        FINANCE_ADMIN_ROLES,
+        FINANCE_READ_ROLES,
         source='query'
     )
     if err:
@@ -2405,13 +2419,25 @@ def admin_confirm_vendor_payout_batch(request):
         "Admin_id": 1,
         "batch_id": 123,
         "status": "completed",
-        "transaction_reference": "BANK-..."
+        "transaction_reference": "BANK-...",
+        "Password": "...",
+        "Agree": true,
+        "Signature_image": "data:image/png;base64,..."
       }
+
+    只有金流管理員可以操作，且必須完成電子簽核（Password / Agree / Signature_image）。
     """
     admin_obj, err = require_admin_role(
         request,
-        FINANCE_ADMIN_ROLES,
+        PAYOUT_ADMIN_ROLES,
         source='data'
+    )
+    if err:
+        return err
+
+    signature_png, err = validate_signature_request(
+        request,
+        admin_obj
     )
     if err:
         return err
@@ -2469,6 +2495,14 @@ def admin_confirm_vendor_payout_batch(request):
             )
         }, status=status.HTTP_400_BAD_REQUEST)
 
+    stored_image, err = store_signature_image(
+        signature_png,
+        'vendor_payout_batch',
+        batch_id
+    )
+    if err:
+        return err
+
     try:
         with transaction.atomic():
             batch = (
@@ -2489,6 +2523,7 @@ def admin_confirm_vendor_payout_batch(request):
                     transaction_reference
                 )
 
+            previous_status = batch.status
             batch.status = target_status
 
             if target_status == 'paid':
@@ -2526,6 +2561,42 @@ def admin_confirm_vendor_payout_batch(request):
                     paid_at=None,
                 )
 
+            signature = create_payout_signature(
+                request,
+                admin_obj,
+                payout_type='vendor_payout_batch',
+                payout_ref_id=batch.batch_id,
+                action=(
+                    'completed'
+                    if target_status == 'paid'
+                    else target_status
+                ),
+                amount=batch.amount_due,
+                payee_name=batch.vendor.company_name,
+                payload={
+                    'batch_id': batch.batch_id,
+                    'vendor_id': batch.vendor_id,
+                    'vendor_name': batch.vendor.company_name,
+                    'period_start': str(batch.period_start),
+                    'period_end': str(batch.period_end),
+                    'batch_type': batch.batch_type,
+                    'sequence': batch.sequence,
+                    'goods_amount': str(batch.goods_amount),
+                    'shipping_amount': str(batch.shipping_amount),
+                    'adjustment_amount': str(batch.adjustment_amount),
+                    'amount_due': str(batch.amount_due),
+                    'payout_method': batch.payout_method,
+                    'destination_bank_code': batch.destination_bank_code or '',
+                    'destination_account_last4': batch.destination_account_last4 or '',
+                    'destination_account_name': batch.destination_account_name or '',
+                    'transaction_reference': batch.transaction_reference or '',
+                    'previous_status': previous_status,
+                    'new_status': target_status,
+                    'note': action_reason,
+                },
+                stored_image=stored_image,
+            )
+
             AdminAuditLogs.objects.create(
                 admin_id=admin_obj,
                 action_type=(
@@ -2538,13 +2609,16 @@ def admin_confirm_vendor_payout_batch(request):
                     batch.batch_id
                 ),
                 action_reason=(
-                    action_reason
-                    or (
-                        f'Vendor 貨款月結單 '
-                        f'#{batch.batch_id} '
-                        f'標記為 {target_status}，'
-                        f'金額 NT$ {batch.amount_due}'
+                    (
+                        action_reason
+                        or (
+                            f'Vendor 貨款月結單 '
+                            f'#{batch.batch_id} '
+                            f'標記為 {target_status}，'
+                            f'金額 NT$ {batch.amount_due}'
+                        )
                     )
+                    + f'（電子簽核 #{signature.signature_id}）'
                 ),
             )
 
@@ -2560,6 +2634,7 @@ def admin_confirm_vendor_payout_batch(request):
             'transaction_reference': (
                 batch.transaction_reference
             ),
+            'signature_id': signature.signature_id,
         }, status=status.HTTP_200_OK)
 
     except VendorPayoutBatch.DoesNotExist:
@@ -2610,7 +2685,7 @@ def admin_confirm_vendor_receivable_payout(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_list_koc_payouts(request):
-    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
     if err:
         return err
 
@@ -2644,7 +2719,8 @@ def admin_list_koc_payouts(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def admin_confirm_koc_payout(request):
-    admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='data')
+    # 只有金流管理員可以操作，且必須完成電子簽核（Password / Agree / Signature_image）
+    admin_obj, err = require_admin_role(request, PAYOUT_ADMIN_ROLES, source='data')
     if err:
         return err
 
@@ -2672,9 +2748,25 @@ def admin_confirm_koc_payout(request):
             'err': f'這筆撥款申請已經是「{payout.status}」狀態，不能重複處理'
         }, status=status.HTTP_400_BAD_REQUEST)
 
+    signature_png, err = validate_signature_request(request, admin_obj)
+    if err:
+        return err
+
+    stored_image, err = store_signature_image(signature_png, 'koc_payout', payout.payout_id)
+    if err:
+        return err
+
     koc = getattr(payout.koc, 'koc_profile', None)
 
     with transaction.atomic():
+        # 鎖住再檢查一次，避免兩個人同時簽核同一筆撥款
+        locked_status = Payouts.objects.select_for_update().values_list('status', flat=True).get(pk=payout.pk)
+        if locked_status != 'pending':
+            return Response({
+                'success': False,
+                'err': f'這筆撥款申請已經是「{locked_status}」狀態，不能重複處理'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
         payout.status = new_status
         payout.save(update_fields=['status'])
 
@@ -2693,13 +2785,41 @@ def admin_confirm_koc_payout(request):
                 reference_id=str(payout.payout_id)
             )
 
+        koc_user = payout.koc
+        signature = create_payout_signature(
+            request,
+            admin_obj,
+            payout_type='koc_payout',
+            payout_ref_id=payout.payout_id,
+            action=new_status,
+            amount=payout.amount,
+            payee_name=koc_user.display_name or koc_user.name,
+            payload={
+                'payout_id': payout.payout_id,
+                'koc_user_id': koc_user.user_id,
+                'koc_name': koc_user.display_name or koc_user.name,
+                'account_name': koc_user.name or '',
+                'bank_number': (koc.bank_number if koc else '') or '',
+                'bank_account': (koc.bank_account if koc else '') or '',
+                'amount': payout.amount,
+                'payout_date': str(payout.payout_date),
+                'previous_status': 'pending',
+                'new_status': new_status,
+                'note': action_reason or '',
+            },
+            stored_image=stored_image,
+        )
+
         # 稽核紀錄：誰、對哪個 KOC 的哪一筆撥款申請、做了什麼判定
         AdminAuditLogs.objects.create(
             admin_id=admin_obj,
             action_type='confirm_koc_payout_completed' if new_status == 'completed' else 'confirm_koc_payout_failed',
             tasks_id=str(payout.payout_id),
             koc=koc,
-            action_reason=action_reason or f'撥款申請 #{payout.payout_id}，金額 NT$ {payout.amount}，標記為「{new_status}」',
+            action_reason=(
+                (action_reason or f'撥款申請 #{payout.payout_id}，金額 NT$ {payout.amount}，標記為「{new_status}」')
+                + f'（電子簽核 #{signature.signature_id}）'
+            ),
         )
 
     return Response({
@@ -2707,6 +2827,65 @@ def admin_confirm_koc_payout(request):
         'err': '',
         'payout_id': payout.payout_id,
         'status': payout.status,
+        'signature_id': signature.signature_id,
+    }, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# 撥款電子簽核紀錄
+# GET /platform/payout-signatures          列表（可用 payout_type / payout_ref_id 篩選），不含簽名圖
+# GET /platform/payout-signatures/detail   單筆（含簽名圖與 hash 驗證結果）
+# ==============================================================================
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def admin_list_payout_signatures(request):
+    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
+    if err:
+        return err
+
+    signatures = PayoutSignature.objects.all()
+    payout_type = request.query_params.get('payout_type')
+    payout_ref_id = request.query_params.get('payout_ref_id')
+    if payout_type:
+        signatures = signatures.filter(payout_type=payout_type)
+    if payout_ref_id:
+        signatures = signatures.filter(payout_ref_id=str(payout_ref_id))
+
+    try:
+        limit = min(max(int(request.query_params.get('limit', 100)), 1), 500)
+    except (TypeError, ValueError):
+        limit = 100
+
+    return Response({
+        'success': True,
+        'err': '',
+        'signatures': [
+            serialize_payout_signature(sig)
+            for sig in signatures.order_by('-signed_at', '-signature_id')[:limit]
+        ],
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def admin_get_payout_signature(request):
+    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
+    if err:
+        return err
+
+    try:
+        sig = PayoutSignature.objects.get(signature_id=request.query_params.get('signature_id'))
+    except (PayoutSignature.DoesNotExist, ValueError, TypeError):
+        return Response({
+            'success': False,
+            'err': '找不到這筆簽核紀錄'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+    return Response({
+        'success': True,
+        'err': '',
+        'signature': serialize_payout_signature(sig, include_image=True),
     }, status=status.HTTP_200_OK)
 
 
@@ -2753,7 +2932,7 @@ admin_run_monthly_vendor_settlements = admin_settle_vendor_earnings
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_get_earnings(request):
-    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
     if err:
         return err
 
@@ -2791,7 +2970,7 @@ def admin_get_earnings(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_list_settleable_campaigns(request):
-    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
     if err:
         return err
 
@@ -4238,9 +4417,9 @@ def admin_login(request):
 
 # ── 新增管理員帳號（只有 super_admin 可以） ──
 # POST /platform/admins/create
-# Body: Admin_id（操作者）, Name, Email, Password, Role（reviewer / finance / super_admin）
-ADMIN_ACCOUNT_ROLES = {'reviewer', 'finance', 'super_admin'}
-ADMIN_ROLE_LABELS = {'reviewer': '審核員', 'finance': '財務管理', 'super_admin': '超級管理員'}
+# Body: Admin_id（操作者）, Name, Email, Password, Role（reviewer / finance / treasurer / super_admin）
+ADMIN_ACCOUNT_ROLES = {'reviewer', 'finance', 'treasurer', 'super_admin'}
+ADMIN_ROLE_LABELS = {'reviewer': '審核員', 'finance': '財務管理', 'treasurer': '金流管理員', 'super_admin': '超級管理員'}
 ADMIN_PASSWORD_MIN_LENGTH = 8
 
 
@@ -4380,7 +4559,7 @@ def get_payments(request):
     付款方式留空——那條舊流程唯一記錄「轉帳」/「貨到付款」字樣的地方(Payment.payment_method)
     現在沒讀了，這個資訊目前無法從 Order/PaymentTransaction 還原。
     """
-    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
     if err:
         return err
 
@@ -4430,7 +4609,7 @@ def get_payments(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def get_transactions(request):
-    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
     if err:
         return err
 
@@ -4573,7 +4752,7 @@ def get_audit_logs(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_list_return_disputes(request):
-    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
     if err:
         return err
 
