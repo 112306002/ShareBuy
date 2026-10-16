@@ -349,6 +349,9 @@ export default function AdminFinance() {
   const [signatureDetail, setSignatureDetail] =
     useState(null)
 
+  const [signaturesError, setSignaturesError] =
+    useState('')
+
   const [activeTab, setActiveTab] =
     useState('goods')
 
@@ -482,8 +485,12 @@ export default function AdminFinance() {
             Admin_id: adminId,
           }),
 
+          // 簽核紀錄載入失敗只影響「撥款簽核紀錄」分頁，不拖垮整個財務頁
           getPayoutSignatures({
             Admin_id: adminId,
+          }).catch((err) => {
+            console.error('撥款簽核紀錄載入失敗', err)
+            return { failed: true, err }
           }),
         ])
 
@@ -517,6 +524,12 @@ export default function AdminFinance() {
 
         setSignatures(
           signatureRes.data?.signatures || []
+        )
+
+        setSignaturesError(
+          signatureRes.failed
+            ? getErrorMessage(signatureRes.err, '撥款簽核紀錄載入失敗，請稍後再試。')
+            : ''
         )
       } catch (err) {
         console.error(
@@ -2509,7 +2522,11 @@ export default function AdminFinance() {
               </p>
             </div>
 
-            {signatures.length === 0 ? (
+            {signaturesError ? (
+              <EmptyState>
+                {signaturesError}
+              </EmptyState>
+            ) : signatures.length === 0 ? (
               <EmptyState>
                 目前還沒有撥款簽核紀錄
               </EmptyState>
