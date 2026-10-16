@@ -90,13 +90,8 @@ logger = logging.getLogger(__name__)
 
 FINANCE_ADMIN_ROLES = {'super_admin', 'finance'}
 
-# 金流管理員（treasurer）：專責「實際把錢撥出去」的角色。
-# - 確認撥款（廠商貨款月結、KOC 分潤撥款）只有 treasurer 跟 super_admin 能做，而且
-#   每次都要電子簽核（見 api/payout_signature.py）；finance 負責「產生月結單／對帳」，
-#   不能確認撥款，避免同一個人自己開單又自己確認撥款。
-# - 讀取類的財務 API（GET）也開放給 treasurer，撥款前才看得到要匯給誰、匯多少。
-FINANCE_READ_ROLES = FINANCE_ADMIN_ROLES | {'treasurer'}
-PAYOUT_ADMIN_ROLES = {'treasurer', 'super_admin'}
+# 撥款（廠商貨款月結、KOC 分潤撥款）同樣由 finance / super_admin 處理，
+# 但每次確認撥款都必須完成電子簽核（見 api/payout_signature.py）。
 
 
 def normalize_admin_role(value):
@@ -1110,7 +1105,7 @@ admin_generate_vendor_settlement = admin_settle_vendor_earnings
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_list_vendor_invoices(request):
-    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
     if err:
         return err
     vendor_id = request.query_params.get('vendor_id')
@@ -1371,7 +1366,7 @@ def admin_list_settleable_vendors(request):
     """
     _admin_obj, err = require_admin_role(
         request,
-        FINANCE_READ_ROLES,
+        FINANCE_ADMIN_ROLES,
         source='query'
     )
     if err:
@@ -1466,7 +1461,7 @@ def admin_list_settleable_vendors(request):
 @permission_classes([AllowAny])
 def admin_list_vendor_payouts(request):
     """相容舊 URL；現在列的是 Vendor 應繳結算單，不是平台撥給 Vendor 的款項。"""
-    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
     if err:
         return err
     requested_status = request.query_params.get('status')
@@ -1555,7 +1550,7 @@ admin_list_vendor_settlements = admin_list_vendor_payouts
 @permission_classes([AllowAny])
 def admin_export_payout_transfers(request):
     """此舊匯出端點目前只處理 KOC；Vendor 貨款改由月結批次處理。"""
-    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
     if err:
         return err
     export_type = request.query_params.get('type')
@@ -1737,7 +1732,7 @@ def admin_list_vendor_receivables(request):
     """
     _admin_obj, err = require_admin_role(
         request,
-        FINANCE_READ_ROLES,
+        FINANCE_ADMIN_ROLES,
         source='query'
     )
     if err:
@@ -1854,7 +1849,7 @@ def admin_list_monthly_payout_ready_vendors(request):
     """
     _admin_obj, err = require_admin_role(
         request,
-        FINANCE_READ_ROLES,
+        FINANCE_ADMIN_ROLES,
         source='query'
     )
     if err:
@@ -2259,7 +2254,7 @@ def admin_list_vendor_payout_batches(request):
     """
     _admin_obj, err = require_admin_role(
         request,
-        FINANCE_READ_ROLES,
+        FINANCE_ADMIN_ROLES,
         source='query'
     )
     if err:
@@ -2423,11 +2418,11 @@ def admin_confirm_vendor_payout_batch(request):
         "Signature_image": "data:image/png;base64,..."
       }
 
-    只有金流管理員可以操作，且必須完成電子簽核（Password / Agree / Signature_image）。
+    必須完成電子簽核（Password / Agree / Signature_image）。
     """
     admin_obj, err = require_admin_role(
         request,
-        PAYOUT_ADMIN_ROLES,
+        FINANCE_ADMIN_ROLES,
         source='data'
     )
     if err:
@@ -2683,7 +2678,7 @@ def admin_confirm_vendor_receivable_payout(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_list_koc_payouts(request):
-    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
     if err:
         return err
 
@@ -2717,8 +2712,8 @@ def admin_list_koc_payouts(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def admin_confirm_koc_payout(request):
-    # 只有金流管理員可以操作，且必須完成電子簽核（Password / Agree / Signature_image）
-    admin_obj, err = require_admin_role(request, PAYOUT_ADMIN_ROLES, source='data')
+    # 必須完成電子簽核（Password / Agree / Signature_image）
+    admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='data')
     if err:
         return err
 
@@ -2838,7 +2833,7 @@ def admin_confirm_koc_payout(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_list_payout_signatures(request):
-    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
     if err:
         return err
 
@@ -2868,7 +2863,7 @@ def admin_list_payout_signatures(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_get_payout_signature(request):
-    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
     if err:
         return err
 
@@ -3062,7 +3057,7 @@ admin_run_monthly_vendor_settlements = admin_settle_vendor_earnings
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_get_earnings(request):
-    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
     if err:
         return err
 
@@ -3100,7 +3095,7 @@ def admin_get_earnings(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_list_settleable_campaigns(request):
-    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
     if err:
         return err
 
@@ -4547,9 +4542,9 @@ def admin_login(request):
 
 # ── 新增管理員帳號（只有 super_admin 可以） ──
 # POST /platform/admins/create
-# Body: Admin_id（操作者）, Name, Email, Password, Role（reviewer / finance / treasurer / super_admin）
-ADMIN_ACCOUNT_ROLES = {'reviewer', 'finance', 'treasurer', 'super_admin'}
-ADMIN_ROLE_LABELS = {'reviewer': '審核員', 'finance': '財務管理', 'treasurer': '金流管理員', 'super_admin': '超級管理員'}
+# Body: Admin_id（操作者）, Name, Email, Password, Role（reviewer / finance / super_admin）
+ADMIN_ACCOUNT_ROLES = {'reviewer', 'finance', 'super_admin'}
+ADMIN_ROLE_LABELS = {'reviewer': '審核員', 'finance': '財務管理', 'super_admin': '超級管理員'}
 ADMIN_PASSWORD_MIN_LENGTH = 8
 
 
@@ -4689,7 +4684,7 @@ def get_payments(request):
     付款方式留空——那條舊流程唯一記錄「轉帳」/「貨到付款」字樣的地方(Payment.payment_method)
     現在沒讀了，這個資訊目前無法從 Order/PaymentTransaction 還原。
     """
-    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
     if err:
         return err
 
@@ -4739,7 +4734,7 @@ def get_payments(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def get_transactions(request):
-    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
     if err:
         return err
 
@@ -4882,7 +4877,7 @@ def get_audit_logs(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_list_return_disputes(request):
-    _admin_obj, err = require_admin_role(request, FINANCE_READ_ROLES, source='query')
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
     if err:
         return err
 

@@ -334,20 +334,9 @@ function ActionButton({
 // 主頁
 // ======================================================
 
-export default function AdminFinance({ currentRole }) {
+export default function AdminFinance() {
   const adminId =
     localStorage.getItem('admin_id')
-
-  // 確認撥款只有金流管理員與超級管理員能做（且要電子簽核，跟後端
-  // PAYOUT_ADMIN_ROLES 一致）；產生月結單、確認服務費收款則是 finance /
-  // super_admin 的工作，金流管理員只看不改。
-  const canSignPayout =
-    currentRole === 'treasurer' ||
-    currentRole === 'super_admin'
-
-  const canManageFinance =
-    currentRole === 'super_admin' ||
-    currentRole === 'finance'
 
   // 電子簽核視窗：{ title, summary, statement, action, showReference, submit }
   const [signRequest, setSignRequest] =
@@ -1327,8 +1316,7 @@ export default function AdminFinance({ currentRole }) {
                 </p>
               </div>
 
-              {canManageFinance &&
-                readyVendors.length >
+              {readyVendors.length >
                 0 && (
                 <ActionButton
                   primary
@@ -1442,7 +1430,6 @@ export default function AdminFinance({ currentRole }) {
                           <td className="px-5 py-4">
                             <ActionButton
                               disabled={
-                                !canManageFinance ||
                                 !vendor.Has_bank_account ||
                                 processingKey ===
                                   `goods-generate-${vendor.Vendor_id}`
@@ -1598,14 +1585,7 @@ export default function AdminFinance({ currentRole }) {
                           </td>
 
                           <td className="px-5 py-4">
-                            {!canSignPayout &&
-                            ['ready', 'failed'].includes(
-                              batch.Status
-                            ) ? (
-                              <span className="text-[10px] font-bold text-[#8A6734]">
-                                待金流管理員簽核
-                              </span>
-                            ) : batch.Status ===
+                            {batch.Status ===
                             'ready' ? (
                               <div className="flex flex-wrap gap-2">
                                 <ActionButton
@@ -1773,8 +1753,7 @@ export default function AdminFinance({ currentRole }) {
                 </p>
               </div>
 
-              {canManageFinance &&
-                settleableVendors.length >
+              {settleableVendors.length >
                 0 && (
                 <ActionButton
                   primary
@@ -1869,7 +1848,6 @@ export default function AdminFinance({ currentRole }) {
                           <td className="px-5 py-4">
                             <ActionButton
                               disabled={
-                                !canManageFinance ||
                                 processingKey ===
                                 `settlement-generate-${vendor.Vendor_id}`
                               }
@@ -2075,7 +2053,6 @@ export default function AdminFinance({ currentRole }) {
                                   <div className="flex gap-2">
                                     <ActionButton
                                       disabled={
-                                        !canManageFinance ||
                                         processingKey ===
                                         `settlement-remittance-${item.latest_payment.payment_id}`
                                       }
@@ -2091,7 +2068,6 @@ export default function AdminFinance({ currentRole }) {
                                     <ActionButton
                                       primary
                                       disabled={
-                                        !canManageFinance ||
                                         processingKey ===
                                         `settlement-remittance-${item.latest_payment.payment_id}`
                                       }
@@ -2470,45 +2446,39 @@ export default function AdminFinance({ currentRole }) {
                             </td>
 
                             <td className="px-5 py-4">
-                              {canSignPayout ? (
-                                <div className="flex flex-wrap gap-2">
-                                  <ActionButton
-                                    primary
-                                    disabled={
-                                      processingKey ===
-                                      `koc-${payoutId}`
-                                    }
-                                    onClick={() =>
-                                      handleConfirmKocPayout(
-                                        payout,
-                                        'completed'
-                                      )
-                                    }
-                                  >
-                                    確認已匯款
-                                  </ActionButton>
-  
-                                  <ActionButton
-                                    danger
-                                    disabled={
-                                      processingKey ===
-                                      `koc-${payoutId}`
-                                    }
-                                    onClick={() =>
-                                      handleConfirmKocPayout(
-                                        payout,
-                                        'failed'
-                                      )
-                                    }
-                                  >
-                                    匯款失敗
-                                  </ActionButton>
-                                </div>
-                              ) : (
-                                <span className="text-[10px] font-bold text-[#8A6734]">
-                                  待金流管理員簽核
-                                </span>
-                              )}
+                              <div className="flex flex-wrap gap-2">
+                                <ActionButton
+                                  primary
+                                  disabled={
+                                    processingKey ===
+                                    `koc-${payoutId}`
+                                  }
+                                  onClick={() =>
+                                    handleConfirmKocPayout(
+                                      payout,
+                                      'completed'
+                                    )
+                                  }
+                                >
+                                  確認已匯款
+                                </ActionButton>
+
+                                <ActionButton
+                                  danger
+                                  disabled={
+                                    processingKey ===
+                                    `koc-${payoutId}`
+                                  }
+                                  onClick={() =>
+                                    handleConfirmKocPayout(
+                                      payout,
+                                      'failed'
+                                    )
+                                  }
+                                >
+                                  匯款失敗
+                                </ActionButton>
+                              </div>
                             </td>
                           </tr>
                         )
@@ -2535,7 +2505,7 @@ export default function AdminFinance({ currentRole }) {
               </h2>
 
               <p className="mt-1 text-[10px] text-[#8C8880]">
-                每次撥款都由金流管理員重新驗證密碼並手寫簽名，系統保存撥款內容快照與 SHA-256 雜湊；紀錄被竄改時會顯示「驗證失敗」。
+                每次撥款都由財務管理員重新驗證密碼並手寫簽名，系統保存撥款內容快照與 SHA-256 雜湊；紀錄被竄改時會顯示「驗證失敗」。
               </p>
             </div>
 

@@ -8,7 +8,7 @@ const formatMoney = (value) =>
   })
 
 const SIGNER_ROLE_LABELS = {
-  treasurer: '金流管理員',
+  finance: '財務管理員',
   super_admin: '超級管理員',
 }
 

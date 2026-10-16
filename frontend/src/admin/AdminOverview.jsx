@@ -107,7 +107,7 @@ export default function AdminOverview({ currentRole }) {
     fetchOverview();
   }, []);
 
-  const canViewFinance = currentRole === 'super_admin' || currentRole === 'finance' || currentRole === 'treasurer';
+  const canViewFinance = currentRole === 'super_admin' || currentRole === 'finance';
 
   const handleExport = async () => {
     setExporting(true);
@@ -346,8 +346,7 @@ export default function AdminOverview({ currentRole }) {
                   className="w-full rounded-xl border border-[#E2DDD4] bg-[#F8F9FA] px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-bold text-[#1A1A18] outline-none focus:border-[#C8522A] focus:ring-4 focus:ring-[#C8522A]/10 appearance-none cursor-pointer"
                 >
                   <option value="reviewer">審核員 (Reviewer) - 追蹤活動與操作紀錄</option>
-                  <option value="finance">財務管理 (Finance) - 產生月結單與對帳</option>
-                  <option value="treasurer">金流管理員 (Treasurer) - 確認撥款並電子簽核</option>
+                  <option value="finance">財務管理 (Finance) - 月結對帳與撥款簽核</option>
                   <option value="super_admin">超級管理員 (Super Admin) - 系統最高權限</option>
                 </select>
               </div>
