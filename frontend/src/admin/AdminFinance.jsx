@@ -2,18 +2,15 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
   ArrowDownToLine,
-  ArrowUpFromLine,
   Banknote,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Clock3,
   Download,
-  FileText,
   Loader2,
   RefreshCw,
   ReceiptText,
   ShieldCheck,
+  TrendingUp,
   XCircle,
   X
 } from 'lucide-react'
@@ -24,11 +21,9 @@ import {
   getVendorPayoutBatches,
   confirmVendorPayoutBatch,
 
-  getSettleableVendors,
-  generateVendorSettlement,
-  getVendorSettlements,
-  confirmVendorSettlementRemittance,
-  getVendorSettlementInvoices,
+  getProductCosts,
+  updateProductCost,
+  getKocPerformance,
 
   getAdminKocPayouts,
   confirmAdminKocPayout,
@@ -69,6 +64,30 @@ const dateText = (value) => {
 }
 
 
+// 把 User-Agent 縮成「Chrome / macOS」這種看得懂的寫法；完整字串仍保存在後端
+const deviceText = (userAgent) => {
+  if (!userAgent) return '—'
+
+  const browser =
+    /Edg\//.test(userAgent) ? 'Edge'
+      : /OPR\//.test(userAgent) ? 'Opera'
+        : /(Chrome|CriOS)\//.test(userAgent) ? 'Chrome'
+          : /(Firefox|FxiOS)\//.test(userAgent) ? 'Firefox'
+            : /Safari\//.test(userAgent) ? 'Safari'
+              : '其他瀏覽器'
+
+  const os =
+    /iPhone|iPad|iPod/.test(userAgent) ? 'iOS'
+      : /Android/.test(userAgent) ? 'Android'
+        : /Mac OS X|Macintosh/.test(userAgent) ? 'macOS'
+          : /Windows/.test(userAgent) ? 'Windows'
+            : /Linux/.test(userAgent) ? 'Linux'
+              : '其他系統'
+
+  return `${browser} / ${os}`
+}
+
+
 const dateTimeText = (value) => {
   if (!value) return '—'
 
@@ -86,6 +105,12 @@ const dateTimeText = (value) => {
     minute: '2-digit',
   })
 }
+
+
+const roasText = (roas) =>
+  roas === null || roas === undefined
+    ? '—'
+    : `${Number(roas).toFixed(2)}x`
 
 
 const previousMonthValue = () => {
@@ -110,13 +135,6 @@ const monthLabel = (value) => {
   if (!year || !month) return value
 
   return `${year} 年 ${Number(month)} 月`
-}
-
-
-const normalizeSettlementList = (data) => {
-  if (Array.isArray(data)) return data
-  if (Array.isArray(data?.settlements)) return data.settlements
-  return []
 }
 
 
@@ -159,34 +177,6 @@ const PAYOUT_BATCH_STATUS = {
 }
 
 
-const SETTLEMENT_STATUS = {
-  draft: [
-    '月結建立中',
-    'bg-[#F8F9FA] text-[#8C8880]',
-  ],
-  awaiting_payment: [
-    '待繳款',
-    'bg-[#FDF0ED] text-[#C8522A]',
-  ],
-  partially_paid: [
-    '部分已繳',
-    'bg-[#FDF0ED] text-[#C8522A]',
-  ],
-  paid: [
-    '已繳清',
-    'bg-[#EEF7F0] text-[#2F6F45]',
-  ],
-  overdue: [
-    '已逾期',
-    'bg-[#FFF0F0] text-[#D93025]',
-  ],
-  cancelled: [
-    '已取消',
-    'bg-[#F8F9FA] text-[#8C8880]',
-  ],
-}
-
-
 const KOC_STATUS = {
   pending: [
     '待撥款',
@@ -212,10 +202,6 @@ function StatusBadge({
   type = 'batch',
 }) {
   let map = PAYOUT_BATCH_STATUS
-
-  if (type === 'settlement') {
-    map = SETTLEMENT_STATUS
-  }
 
   if (type === 'koc') {
     map = KOC_STATUS
@@ -244,6 +230,7 @@ function StatusBadge({
 function SummaryCard({
   title,
   value,
+  displayValue,
   hint,
   icon: Icon,
   emphasis = false,
@@ -263,7 +250,7 @@ function SummaryCard({
           </p>
 
           <p className="mt-2 text-xl font-black text-[#1A1A18]">
-            {money(value)}
+            {displayValue ?? money(value)}
           </p>
         </div>
 
@@ -370,9 +357,6 @@ export default function AdminFinance() {
   const [processingKey, setProcessingKey] =
     useState('')
 
-  const [showInvoices, setShowInvoices] =
-    useState(false)
-
   // 貨款
   const [readyVendors, setReadyVendors] =
     useState([])
@@ -380,17 +364,31 @@ export default function AdminFinance() {
   const [payoutBatches, setPayoutBatches] =
     useState([])
 
-  // 服務費
-  const [
-    settleableVendors,
-    setSettleableVendors,
-  ] = useState([])
+  // KOC 合作成效
+  const [kocPerformance, setKocPerformance] =
+    useState(null)
 
-  const [settlements, setSettlements] =
+  const [kocPerformanceError, setKocPerformanceError] =
+    useState('')
+
+  // 商品成本價
+  const [productCosts, setProductCosts] =
     useState([])
 
-  const [invoices, setInvoices] =
-    useState([])
+  const [productCostsError, setProductCostsError] =
+    useState('')
+
+  const [costDrafts, setCostDrafts] =
+    useState({})
+
+  const [costVendorFilter, setCostVendorFilter] =
+    useState('')
+
+  const [costMissingOnly, setCostMissingOnly] =
+    useState(false)
+
+  const [costKeyword, setCostKeyword] =
+    useState('')
 
   // KOC
   const [kocPayouts, setKocPayouts] =
@@ -452,11 +450,10 @@ export default function AdminFinance() {
         const [
           readyRes,
           batchRes,
-          settleableRes,
-          settlementRes,
           kocRes,
-          invoiceRes,
           signatureRes,
+          costRes,
+          performanceRes,
         ] = await Promise.all([
           getMonthlyPayoutReadyVendors({
             Admin_id: adminId,
@@ -467,22 +464,9 @@ export default function AdminFinance() {
             Admin_id: adminId,
           }),
 
-          getSettleableVendors({
-            Admin_id: adminId,
-            month: selectedMonth,
-          }),
-
-          getVendorSettlements({
-            Admin_id: adminId,
-          }),
-
           getAdminKocPayouts({
             Admin_id: adminId,
             status: 'pending',
-          }),
-
-          getVendorSettlementInvoices({
-            Admin_id: adminId,
           }),
 
           // 簽核紀錄載入失敗只影響「撥款簽核紀錄」分頁，不拖垮整個財務頁
@@ -490,6 +474,21 @@ export default function AdminFinance() {
             Admin_id: adminId,
           }).catch((err) => {
             console.error('撥款簽核紀錄載入失敗', err)
+            return { failed: true, err }
+          }),
+
+          // 成本價列表同樣獨立，失敗只影響「商品成本價」分頁
+          getProductCosts({
+            Admin_id: adminId,
+          }).catch((err) => {
+            console.error('商品成本價載入失敗', err)
+            return { failed: true, err }
+          }),
+
+          getKocPerformance({
+            Admin_id: adminId,
+          }).catch((err) => {
+            console.error('KOC 合作成效載入失敗', err)
             return { failed: true, err }
           }),
         ])
@@ -502,24 +501,8 @@ export default function AdminFinance() {
           batchRes.data?.batches || []
         )
 
-        setSettleableVendors(
-          Array.isArray(settleableRes.data)
-            ? settleableRes.data
-            : settleableRes.data?.vendors || []
-        )
-
-        setSettlements(
-          normalizeSettlementList(
-            settlementRes.data
-          )
-        )
-
         setKocPayouts(
           normalizeKocList(kocRes.data)
-        )
-
-        setInvoices(
-          invoiceRes.data?.invoices || []
         )
 
         setSignatures(
@@ -529,6 +512,26 @@ export default function AdminFinance() {
         setSignaturesError(
           signatureRes.failed
             ? getErrorMessage(signatureRes.err, '撥款簽核紀錄載入失敗，請稍後再試。')
+            : ''
+        )
+
+        setProductCosts(
+          costRes.data?.products || []
+        )
+
+        setProductCostsError(
+          costRes.failed
+            ? getErrorMessage(costRes.err, '商品成本價載入失敗，請稍後再試。')
+            : ''
+        )
+
+        setKocPerformance(
+          performanceRes.failed ? null : performanceRes.data
+        )
+
+        setKocPerformanceError(
+          performanceRes.failed
+            ? getErrorMessage(performanceRes.err, 'KOC 合作成效載入失敗，請稍後再試。')
             : ''
         )
       } catch (err) {
@@ -602,63 +605,31 @@ export default function AdminFinance() {
   }, [readyVendors, payoutBatches])
 
 
-  const settlementSummary =
-    useMemo(() => {
-      let outstanding = 0
-      let paid = 0
-      let overdue = 0
-      let waitingToGenerate = 0
-
-      settleableVendors.forEach((item) => {
-        waitingToGenerate += Number(
-          item.Eligible_amount || 0
-        )
-      })
-
-      settlements.forEach((item) => {
-        const due = Number(
-          item.Amount_due ??
-            item.amount_due ??
-            0
-        )
-
-        const paidValue = Number(
-          item.Amount_paid ??
-            item.amount_paid ??
-            0
-        )
-
-        const outstandingValue = Number(
-          item.Outstanding_amount ??
-            item.outstanding_amount ??
-            Math.max(0, due - paidValue)
-        )
-
-        const status =
-          item.Status ?? item.status
-
-        paid += paidValue
-
-        if (
-          status === 'awaiting_payment' ||
-          status === 'partially_paid' ||
-          status === 'overdue'
-        ) {
-          outstanding += outstandingValue
-        }
-
-        if (status === 'overdue') {
-          overdue += outstandingValue
-        }
-      })
-
-      return {
-        outstanding,
-        paid,
-        overdue,
-        waitingToGenerate,
+  const costVendors = useMemo(() => {
+    const map = new Map()
+    productCosts.forEach((item) => {
+      if (!map.has(item.Vendor_id)) {
+        map.set(item.Vendor_id, item.Vendor_name || item.Vendor_id)
       }
-    }, [settleableVendors, settlements])
+    })
+    return Array.from(map, ([id, name]) => ({ id, name }))
+  }, [productCosts])
+
+
+  const missingCostCount = useMemo(
+    () => productCosts.filter((item) => item.Cost_price === null).length,
+    [productCosts]
+  )
+
+
+  const filteredProductCosts = useMemo(() => {
+    const keyword = costKeyword.trim().toLowerCase()
+    return productCosts.filter((item) =>
+      (!costVendorFilter || item.Vendor_id === costVendorFilter) &&
+      (!costMissingOnly || item.Cost_price === null) &&
+      (!keyword || (item.Product_name || '').toLowerCase().includes(keyword))
+    )
+  }, [productCosts, costVendorFilter, costMissingOnly, costKeyword])
 
 
   const pendingKocAmount =
@@ -819,122 +790,53 @@ export default function AdminFinance() {
 
 
   // ======================================================
-  // 服務費月結操作
+  // 商品成本價
   // ======================================================
 
-  const handleGenerateSettlement = (vendor) => {
-    const vendorId = vendor.Vendor_id
-    const vendorName = vendor.Vendor_name
-    const serviceFee = vendor.Eligible_amount
+  const handleSaveCost = async (product) => {
+    const productId = product.Product_id
+    const draft = costDrafts[productId]
+    const value = Number(draft)
 
-    openModal({
-      type: 'confirm',
-      title: '產生服務費月結單',
-      msg: `確定要產生 ${vendorName} 的 ${monthLabel(selectedMonth)}服務費月結單嗎？\n\n15% 服務費：${money(serviceFee)}`,
-      onConfirm: async () => {
-        closeModal()
-        const key = `settlement-generate-${vendorId}`
-        setProcessingKey(key)
-
-        try {
-          const res = await generateVendorSettlement({
-            Admin_id: adminId,
-            vendor_id: vendorId,
-            month: selectedMonth,
-          })
-
-          if (res.data?.success === false) {
-            throw new Error(res.data.err || '產生服務費月結單失敗')
-          }
-
-          showToast(`${monthLabel(selectedMonth)}服務費月結單已產生。`, 'success')
-          await loadAll(false)
-        } catch (err) {
-          showToast(getErrorMessage(err, '產生服務費月結單失敗'), 'error')
-        } finally {
-          setProcessingKey('')
-        }
-      }
-    })
-  }
-
-
-  const handleGenerateAllSettlements = () => {
-    openModal({
-      type: 'confirm',
-      title: '批次產生服務費月結單',
-      msg: `確定要產生 ${monthLabel(selectedMonth)} 所有符合資格廠商的服務費月結單嗎？`,
-      onConfirm: async () => {
-        closeModal()
-        const key = 'settlement-generate-all'
-        setProcessingKey(key)
-
-        try {
-          const res = await generateVendorSettlement({
-            Admin_id: adminId,
-            month: selectedMonth,
-          })
-
-          if (res.data?.success === false) {
-            throw new Error(res.data.err || '批次產生服務費月結單失敗')
-          }
-
-          showToast(`已完成 ${monthLabel(selectedMonth)} 服務費月結。`, 'success')
-          await loadAll(false)
-        } catch (err) {
-          showToast(getErrorMessage(err, '批次產生服務費月結單失敗'), 'error')
-        } finally {
-          setProcessingKey('')
-        }
-      }
-    })
-  }
-
-
-  const handleConfirmSettlementRemittance = (paymentId, action) => {
-    const processConfirm = async (actionReason) => {
-      closeModal()
-      const key = `settlement-remittance-${paymentId}`
-      setProcessingKey(key)
-
-      try {
-        const res = await confirmVendorSettlementRemittance({
-          Admin_id: adminId,
-          payment_id: paymentId,
-          action,
-          Action_reason: actionReason,
-        })
-
-        if (res.data?.success === false) {
-          throw new Error(res.data.err || '處理失敗')
-        }
-
-        showToast('服務費確認處理成功！', 'success')
-        await loadAll(false)
-      } catch (err) {
-        showToast(getErrorMessage(err, '確認廠商服務費失敗'), 'error')
-      } finally {
-        setProcessingKey('')
-      }
+    if (draft === undefined || draft === '' || !Number.isFinite(value) || value < 0) {
+      showToast('成本價必須是 0 以上的數字', 'error')
+      return
     }
 
-    if (action === 'reject') {
-      openModal({
-        type: 'prompt',
-        title: '退回服務費',
-        msg: '請輸入退回原因（會顯示給廠商看）：',
-        placeholder: '請輸入原因',
-        requireInput: true,
-        danger: true,
-        onConfirm: processConfirm
+    const key = `cost-${productId}`
+    setProcessingKey(key)
+
+    try {
+      const res = await updateProductCost({
+        Admin_id: adminId,
+        product_id: productId,
+        cost_price: draft,
       })
-    } else {
-      openModal({
-        type: 'confirm',
-        title: '確認收到服務費',
-        msg: '確定已經收到這筆匯款，要確認並視情況開立服務費發票嗎？',
-        onConfirm: () => processConfirm(null)
+
+      if (res.data?.success === false) {
+        throw new Error(res.data.err || '設定成本價失敗')
+      }
+
+      const resolved = res.data?.resolved_receivable_count || 0
+      showToast(
+        res.data?.warning ||
+          (resolved
+            ? `已設定成本價，並重算 ${resolved} 筆待處理的貨款`
+            : '已設定成本價'),
+        res.data?.warning ? 'error' : 'success'
+      )
+
+      setCostDrafts((prev) => {
+        const next = { ...prev }
+        delete next[productId]
+        return next
       })
+
+      await loadAll(false)
+    } catch (err) {
+      showToast(getErrorMessage(err, '設定成本價失敗'), 'error')
+    } finally {
+      setProcessingKey('')
     }
   }
 
@@ -1073,14 +975,19 @@ export default function AdminFinance() {
       icon: ArrowDownToLine,
     },
     {
-      key: 'settlement',
-      label: '廠商服務費',
-      icon: ArrowUpFromLine,
+      key: 'costs',
+      label: '商品成本價',
+      icon: ReceiptText,
     },
     {
       key: 'koc',
       label: 'KOC 分潤',
       icon: Banknote,
+    },
+    {
+      key: 'performance',
+      label: 'KOC 合作成效',
+      icon: TrendingUp,
     },
     {
       key: 'signatures',
@@ -1124,10 +1031,9 @@ export default function AdminFinance() {
           </h1>
 
           <p className="mt-2 max-w-3xl text-[11px] leading-relaxed text-[#8C8880] sm:text-xs">
-            廠商貨款與平台服務費採兩筆獨立月結金流。ShareBuy
-            依月結單全額撥付貨款給廠商；廠商另外依有效成交額支付
-            15% 平台服務費。KOC 5% 分潤由 ShareBuy
-            從平台服務費收入中負擔。
+            消費者付款由 ShareBuy 代收，平台依跟廠商談好的收貨成本價，
+            每月結算撥款給廠商；售價與成本價的差額是平台收入，KOC
+            分潤也由平台負擔。
           </p>
         </div>
 
@@ -1179,11 +1085,9 @@ export default function AdminFinance() {
         />
 
         <SummaryCard
-          title="廠商待繳服務費"
-          value={
-            settlementSummary.outstanding
-          }
-          hint="已產生服務費月結單、尚未繳清"
+          title="待設定成本價商品"
+          displayValue={`${missingCostCount} 項`}
+          hint="未設定成本價的商品賣出後，貨款會暫停月結"
           icon={ReceiptText}
         />
 
@@ -1671,631 +1575,319 @@ export default function AdminFinance() {
 
 
       {/* ==================================================
-          廠商服務費
+          商品成本價
       ================================================== */}
-      {activeTab ===
-        'settlement' && (
+      {activeTab === 'costs' && (
         <section className="space-y-5">
-          <div className="flex flex-col gap-3 rounded-[1.5rem] border border-[#E2DDD4] bg-white p-5 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="text-[10px] font-bold tracking-wider text-[#8C8880]">
-                月結月份
-              </p>
-
-              <input
-                type="month"
-                value={selectedMonth}
-                onChange={(event) =>
-                  setSelectedMonth(
-                    event.target.value
-                  )
-                }
-                className="mt-2 rounded-xl border border-[#E2DDD4] bg-white px-3 py-2 text-sm font-bold text-[#1A1A18] outline-none focus:border-[#B89B6A]"
-              />
-            </div>
-
-            <div className="text-[10px] leading-relaxed text-[#8C8880] sm:text-right">
-              <p>
-                本期：
-                <span className="font-bold text-[#1A1A18]">
-                  {monthLabel(
-                    selectedMonth
-                  )}
-                </span>
-              </p>
-
-              <p>
-                平台服務費固定為有效成交額的 15%。
-              </p>
-            </div>
-          </div>
-
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <SummaryCard
-              title="廠商尚待繳服務費"
-              value={
-                settlementSummary.outstanding
-              }
-              hint="已產生月結單、尚未繳清"
-              icon={ReceiptText}
-              emphasis
-            />
-
-            <SummaryCard
-              title="待產生月結服務費"
-              value={
-                settlementSummary.waitingToGenerate
-              }
-              hint={`${settleableVendors.length} 個廠商`}
-              icon={Clock3}
-            />
-
-            <SummaryCard
-              title="累計已收服務費"
-              value={
-                settlementSummary.paid
-              }
-              hint="平台已確認收款"
-              icon={CheckCircle2}
-            />
-
-            <SummaryCard
-              title="逾期未繳"
-              value={
-                settlementSummary.overdue
-              }
-              hint="需後續追蹤"
-              icon={AlertCircle}
-            />
-          </div>
-
-
-          {/* 待產生服務費月結 */}
           <div className="overflow-hidden rounded-[1.5rem] border border-[#E2DDD4] bg-white">
-            <div className="flex flex-col gap-3 border-b border-[#E2DDD4] bg-[#F8F9FA] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-4 border-b border-[#E2DDD4] bg-[#F8F9FA] px-5 py-4 lg:flex-row lg:items-end lg:justify-between">
               <div>
                 <h2 className="text-sm font-black text-[#1A1A18]">
-                  待產生服務費月結
+                  商品收貨成本價
                 </h2>
 
-                <p className="mt-1 text-[10px] text-[#8C8880]">
-                  {monthLabel(
-                    selectedMonth
-                  )}已取得結算資格的 15% 平台服務費。
+                <p className="mt-1 max-w-2xl text-[10px] leading-relaxed text-[#8C8880]">
+                  每月撥給廠商的貨款 = 賣出件數 × 成本價。調整成本價只影響之後完成的訂單，已經算好的貨款不會被改寫；
+                  還沒設定成本價的商品賣出後，貨款會停在「待設定成本價」，設定後自動重算。
                 </p>
               </div>
 
-              {settleableVendors.length >
-                0 && (
-                <ActionButton
-                  primary
-                  disabled={
-                    processingKey ===
-                    'settlement-generate-all'
-                  }
-                  onClick={
-                    handleGenerateAllSettlements
-                  }
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  type="search"
+                  value={costKeyword}
+                  onChange={(e) => setCostKeyword(e.target.value)}
+                  placeholder="搜尋商品名稱"
+                  className="rounded-xl border border-[#E2DDD4] bg-white px-3 py-2 text-xs outline-none focus:border-[#C8522A]"
+                />
+
+                <select
+                  value={costVendorFilter}
+                  onChange={(e) => setCostVendorFilter(e.target.value)}
+                  className="rounded-xl border border-[#E2DDD4] bg-white px-3 py-2 text-xs outline-none focus:border-[#C8522A]"
                 >
-                  {processingKey ===
-                  'settlement-generate-all'
-                    ? '產生中...'
-                    : '全部產生月結'}
-                </ActionButton>
-              )}
+                  <option value="">全部廠商</option>
+                  {costVendors.map((vendor) => (
+                    <option key={vendor.id} value={vendor.id}>
+                      {vendor.name}
+                    </option>
+                  ))}
+                </select>
+
+                <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-bold text-[#1A1A18]">
+                  <input
+                    type="checkbox"
+                    checked={costMissingOnly}
+                    onChange={(e) => setCostMissingOnly(e.target.checked)}
+                    className="accent-[#C8522A]"
+                  />
+                  只看未設定（{missingCostCount}）
+                </label>
+              </div>
             </div>
 
-            {settleableVendors.length ===
-            0 ? (
+            {productCostsError ? (
               <EmptyState>
-                目前沒有符合此月份服務費月結資格的廠商
+                {productCostsError}
+              </EmptyState>
+            ) : filteredProductCosts.length === 0 ? (
+              <EmptyState>
+                {productCosts.length === 0
+                  ? '目前沒有任何商品'
+                  : '沒有符合條件的商品'}
               </EmptyState>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[760px]">
+                <table className="w-full min-w-[860px]">
                   <thead className="border-b border-[#E2DDD4]">
                     <tr className="text-left text-[10px] font-bold text-[#8C8880]">
-                      <th className="px-5 py-3">
-                        廠商
-                      </th>
-
-                      <th className="px-5 py-3">
-                        訂單數
-                      </th>
-
-                      <th className="px-5 py-3">
-                        有效成交額
-                      </th>
-
-                      <th className="px-5 py-3">
-                        15% 服務費
-                      </th>
-
-                      <th className="px-5 py-3">
-                        操作
-                      </th>
+                      <th className="px-5 py-3">商品</th>
+                      <th className="px-5 py-3">廠商</th>
+                      <th className="px-5 py-3">售價</th>
+                      <th className="px-5 py-3">成本價</th>
+                      <th className="px-5 py-3">每件毛利</th>
+                      <th className="px-5 py-3">等待中的貨款</th>
+                      <th className="px-5 py-3">操作</th>
                     </tr>
                   </thead>
 
                   <tbody className="divide-y divide-[#E2DDD4]">
-                    {settleableVendors.map(
-                      (vendor) => (
-                        <tr
-                          key={
-                            vendor.Vendor_id
-                          }
-                        >
+                    {filteredProductCosts.map((item) => {
+                      const productId = item.Product_id
+                      const salePrice = Number(item.Discounted_price ?? item.Price ?? 0)
+                      const draft = costDrafts[productId]
+                      const shownCost = draft ?? (item.Cost_price ?? '')
+                      const costNumber = shownCost === '' ? null : Number(shownCost)
+                      const margin =
+                        costNumber === null || !Number.isFinite(costNumber)
+                          ? null
+                          : salePrice - costNumber
+                      const dirty =
+                        draft !== undefined &&
+                        draft !== String(item.Cost_price ?? '')
+                      const saving = processingKey === `cost-${productId}`
+
+                      return (
+                        <tr key={productId} className="text-xs text-[#1A1A18]">
                           <td className="px-5 py-4">
-                            <p className="text-xs font-black text-[#1A1A18]">
-                              {
-                                vendor.Vendor_name
-                              }
+                            <p className="font-bold">
+                              {item.Product_name}
+                              {item.Is_bundle && (
+                                <span className="ml-2 rounded-md bg-[#F5F0E8] px-1.5 py-0.5 text-[9px] font-bold text-[#8A6734]">
+                                  組合
+                                </span>
+                              )}
                             </p>
-
-                            <p className="mt-1 text-[10px] text-[#8C8880]">
-                              {
-                                vendor.Vendor_id
-                              }
-                            </p>
+                            <p className="text-[10px] text-[#8C8880]">#{productId}</p>
                           </td>
 
-                          <td className="px-5 py-4 text-xs font-bold text-[#1A1A18]">
-                            {
-                              vendor.Eligible_count
-                            }
+                          <td className="px-5 py-4 text-[11px]">
+                            {item.Vendor_name || item.Vendor_id}
                           </td>
 
-                          <td className="px-5 py-4 text-xs font-bold text-[#1A1A18]">
-                            {money(
-                              vendor.Eligible_sales
+                          <td className="px-5 py-4 font-bold">
+                            {money(salePrice)}
+                            {item.Discounted_price !== null &&
+                              item.Discounted_price !== undefined &&
+                              item.Discounted_price !== item.Price && (
+                                <p className="text-[10px] font-normal text-[#8C8880] line-through">
+                                  {money(item.Price)}
+                                </p>
+                              )}
+                          </td>
+
+                          <td className="px-5 py-4">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[10px] text-[#8C8880]">NT$</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="1"
+                                inputMode="decimal"
+                                value={shownCost}
+                                placeholder="未設定"
+                                onChange={(e) =>
+                                  setCostDrafts((prev) => ({
+                                    ...prev,
+                                    [productId]: e.target.value,
+                                  }))
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && dirty) handleSaveCost(item)
+                                }}
+                                className={`w-24 rounded-lg border px-2 py-1.5 text-xs outline-none focus:border-[#C8522A] ${
+                                  item.Cost_price === null && !dirty
+                                    ? 'border-[#F2C9BC] bg-[#FDF0ED]'
+                                    : 'border-[#E2DDD4] bg-white'
+                                }`}
+                              />
+                            </div>
+                          </td>
+
+                          <td className="px-5 py-4">
+                            {margin === null ? (
+                              <span className="text-[10px] text-[#8C8880]">—</span>
+                            ) : (
+                              <span className={`text-[11px] font-bold ${margin < 0 ? 'text-[#D93025]' : 'text-[#2F6F45]'}`}>
+                                {money(margin)}
+                                {salePrice > 0 && (
+                                  <span className="ml-1 text-[10px] font-normal text-[#8C8880]">
+                                    （{Math.round((margin / salePrice) * 100)}%）
+                                  </span>
+                                )}
+                              </span>
                             )}
                           </td>
 
-                          <td className="px-5 py-4 text-xs font-black text-[#C8522A]">
-                            {money(
-                              vendor.Eligible_amount
+                          <td className="px-5 py-4">
+                            {item.Waiting_receivable_count > 0 ? (
+                              <span className="rounded-full bg-[#FDF0ED] px-2 py-1 text-[10px] font-bold text-[#C8522A]">
+                                {item.Waiting_receivable_count} 筆待計算
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-[#8C8880]">—</span>
                             )}
                           </td>
 
                           <td className="px-5 py-4">
                             <ActionButton
-                              disabled={
-                                processingKey ===
-                                `settlement-generate-${vendor.Vendor_id}`
-                              }
-                              onClick={() =>
-                                handleGenerateSettlement(
-                                  vendor
-                                )
-                              }
+                              primary
+                              disabled={!dirty || saving}
+                              onClick={() => handleSaveCost(item)}
                             >
-                              {processingKey ===
-                              `settlement-generate-${vendor.Vendor_id}`
-                                ? '產生中...'
-                                : '產生月結單'}
+                              {saving ? '儲存中...' : '儲存'}
                             </ActionButton>
                           </td>
                         </tr>
                       )
-                    )}
+                    })}
                   </tbody>
                 </table>
               </div>
             )}
           </div>
+        </section>
+      )}
 
 
-          {/* 服務費月結紀錄 */}
-          <div className="overflow-hidden rounded-[1.5rem] border border-[#E2DDD4] bg-white">
-            <div className="border-b border-[#E2DDD4] bg-[#F8F9FA] px-5 py-4">
-              <h2 className="text-sm font-black text-[#1A1A18]">
-                服務費月結紀錄
-              </h2>
-
-              <p className="mt-1 text-[10px] text-[#8C8880]">
-                Vendor → ShareBuy 的 15% 平台服務費。
-              </p>
-            </div>
-
-            {settlements.length === 0 ? (
+      {/* ==================================================
+          KOC 合作成效
+      ================================================== */}
+      {activeTab === 'performance' && (
+        <section className="space-y-5">
+          {kocPerformanceError ? (
+            <div className="rounded-[1.5rem] border border-[#E2DDD4] bg-white">
               <EmptyState>
-                尚無服務費月結紀錄
+                {kocPerformanceError}
               </EmptyState>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[980px]">
-                  <thead className="border-b border-[#E2DDD4]">
-                    <tr className="text-left text-[10px] font-bold text-[#8C8880]">
-                      <th className="px-5 py-3">
-                        月份
-                      </th>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <SummaryCard
+                  title="KOC 帶來淨營業額"
+                  value={kocPerformance?.total?.net_sales || 0}
+                  hint={`${kocPerformance?.total?.net_order_count || 0} 張有效訂單（已扣除取消與退款）`}
+                  icon={TrendingUp}
+                  emphasis
+                />
 
-                      <th className="px-5 py-3">
-                        廠商
-                      </th>
+                <SummaryCard
+                  title="平台付出 KOC 分潤"
+                  value={kocPerformance?.total?.commission || 0}
+                  hint="KOC 分潤全部由平台負擔，已排除退貨收回的部分"
+                  icon={Banknote}
+                />
 
-                      <th className="px-5 py-3">
-                        有效成交額
-                      </th>
+                <SummaryCard
+                  title="平台毛利"
+                  value={kocPerformance?.total?.gross_profit || 0}
+                  hint={
+                    kocPerformance?.total?.cost_complete === false
+                      ? '有商品尚未設定成本價，毛利偏高、僅供參考'
+                      : '淨營業額 − 商品成本價 − KOC 分潤'
+                  }
+                  icon={ReceiptText}
+                />
 
-                      <th className="px-5 py-3">
-                        應繳服務費
-                      </th>
-
-                      <th className="px-5 py-3">
-                        已繳
-                      </th>
-
-                      <th className="px-5 py-3">
-                        到期日
-                      </th>
-
-                      <th className="px-5 py-3">
-                        狀態
-                      </th>
-
-                      <th className="px-5 py-3">
-                        操作
-                      </th>
-                    </tr>
-                  </thead>
-
-                  <tbody className="divide-y divide-[#E2DDD4]">
-                    {settlements.map(
-                      (item) => {
-                        const settlementId =
-                          item.Settlement_id ??
-                          item.settlement_id
-
-                        const status =
-                          item.Status ??
-                          item.status
-
-                        const vendorName =
-                          item.Vendor_name ??
-                          item.vendor_name ??
-                          '—'
-
-                        const vendorId =
-                          item.Vendor_id ??
-                          item.vendor_id ??
-                          ''
-
-                        const periodStart =
-                          item.Period_start ??
-                          item.period_start
-
-                        const month =
-                          item.Month ??
-                          item.month ??
-                          (periodStart
-                            ? String(
-                                periodStart
-                              ).slice(0, 7)
-                            : '')
-
-                        const grossSales =
-                          item.Gross_sales ??
-                          item.gross_sales ??
-                          0
-
-                        const amountDue =
-                          item.Amount_due ??
-                          item.amount_due ??
-                          0
-
-                        const amountPaid =
-                          item.Amount_paid ??
-                          item.amount_paid ??
-                          0
-
-                        const dueDate =
-                          item.Due_date ??
-                          item.due_date
-
-                        return (
-                          <tr
-                            key={
-                              settlementId
-                            }
-                          >
-                            <td className="px-5 py-4 text-xs font-black text-[#1A1A18]">
-                              {monthLabel(
-                                month
-                              )}
-                            </td>
-
-                            <td className="px-5 py-4">
-                              <p className="text-xs font-black text-[#1A1A18]">
-                                {
-                                  vendorName
-                                }
-                              </p>
-
-                              <p className="mt-1 text-[10px] text-[#8C8880]">
-                                {
-                                  vendorId
-                                }
-                              </p>
-                            </td>
-
-                            <td className="px-5 py-4 text-xs font-bold text-[#1A1A18]">
-                              {money(
-                                grossSales
-                              )}
-                            </td>
-
-                            <td className="px-5 py-4 text-xs font-black text-[#C8522A]">
-                              {money(
-                                amountDue
-                              )}
-                            </td>
-
-                            <td className="px-5 py-4 text-xs font-bold text-[#1A1A18]">
-                              {money(
-                                amountPaid
-                              )}
-                            </td>
-
-                            <td className="px-5 py-4 text-[10px] text-[#8C8880]">
-                              {dateText(
-                                dueDate
-                              )}
-                            </td>
-
-                            <td className="px-5 py-4">
-                              <StatusBadge
-                                status={
-                                  status
-                                }
-                                type="settlement"
-                              />
-                            </td>
-
-                            <td className="px-5 py-4">
-                              {item.latest_payment?.status === 'pending' ? (
-                                <div className="space-y-2">
-                                  <p className="text-[9px] leading-relaxed text-[#8C8880]">
-                                    廠商已回報：{money(item.latest_payment.amount)}
-                                    <br />
-                                    帳號後5碼：{item.latest_payment.reference_no || '—'}
-                                    <br />
-                                    匯款日期：{dateText(item.latest_payment.paid_at)}
-                                  </p>
-                                  <div className="flex gap-2">
-                                    <ActionButton
-                                      disabled={
-                                        processingKey ===
-                                        `settlement-remittance-${item.latest_payment.payment_id}`
-                                      }
-                                      onClick={() =>
-                                        handleConfirmSettlementRemittance(
-                                          item.latest_payment.payment_id,
-                                          'reject'
-                                        )
-                                      }
-                                    >
-                                      退回
-                                    </ActionButton>
-                                    <ActionButton
-                                      primary
-                                      disabled={
-                                        processingKey ===
-                                        `settlement-remittance-${item.latest_payment.payment_id}`
-                                      }
-                                      onClick={() =>
-                                        handleConfirmSettlementRemittance(
-                                          item.latest_payment.payment_id,
-                                          'confirm'
-                                        )
-                                      }
-                                    >
-                                      確認收到
-                                    </ActionButton>
-                                  </div>
-                                </div>
-                              ) : [
-                                  'awaiting_payment',
-                                  'partially_paid',
-                                  'overdue',
-                                ].includes(status) ? (
-                                <span className="text-[10px] text-[#8C8880]">
-                                  等待廠商回報
-                                </span>
-                              ) : (
-                                <span className="text-[10px] text-[#8C8880]">
-                                  —
-                                </span>
-                              )}
-
-                              {item.invoice?.status === 'issued' && (
-                                <p className="mt-2 text-[9px] font-bold text-[#1A1A18]">
-                                  發票號碼：{item.invoice.invoice_number}
-                                </p>
-                              )}
-                              {item.invoice?.status === 'failed' && (
-                                <p className="mt-2 text-[9px] font-bold text-[#D93025]">
-                                  開票失敗：{item.invoice.error_message || '—'}
-                                </p>
-                              )}
-                            </td>
-                          </tr>
-                        )
-                      }
-                    )}
-                  </tbody>
-                </table>
+                <SummaryCard
+                  title="ROAS"
+                  displayValue={roasText(kocPerformance?.total?.roas)}
+                  hint="淨營業額 ÷ KOC 分潤；大於 1 代表帶來的營業額高於付出的分潤"
+                  icon={CheckCircle2}
+                />
               </div>
-            )}
-          </div>
 
 
-          {/* 服務費發票 */}
-          <div className="overflow-hidden rounded-[1.5rem] border border-[#E2DDD4] bg-white">
-            <button
-              type="button"
-              onClick={() =>
-                setShowInvoices(
-                  (value) => !value
-                )
-              }
-              className="flex w-full items-center justify-between gap-3 bg-[#F8F9FA] px-5 py-4 text-left"
-            >
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-[#B89B6A]">
-                  <FileText size={17} />
-                </div>
-
-                <div>
-                  <p className="text-sm font-black text-[#1A1A18]">
-                    服務費發票
-                  </p>
+              <div className="overflow-hidden rounded-[1.5rem] border border-[#E2DDD4] bg-white">
+                <div className="border-b border-[#E2DDD4] bg-[#F8F9FA] px-5 py-4">
+                  <h2 className="text-sm font-black text-[#1A1A18]">
+                    各活動合作成效
+                  </h2>
 
                   <p className="mt-1 text-[10px] text-[#8C8880]">
-                    ShareBuy 開給 Vendor 的平台服務費發票
+                    透過 KOC 優惠碼帶出的銷售。商品成本優先用訂單完成時的成本價，還沒完成的訂單用商品目前的成本價。
                   </p>
                 </div>
-              </div>
 
-              {showInvoices ? (
-                <ChevronUp
-                  size={17}
-                  className="text-[#8C8880]"
-                />
-              ) : (
-                <ChevronDown
-                  size={17}
-                  className="text-[#8C8880]"
-                />
-              )}
-            </button>
-
-            {showInvoices && (
-              <>
-                {invoices.length === 0 ? (
+                {!kocPerformance?.campaigns?.length ? (
                   <EmptyState>
-                    尚無服務費發票紀錄
+                    目前還沒有 KOC 優惠碼帶出的訂單
                   </EmptyState>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[820px]">
-                      <thead className="border-t border-b border-[#E2DDD4]">
+                    <table className="w-full min-w-[900px]">
+                      <thead className="border-b border-[#E2DDD4]">
                         <tr className="text-left text-[10px] font-bold text-[#8C8880]">
-                          <th className="px-5 py-3">
-                            廠商
-                          </th>
-
-                          <th className="px-5 py-3">
-                            結算單
-                          </th>
-
-                          <th className="px-5 py-3">
-                            未稅服務費
-                          </th>
-
-                          <th className="px-5 py-3">
-                            稅額
-                          </th>
-
-                          <th className="px-5 py-3">
-                            發票總額
-                          </th>
-
-                          <th className="px-5 py-3">
-                            發票號碼
-                          </th>
-
-                          <th className="px-5 py-3">
-                            狀態
-                          </th>
+                          <th className="px-5 py-3">活動</th>
+                          <th className="px-5 py-3 text-right">GMV</th>
+                          <th className="px-5 py-3 text-right">淨營業額</th>
+                          <th className="px-5 py-3 text-right">商品成本</th>
+                          <th className="px-5 py-3 text-right">KOC 分潤</th>
+                          <th className="px-5 py-3 text-right">平台毛利</th>
+                          <th className="px-5 py-3 text-right">ROAS</th>
                         </tr>
                       </thead>
 
                       <tbody className="divide-y divide-[#E2DDD4]">
-                        {invoices.map(
-                          (invoice) => (
-                            <tr
-                              key={
-                                invoice.invoice_id
-                              }
-                            >
-                              <td className="px-5 py-4">
-                                <p className="text-xs font-black text-[#1A1A18]">
-                                  {
-                                    invoice.vendor_name
-                                  }
-                                </p>
-
-                                <p className="mt-1 text-[10px] text-[#8C8880]">
-                                  {
-                                    invoice.vendor_id
-                                  }
-                                </p>
-                              </td>
-
-                              <td className="px-5 py-4 text-[10px] text-[#8C8880]">
-                                {invoice.settlement_id
-                                  ? `#${invoice.settlement_id}`
-                                  : '—'}
-                              </td>
-
-                              <td className="px-5 py-4 text-xs font-bold text-[#1A1A18]">
-                                {money(
-                                  invoice.service_fee
-                                )}
-                              </td>
-
-                              <td className="px-5 py-4 text-xs font-bold text-[#1A1A18]">
-                                {money(
-                                  invoice.tax_amount
-                                )}
-                              </td>
-
-                              <td className="px-5 py-4 text-xs font-black text-[#1A1A18]">
-                                {money(
-                                  invoice.total_amount
-                                )}
-                              </td>
-
-                              <td className="px-5 py-4 text-[10px] text-[#8C8880]">
-                                {
-                                  invoice.invoice_number ||
-                                  '—'
-                                }
-                              </td>
-
-                              <td className="px-5 py-4">
-                                <span
-                                  className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-bold ${
-                                    invoice.status ===
-                                    'issued'
-                                      ? 'bg-[#EEF7F0] text-[#2F6F45]'
-                                      : invoice.status ===
-                                        'failed'
-                                      ? 'bg-[#FFF0F0] text-[#D93025]'
-                                      : 'bg-[#F5F0E8] text-[#8A6734]'
-                                  }`}
-                                >
-                                  {invoice.status ===
-                                  'issued'
-                                    ? '已開立'
-                                    : invoice.status ===
-                                      'failed'
-                                    ? '開立失敗'
-                                    : '待開立'}
-                                </span>
-                              </td>
-                            </tr>
-                          )
-                        )}
+                        {kocPerformance.campaigns.map((row) => (
+                          <tr key={row.campaign_id} className="text-xs text-[#1A1A18]">
+                            <td className="px-5 py-4">
+                              <p className="font-bold">{row.campaign_name || '（未命名活動）'}</p>
+                              <p className="text-[10px] text-[#8C8880]">
+                                {row.vendor_name || row.vendor_id}・{row.order_count} 單，淨 {row.net_order_count} 單
+                              </p>
+                            </td>
+                            <td className="px-5 py-4 text-right">{money(row.gmv)}</td>
+                            <td className="px-5 py-4 text-right font-bold">{money(row.net_sales)}</td>
+                            <td className="px-5 py-4 text-right text-[#8C8880]">
+                              {money(row.cost)}
+                              {!row.cost_complete && (
+                                <p className="text-[9px] font-bold text-[#C8522A]">成本不完整</p>
+                              )}
+                            </td>
+                            <td className="px-5 py-4 text-right text-[#8C8880]">{money(row.commission)}</td>
+                            <td className={`px-5 py-4 text-right font-bold ${row.gross_profit < 0 ? 'text-[#D93025]' : 'text-[#2F6F45]'}`}>
+                              {money(row.gross_profit)}
+                            </td>
+                            <td className={`px-5 py-4 text-right font-black ${
+                              row.roas === null
+                                ? 'text-[#8C8880]'
+                                : row.roas >= 1
+                                  ? 'text-[#C8522A]'
+                                  : 'text-[#D93025]'
+                            }`}>
+                              {roasText(row.roas)}
+                            </td>
+                          </tr>
+                        ))}
                       </tbody>
                     </table>
                   </div>
                 )}
-              </>
-            )}
-          </div>
+              </div>
+            </>
+          )}
         </section>
       )}
 
@@ -2317,7 +1909,7 @@ export default function AdminFinance() {
             <SummaryCard
               title="撥款原則"
               value={0}
-              hint="Vendor 15% 服務費確認入帳後，對應 KOC 5% 分潤才會進入可撥款流程。"
+              hint="KOC 分潤由平台負擔，訂單完成後即可申請提領。"
               icon={CheckCircle2}
             />
           </div>
@@ -2331,7 +1923,7 @@ export default function AdminFinance() {
                 </h2>
 
                 <p className="mt-1 text-[10px] text-[#8C8880]">
-                  平台確認服務費入帳後，才能處理對應分潤。
+                  KOC 申請提領後，在這裡確認匯款並完成電子簽核。
                 </p>
               </div>
 
@@ -2646,11 +2238,10 @@ export default function AdminFinance() {
               {[
                 ['簽署人', `${signatureDetail.Signer_name}（${signatureDetail.Signer_email}）`],
                 ['簽署時間', dateTimeText(signatureDetail.Signed_at)],
-                ['身分驗證', signatureDetail.Auth_method === 'password' ? '重新輸入登入密碼' : signatureDetail.Auth_method],
+                ['身分驗證', signatureDetail.Auth_method === 'password' ? '密碼驗證成功' : signatureDetail.Auth_method],
                 ['IP 位址', signatureDetail.Ip_address],
-                ['裝置', signatureDetail.User_agent],
+                ['裝置', deviceText(signatureDetail.User_agent)],
                 ['交易編號', signatureDetail.Payload?.transaction_reference],
-                ['雜湊值', signatureDetail.Record_hash],
                 ['完整性', signatureDetail.Is_valid
                   ? '驗證通過，紀錄與簽名圖皆未被竄改'
                   : signatureDetail.Image_valid === false

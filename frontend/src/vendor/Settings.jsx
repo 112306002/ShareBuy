@@ -646,8 +646,8 @@ export default function Settings() {
 
             <p className="mt-2 text-[11px] sm:text-xs leading-relaxed text-[#8C8880]">
               平台會先代收消費者支付的商品款。訂單符合撥款條件後，
-              ShareBuy 會將折扣後商品成交額全額撥付至您設定的銀行帳戶。
-              平台 15% 服務費會另外產生結算單，不會直接從這筆商品款中扣除。
+              ShareBuy 會依跟您談好的商品收貨成本價，每月將貨款撥付至您設定的銀行帳戶，
+              不另外收取平台服務費。
             </p>
 
           </div>

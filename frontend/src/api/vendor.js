@@ -464,45 +464,8 @@ export const getVendorReceivables = (
 }
 
 // ======================================================
-// Vendor 服務費月結：Vendor → ShareBuy
-// ======================================================
-
-// 15% 平台服務費月結總覽
-export const getVendorSettlementOverview = (
-  vendorId
-) => {
-  return api.get('/vendor/settlement/overview', {
-    params: {
-      vendor_id: vendorId,
-    },
-  })
-}
-
-// 每月服務費結算單
-export const getVendorSettlements = (
-  vendorId
-) => {
-  return api.get('/vendor/settlement/list', {
-    params: {
-      vendor_id: vendorId,
-    },
-  })
-}
-
-// 回報服務費結算款已匯款
-export const reportVendorSettlementPayment = (data) => {
-  return api.post('/vendor/settlement/payment/report', data)
-}
-
-// ======================================================
 // 舊名稱相容
 // ======================================================
-
-export const getVendorFinanceOverview =
-  getVendorSettlementOverview
-
-export const getVendorFinanceTransactions =
-  getVendorSettlements
 
 // 貨款已改為平台主動月結
 export const requestVendorPayout = (data) => {

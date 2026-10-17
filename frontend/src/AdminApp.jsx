@@ -57,6 +57,7 @@ export default function AdminApp() {
   const location = useLocation();
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [adminEmail, setAdminEmail] = useState('');
+  const [adminName, setAdminName] = useState('');
   
   // 管理員身分狀態
   const [adminRole, setAdminRole] = useState('super_admin');
@@ -77,6 +78,7 @@ export default function AdminApp() {
     } else {
       setIsAuthenticated(true);
       setAdminEmail(email || 'Admin');
+      setAdminName(localStorage.getItem('admin_name') || '');
       const role = localStorage.getItem('admin_role');
       if (role) setAdminRole(role);
     }
@@ -99,6 +101,9 @@ export default function AdminApp() {
   };
 
   if (!isAuthenticated) return null;
+
+  // 舊的登入沒有存 admin_name，退回用信箱 @ 前面那段
+  const displayName = adminName || adminEmail.split('@')[0];
 
   // 根據角色定義左側選單與允許的路由
   const allMenuItems = [
@@ -219,11 +224,11 @@ export default function AdminApp() {
                 className="flex items-center gap-3 hover:opacity-80 transition-opacity focus:outline-none py-2"
               >
                 <div className="text-right hidden sm:block">
-                  <div className="text-sm font-black text-[#1A1A18]">{adminEmail.split('@')[0]}</div>
+                  <div className="text-sm font-black text-[#1A1A18]">{displayName}</div>
                   <div className="text-[10px] font-bold text-[#C8522A] tracking-wider uppercase">{adminRole}</div>
                 </div>
                 <div className="w-8 h-8 md:w-10 md:h-10 rounded-full bg-[#1A1A18] text-white flex items-center justify-center font-bold uppercase text-sm md:text-base shadow-sm">
-                  {adminEmail.charAt(0)}
+                  {displayName.charAt(0)}
                 </div>
               </button>
 

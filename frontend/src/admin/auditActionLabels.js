@@ -20,6 +20,7 @@ export const AUDIT_ACTION_LABELS = {
   resolve_return_dispute_reject: '退貨爭議：維持拒絕',
   notify_vendor_review_overdue: '提醒廠商審核逾期',
   create_admin: '新增管理員帳號',
+  update_product_cost: '設定商品成本價',
   admin_close_mission: '強制結案 KOC 任務',
   admin_revert_mission_stage: '退回 KOC 任務階段',
 };

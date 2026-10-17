@@ -135,38 +135,22 @@ export const confirmVendorPayoutBatch = (data) => {
 }
 
 // ======================================================
-// Vendor 服務費月結：Vendor → ShareBuy
+// 商品收貨成本價：貨款依「件數 × 成本價」月結撥給廠商
 // ======================================================
 
-// 指定月份可產生 15% 服務費月結單的 Vendor
-export const getSettleableVendors = (params = {}) => {
-  return api.get('/platform/vendors/settleable', { params })
+// KOC 合作成效（平台角度：ROAS、平台毛利）；params: { Admin_id, vendor_id? }
+export const getKocPerformance = (params = {}) => {
+  return api.get('/platform/koc/performance', { params })
 }
 
-// 產生 Vendor 服務費月結單
-export const generateVendorSettlement = (data) => {
-  return api.post('/platform/vendor/settlement/generate', data)
+// 商品成本價列表；params: { Admin_id, vendor_id?, missing_only? }
+export const getProductCosts = (params = {}) => {
+  return api.get('/platform/products/costs', { params })
 }
 
-// 取得 Vendor 服務費月結單
-export const getVendorSettlements = (params = {}) => {
-  return api.get('/platform/vendor/settlements', { params })
-}
-
-// Admin 確認收到 Vendor 服務費
-export const confirmVendorSettlementPayment = (data) => {
-  return api.post('/platform/vendor/settlement/confirm', data)
-}
-
-// Admin 確認／退回 Vendor 回報的服務費匯款
-// data: { Admin_id, payment_id, action: 'confirm' | 'reject', Action_reason? }
-export const confirmVendorSettlementRemittance = (data) => {
-  return api.post('/platform/vendor/settlement/payment/confirm', data)
-}
-
-// 平台開給 Vendor 的服務費發票
-export const getVendorSettlementInvoices = (params = {}) => {
-  return api.get('/platform/vendor/invoices', { params })
+// 設定單一商品成本價；data: { Admin_id, product_id, cost_price }
+export const updateProductCost = (data) => {
+  return api.post('/platform/products/cost', data)
 }
 
 // ======================================================

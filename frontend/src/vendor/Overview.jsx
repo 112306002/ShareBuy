@@ -141,13 +141,6 @@ function MetricRow({
 }
 
 
-function formatRoas(roas) {
-  return roas === null || roas === undefined
-    ? '—'
-    : `${Number(roas).toFixed(2)}x`
-}
-
-
 export default function Overview() {
   const vendorId =
     localStorage.getItem('vendor_id')
@@ -245,20 +238,6 @@ export default function Overview() {
         kocCommission:
           Number(
             data.koc_performance?.commission || 0
-          ),
-
-        kocPlatformFee:
-          Number(
-            data.koc_performance?.platform_fee || 0
-          ),
-
-        // null 代表分母為 0（還沒有任何分潤與平台費），畫面顯示「—」
-        kocRoas:
-          data.koc_performance?.roas ?? null,
-
-        platformFeeRate:
-          Number(
-            data.koc_performance?.platform_fee_rate || 0
           ),
 
         campaignBreakdown:
@@ -410,10 +389,9 @@ export default function Overview() {
 
         <div className="col-span-2 lg:col-span-1">
           <StatCard
-            label="網紅合作 ROAS"
-            value={formatRoas(analytics?.kocRoas)}
+            label="KOC 分潤（平台負擔）"
+            value={formatCurrency(analytics?.kocCommission || 0)}
             icon={TrendingUp}
-            accent={analytics?.kocRoas !== null && analytics?.kocRoas >= 1}
           />
         </div>
       </div>
@@ -427,7 +405,7 @@ export default function Overview() {
           </h2>
 
           <p className="text-[10px] sm:text-xs text-[#8C8880] mt-1">
-            ROAS 大於 1 代表這檔合作帶來的淨營業額高於分潤與平台費（未計入商品成本）
+            各活動透過 KOC 優惠碼帶來的銷售；KOC 分潤全部由平台負擔
           </p>
         </div>
 
@@ -443,9 +421,7 @@ export default function Overview() {
                   <th className="py-2.5 px-4 sm:px-2">活動</th>
                   <th className="py-2.5 px-2 text-right">GMV</th>
                   <th className="py-2.5 px-2 text-right">淨營業額</th>
-                  <th className="py-2.5 px-2 text-right">分潤</th>
-                  <th className="py-2.5 px-2 text-right">平台費</th>
-                  <th className="py-2.5 px-4 sm:px-2 text-right">ROAS</th>
+                  <th className="py-2.5 px-4 sm:px-2 text-right">KOC 分潤</th>
                 </tr>
               </thead>
 
@@ -467,23 +443,8 @@ export default function Overview() {
                     <td className="py-3 px-2 text-right font-bold text-[#1A1A18]">
                       {formatCurrency(row.net_sales)}
                     </td>
-                    <td className="py-3 px-2 text-right text-[#8C8880]">
+                    <td className="py-3 px-4 sm:px-2 text-right text-[#8C8880]">
                       {formatCurrency(row.commission)}
-                    </td>
-                    <td className="py-3 px-2 text-right text-[#8C8880]">
-                      {formatCurrency(row.platform_fee)}
-                    </td>
-                    <td
-                      className={cn(
-                        'py-3 px-4 sm:px-2 text-right font-black',
-                        row.roas === null
-                          ? 'text-[#8C8880]'
-                          : row.roas >= 1
-                            ? 'text-[#C8522A]'
-                            : 'text-red-600'
-                      )}
-                    >
-                      {formatRoas(row.roas)}
                     </td>
                   </tr>
                 ))}
@@ -612,15 +573,11 @@ export default function Overview() {
 
             <div className="bg-[#F8F9FA] border border-[#E2DDD4] rounded-xl p-3 sm:p-4">
               <div className="font-bold text-[#1A1A18]">
-                網紅合作 ROAS
+                KOC 分潤（平台負擔）
               </div>
 
               <div className="text-[11px] sm:text-xs text-[#8C8880] mt-1">
-                淨營業額 ÷（KOC 分潤 + 平台費）。分潤排除退貨後被收回的部分；平台費 = 淨營業額 × 目前費率 {analytics?.platformFeeRate || 0}%
-              </div>
-
-              <div className="text-[11px] sm:text-xs font-bold text-[#1A1A18] mt-2">
-                目前分潤 {formatCurrency(analytics?.kocCommission || 0)} + 平台費 {formatCurrency(analytics?.kocPlatformFee || 0)}
+                平台付給 KOC 的分潤合計，已排除退貨後被收回的部分；這筆費用由平台負擔，您不用另外支付。
               </div>
             </div>
           </div>
