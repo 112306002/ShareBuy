@@ -96,7 +96,7 @@ export default function ErpApiKeys({ vendorId }) {
           ERP 串接
         </h2>
         <p className="text-[10px] sm:text-xs font-bold text-muted ml-6 sm:ml-7">
-          讓貴公司的 ERP 自動讀取 ShareBuy 的出貨單（收件資訊、品項與料號、成本價貨款、退貨）
+          提供貴公司 ERP 系統自動讀取 ShareBuy 出貨訂單資訊，涵蓋收件資料、商品明細、進貨成本及退貨狀態
         </p>
       </div>
 

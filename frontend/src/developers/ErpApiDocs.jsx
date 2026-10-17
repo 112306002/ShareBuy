@@ -22,7 +22,7 @@ const SECTIONS = [
   { id: 'statuses', label: '狀態值' },
   { id: 'sync', label: '建議的同步方式' },
   { id: 'errors', label: '錯誤與限制' },
-  { id: 'privacy', label: '個資與不提供的資料' },
+  { id: 'privacy', label: '個資保護' },
 ]
 
 const SAMPLE_RESPONSE = `{
@@ -304,8 +304,7 @@ export default function ErpApiDocs() {
           <p className="font-mono text-[11px] font-medium uppercase tracking-[0.25em] text-brand">ERP API · v1</p>
           <h1 className="mt-3 font-display text-3xl sm:text-4xl font-bold text-ink">ERP 串接 API</h1>
           <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-muted">
-            讓廠商的 ERP 自動讀取 ShareBuy 的出貨單：收件資訊、品項與料號、成本價貨款、退貨與月結狀態。
-            資料格式是 JSON，只能讀取，不會修改 ShareBuy 的任何資料。
+            提供廠商 ERP 系統自動讀取 ShareBuy 出貨訂單資訊，涵蓋收件資料、商品明細、進貨成本、退貨及月結狀態，並採用 JSON 格式與唯讀介接機制，確保資料存取安全。
           </p>
           <div className="mt-6 flex flex-wrap gap-2">
             {[
@@ -360,8 +359,10 @@ export default function ErpApiDocs() {
         <main className="min-w-0 flex-1 space-y-14 pb-20">
           <Section id="overview" eyebrow="Overview" title="概覽">
             <p>
-              ShareBuy 採「平台買進再賣」：消費者向 ShareBuy 購買，ShareBuy 向廠商進貨，並請廠商直接出貨給消費者（代發貨）。
-              所以對廠商 ERP 來說，每張訂單就是一張「ShareBuy 下給您的出貨單」，金額是 ShareBuy 應付給您的成本價貨款。
+              ShareBuy 採取<strong className="font-bold text-ink">平台進銷貨模式</strong>，由消費者透過 ShareBuy 平台完成商品購買，平台再向合作廠商進貨，並由廠商直接將商品配送至消費者指定地址，以簡化物流作業流程。
+            </p>
+            <p>
+              在此營運模式下，廠商於 ERP 系統中接收的每筆訂單，皆視為 ShareBuy 向廠商提出的出貨需求，訂單金額則以雙方約定的商品進貨成本價計算，作為 ShareBuy 後續支付廠商貨款的依據。
             </p>
             <div className="grid gap-3 sm:grid-cols-3">
               {[
@@ -541,19 +542,13 @@ export default function ErpApiDocs() {
             />
           </Section>
 
-          <Section id="privacy" eyebrow="Privacy" title="個資與不提供的資料">
+          <Section id="privacy" eyebrow="Privacy" title="個資保護">
             <div className="flex gap-3 rounded-2xl border border-edge bg-white p-4 shadow-sm">
               <Lock size={18} className="mt-0.5 shrink-0 text-brand" />
               <p className="text-[13px] leading-relaxed">
                 訂單完成、取消，或送達超過 30 天後，收件人資料會遮罩（例如 <Mono>林*美</Mono>、<Mono>0911***333</Mono>），地址不再提供。
                 需要保留出貨紀錄的話，請在出貨當下存進 ERP。
               </p>
-            </div>
-            <p>以下資料屬於 ShareBuy 與消費者之間的交易，API 不提供：</p>
-            <div className="flex flex-wrap gap-2">
-              {['消費者付款金額與售價', '運費', '優惠碼', 'KOC 推廣資訊', '消費者 Email', '付款與交易編號', 'ShareBuy 開給消費者的發票'].map(item => (
-                <span key={item} className="rounded-full border border-edge bg-white px-3 py-1 text-xs font-bold text-muted">{item}</span>
-              ))}
             </div>
           </Section>
         </main>
