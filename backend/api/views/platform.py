@@ -165,6 +165,167 @@ def require_admin_role(request, allowed_roles, source='data'):
 
 
 # ==============================================================================
+# 商品／活動管理：admin 代操任一廠商的商品與活動（複用 vendor.py 的 _impl 邏輯）
+#
+# vendor.py 在模組載入時就 `from .platform import ...`，所以這裡不能在檔案頂端
+# `from api.views.vendor import ...`（會互相卡住造成 circular import）。改成在每個
+# wrapper 內部才 import，執行到的時候兩個模組都已經載入完畢，不會有這個問題。
+# ==============================================================================
+
+CATALOG_ADMIN_ROLES = {'super_admin', 'reviewer'}
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def admin_product_getlist(request):
+    from api.views.vendor import _vendor_product_getlist_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='query')
+    if err:
+        return err
+    return _vendor_product_getlist_impl(request)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_product_create(request):
+    from api.views.vendor import _vendor_product_create_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return _vendor_product_create_impl(request)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_product_update(request):
+    from api.views.vendor import _vendor_product_update_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return _vendor_product_update_impl(request)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_product_update_status(request):
+    from api.views.vendor import _vendor_product_update_status_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return _vendor_product_update_status_impl(request)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_product_delete(request):
+    from api.views.vendor import _vendor_product_delete_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return _vendor_product_delete_impl(request)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_product_upload_image(request):
+    from api.views.vendor import _vendor_upload_image_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return _vendor_upload_image_impl(request)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def admin_bundle_getlist(request):
+    from api.views.vendor import _vendor_bundle_getlist_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='query')
+    if err:
+        return err
+    return _vendor_bundle_getlist_impl(request)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_bundle_create(request):
+    from api.views.vendor import _vendor_bundle_create_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return _vendor_bundle_create_impl(request)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def admin_campaign_getlist(request):
+    from api.views.vendor import _vendor_campaign_getlist_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='query')
+    if err:
+        return err
+    return _vendor_campaign_getlist_impl(request)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_campaign_create(request):
+    from api.views.vendor import _vendor_campaign_create_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return _vendor_campaign_create_impl(request)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_campaign_update(request):
+    from api.views.vendor import _vendor_campaign_update_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return _vendor_campaign_update_impl(request)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_campaign_delete(request):
+    from api.views.vendor import _vendor_campaign_delete_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return _vendor_campaign_delete_impl(request)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def admin_application_getlist(request):
+    from api.views.vendor import _vendor_application_getlist_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='query')
+    if err:
+        return err
+    return _vendor_application_getlist_impl(request)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_application_review(request):
+    from api.views.vendor import _vendor_application_review_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return _vendor_application_review_impl(request)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def admin_vendor_koc_history(request):
+    from api.views.vendor import _vendor_koc_history_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='query')
+    if err:
+        return err
+    return _vendor_koc_history_impl(request)
+
+
+# ==============================================================================
 # 訂單分潤計算（原本位於 vendor.py，依需求搬移到平台端統一管理）
 # ==============================================================================
 
