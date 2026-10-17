@@ -152,11 +152,11 @@ const normalizeKocList = (data) => {
 const PAYOUT_BATCH_STATUS = {
   draft: [
     '月結建立中',
-    'bg-[#F8F9FA] text-[#8C8880]',
+    'bg-mist text-muted',
   ],
   ready: [
     '待撥款',
-    'bg-[#F5F0E8] text-[#8A6734]',
+    'bg-cream text-gold-ink',
   ],
   paid: [
     '已撥款',
@@ -168,11 +168,11 @@ const PAYOUT_BATCH_STATUS = {
   ],
   cancelled: [
     '已取消',
-    'bg-[#F8F9FA] text-[#8C8880]',
+    'bg-mist text-muted',
   ],
   adjusted: [
     '已調整',
-    'bg-[#F8F9FA] text-[#8C8880]',
+    'bg-mist text-muted',
   ],
 }
 
@@ -180,7 +180,7 @@ const PAYOUT_BATCH_STATUS = {
 const KOC_STATUS = {
   pending: [
     '待撥款',
-    'bg-[#F5F0E8] text-[#8A6734]',
+    'bg-cream text-gold-ink',
   ],
   completed: [
     '已撥款',
@@ -210,7 +210,7 @@ function StatusBadge({
   const [label, style] =
     map[status] || [
       status || '未知',
-      'bg-[#F8F9FA] text-[#8C8880]',
+      'bg-mist text-muted',
     ]
 
   return (
@@ -239,17 +239,17 @@ function SummaryCard({
     <div
       className={`rounded-[1.5rem] border p-5 ${
         emphasis
-          ? 'border-[#DED6C8] bg-[#F5F0E8]'
-          : 'border-[#E2DDD4] bg-white'
+          ? 'border-edge bg-cream'
+          : 'border-edge bg-white'
       }`}
     >
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-[10px] font-bold tracking-wider text-[#8C8880]">
+          <p className="text-[10px] font-bold tracking-wider text-muted">
             {title}
           </p>
 
-          <p className="mt-2 text-xl font-black text-[#1A1A18]">
+          <p className="mt-2 text-xl font-black text-ink">
             {displayValue ?? money(value)}
           </p>
         </div>
@@ -257,8 +257,8 @@ function SummaryCard({
         <div
           className={`flex h-10 w-10 items-center justify-center rounded-xl ${
             emphasis
-              ? 'bg-white text-[#C8522A]'
-              : 'bg-[#F5F0E8] text-[#B89B6A]'
+              ? 'bg-white text-brand'
+              : 'bg-cream text-gold'
           }`}
         >
           <Icon size={18} />
@@ -266,7 +266,7 @@ function SummaryCard({
       </div>
 
       {hint && (
-        <p className="mt-3 text-[10px] leading-relaxed text-[#8C8880]">
+        <p className="mt-3 text-[10px] leading-relaxed text-muted">
           {hint}
         </p>
       )}
@@ -277,7 +277,7 @@ function SummaryCard({
 
 function EmptyState({ children }) {
   return (
-    <div className="py-14 text-center text-xs font-bold text-[#8C8880]">
+    <div className="py-14 text-center text-xs font-bold text-muted">
       {children}
     </div>
   )
@@ -292,7 +292,7 @@ function ActionButton({
   primary = false,
 }) {
   let style =
-    'border border-[#E2DDD4] bg-white text-[#1A1A18] hover:bg-[#F5F0E8]'
+    'border border-edge bg-white text-ink hover:bg-cream'
 
   if (danger) {
     style =
@@ -301,7 +301,7 @@ function ActionButton({
 
   if (primary) {
     style =
-      'border border-[#C8522A] bg-[#C8522A] text-white hover:bg-[#B44825]'
+      'border border-brand bg-brand text-white hover:bg-brand-dark'
   }
 
   return (
@@ -1003,10 +1003,10 @@ export default function AdminFinance() {
 
   if (loading) {
     return (
-      <div className="flex min-h-[520px] flex-col items-center justify-center gap-3 text-[#8C8880]">
+      <div className="flex min-h-[520px] flex-col items-center justify-center gap-3 text-muted">
         <Loader2
           size={28}
-          className="animate-spin text-[#C8522A]"
+          className="animate-spin text-brand"
         />
 
         <p className="text-sm font-bold">
@@ -1026,11 +1026,12 @@ export default function AdminFinance() {
       {/* Header */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <h1 className="text-xl font-serif font-black text-[#1A1A18] sm:text-2xl">
+          <p className="font-mono text-brand font-medium text-[10px] md:text-xs tracking-[0.25em] mb-2 md:mb-2.5 uppercase">FINANCE</p>
+          <h1 className="text-2xl md:text-[28px] font-display font-bold text-ink">
             平台財務管理
           </h1>
 
-          <p className="mt-2 max-w-3xl text-[11px] leading-relaxed text-[#8C8880] sm:text-xs">
+          <p className="mt-2 max-w-3xl text-[11px] leading-relaxed text-muted sm:text-xs">
             消費者付款由 ShareBuy 代收，平台依跟廠商談好的收貨成本價，
             每月結算撥款給廠商；售價與成本價的差額是平台收入，KOC
             分潤也由平台負擔。
@@ -1041,7 +1042,7 @@ export default function AdminFinance() {
           type="button"
           onClick={() => loadAll(false)}
           disabled={refreshing}
-          className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#E2DDD4] bg-white px-4 py-2.5 text-xs font-bold text-[#1A1A18] hover:bg-[#F5F0E8] disabled:opacity-50"
+          className="inline-flex items-center justify-center gap-2 rounded-xl border border-edge bg-white px-4 py-2.5 text-xs font-bold text-ink hover:bg-cream disabled:opacity-50"
         >
           <RefreshCw
             size={15}
@@ -1110,7 +1111,7 @@ export default function AdminFinance() {
 
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-[#E2DDD4] pb-3">
+      <div className="flex flex-wrap gap-2 border-b border-edge pb-3">
         {tabs.map((tab) => {
           const Icon = tab.icon
 
@@ -1123,8 +1124,8 @@ export default function AdminFinance() {
               }
               className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black transition-colors ${
                 activeTab === tab.key
-                  ? 'bg-[#F5F0E8] text-[#1A1A18]'
-                  : 'text-[#8C8880] hover:bg-[#F8F9FA] hover:text-[#1A1A18]'
+                  ? 'bg-cream text-ink'
+                  : 'text-muted hover:bg-mist hover:text-ink'
               }`}
             >
               <Icon size={15} />
@@ -1141,9 +1142,9 @@ export default function AdminFinance() {
       {activeTab === 'goods' && (
         <section className="space-y-5">
           {/* 月份工具列 */}
-          <div className="flex flex-col gap-3 rounded-[1.5rem] border border-[#E2DDD4] bg-white p-5 sm:flex-row sm:items-end sm:justify-between">
+          <div className="flex flex-col gap-3 rounded-[1.5rem] border border-edge bg-white p-5 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <p className="text-[10px] font-bold tracking-wider text-[#8C8880]">
+              <p className="text-[10px] font-bold tracking-wider text-muted">
                 月結月份
               </p>
 
@@ -1155,14 +1156,14 @@ export default function AdminFinance() {
                     event.target.value
                   )
                 }
-                className="mt-2 rounded-xl border border-[#E2DDD4] bg-white px-3 py-2 text-sm font-bold text-[#1A1A18] outline-none focus:border-[#B89B6A]"
+                className="mt-2 rounded-xl border border-edge bg-white px-3 py-2 text-sm font-bold text-ink outline-none focus:border-gold"
               />
             </div>
 
-            <div className="text-[10px] leading-relaxed text-[#8C8880] sm:text-right">
+            <div className="text-[10px] leading-relaxed text-muted sm:text-right">
               <p>
                 本期：
-                <span className="font-bold text-[#1A1A18]">
+                <span className="font-bold text-ink">
                   {monthLabel(
                     selectedMonth
                   )}
@@ -1219,14 +1220,14 @@ export default function AdminFinance() {
 
 
           {/* 待產生貨款月結 */}
-          <div className="overflow-hidden rounded-[1.5rem] border border-[#E2DDD4] bg-white">
-            <div className="flex flex-col gap-3 border-b border-[#E2DDD4] bg-[#F8F9FA] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
+            <div className="flex flex-col gap-3 border-b border-edge bg-mist px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h2 className="text-sm font-black text-[#1A1A18]">
+                <h2 className="text-sm font-black text-ink">
                   待產生貨款月結
                 </h2>
 
-                <p className="mt-1 text-[10px] text-[#8C8880]">
+                <p className="mt-1 text-[10px] text-muted">
                   {monthLabel(
                     selectedMonth
                   )}符合資格、尚未加入月結單的貨款。
@@ -1260,8 +1261,8 @@ export default function AdminFinance() {
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[760px]">
-                  <thead className="border-b border-[#E2DDD4] bg-white">
-                    <tr className="text-left text-[10px] font-bold text-[#8C8880]">
+                  <thead className="border-b border-edge bg-white">
+                    <tr className="text-left text-[10px] font-bold text-muted">
                       <th className="px-5 py-3">
                         廠商
                       </th>
@@ -1284,7 +1285,7 @@ export default function AdminFinance() {
                     </tr>
                   </thead>
 
-                  <tbody className="divide-y divide-[#E2DDD4]">
+                  <tbody className="divide-y divide-edge">
                     {readyVendors.map(
                       (vendor) => (
                         <tr
@@ -1293,35 +1294,35 @@ export default function AdminFinance() {
                           }
                         >
                           <td className="px-5 py-4">
-                            <p className="text-xs font-black text-[#1A1A18]">
+                            <p className="text-xs font-black text-ink">
                               {
                                 vendor.Vendor_name
                               }
                             </p>
 
-                            <p className="mt-1 text-[10px] text-[#8C8880]">
+                            <p className="mt-1 text-[10px] text-muted">
                               {
                                 vendor.Vendor_id
                               }
                             </p>
                           </td>
 
-                          <td className="px-5 py-4 text-xs font-bold text-[#1A1A18]">
+                          <td className="px-5 py-4 text-xs font-bold text-ink">
                             {
                               vendor.Receivable_count
                             }
                           </td>
 
-                          <td className="px-5 py-4 text-xs font-black text-[#C8522A]">
+                          <td className="px-5 py-4 text-xs font-black text-brand">
                             {money(
                               vendor.Amount_due
                             )}
                           </td>
 
-                          <td className="px-5 py-4 text-[10px] text-[#8C8880]">
+                          <td className="px-5 py-4 text-[10px] text-muted">
                             {vendor.Has_bank_account ? (
                               <>
-                                <p className="font-bold text-[#1A1A18]">
+                                <p className="font-bold text-ink">
                                   {
                                     vendor.Bank_code
                                   }{' '}
@@ -1374,13 +1375,13 @@ export default function AdminFinance() {
 
 
           {/* 已產生貨款月結 */}
-          <div className="overflow-hidden rounded-[1.5rem] border border-[#E2DDD4] bg-white">
-            <div className="border-b border-[#E2DDD4] bg-[#F8F9FA] px-5 py-4">
-              <h2 className="text-sm font-black text-[#1A1A18]">
+          <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
+            <div className="border-b border-edge bg-mist px-5 py-4">
+              <h2 className="text-sm font-black text-ink">
                 貨款月結紀錄
               </h2>
 
-              <p className="mt-1 text-[10px] text-[#8C8880]">
+              <p className="mt-1 text-[10px] text-muted">
                 每個廠商每個月份一張貨款月結單。
               </p>
             </div>
@@ -1393,8 +1394,8 @@ export default function AdminFinance() {
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[980px]">
-                  <thead className="border-b border-[#E2DDD4]">
-                    <tr className="text-left text-[10px] font-bold text-[#8C8880]">
+                  <thead className="border-b border-edge">
+                    <tr className="text-left text-[10px] font-bold text-muted">
                       <th className="px-5 py-3">
                         月份
                       </th>
@@ -1429,7 +1430,7 @@ export default function AdminFinance() {
                     </tr>
                   </thead>
 
-                  <tbody className="divide-y divide-[#E2DDD4]">
+                  <tbody className="divide-y divide-edge">
                     {payoutBatches.map(
                       (batch) => (
                         <tr
@@ -1437,46 +1438,46 @@ export default function AdminFinance() {
                             batch.Batch_id
                           }
                         >
-                          <td className="px-5 py-4 text-xs font-black text-[#1A1A18]">
+                          <td className="px-5 py-4 text-xs font-black text-ink">
                             {monthLabel(
                               batch.Month
                             )}
                           </td>
 
                           <td className="px-5 py-4">
-                            <p className="text-xs font-black text-[#1A1A18]">
+                            <p className="text-xs font-black text-ink">
                               {
                                 batch.Vendor_name
                               }
                             </p>
 
-                            <p className="mt-1 text-[10px] text-[#8C8880]">
+                            <p className="mt-1 text-[10px] text-muted">
                               {
                                 batch.Vendor_id
                               }
                             </p>
                           </td>
 
-                          <td className="px-5 py-4 text-xs font-bold text-[#1A1A18]">
+                          <td className="px-5 py-4 text-xs font-bold text-ink">
                             {
                               batch.Receivable_count
                             }
                           </td>
 
-                          <td className="px-5 py-4 text-xs font-black text-[#1A1A18]">
+                          <td className="px-5 py-4 text-xs font-black text-ink">
                             {money(
                               batch.Amount_due
                             )}
                           </td>
 
-                          <td className="px-5 py-4 text-[10px] text-[#8C8880]">
+                          <td className="px-5 py-4 text-[10px] text-muted">
                             {dateText(
                               batch.Scheduled_payout_date
                             )}
                           </td>
 
-                          <td className="px-5 py-4 text-[10px] text-[#8C8880]">
-                            <p className="font-bold text-[#1A1A18]">
+                          <td className="px-5 py-4 text-[10px] text-muted">
+                            <p className="font-bold text-ink">
                               {
                                 batch.Bank_code
                               }{' '}
@@ -1555,7 +1556,7 @@ export default function AdminFinance() {
                                 重新確認匯款
                               </ActionButton>
                             ) : (
-                              <span className="text-[10px] text-[#8C8880]">
+                              <span className="text-[10px] text-muted">
                                 {batch.Transaction_reference
                                   ? `交易編號：${batch.Transaction_reference}`
                                   : '—'}
@@ -1579,14 +1580,14 @@ export default function AdminFinance() {
       ================================================== */}
       {activeTab === 'costs' && (
         <section className="space-y-5">
-          <div className="overflow-hidden rounded-[1.5rem] border border-[#E2DDD4] bg-white">
-            <div className="flex flex-col gap-4 border-b border-[#E2DDD4] bg-[#F8F9FA] px-5 py-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
+            <div className="flex flex-col gap-4 border-b border-edge bg-mist px-5 py-4 lg:flex-row lg:items-end lg:justify-between">
               <div>
-                <h2 className="text-sm font-black text-[#1A1A18]">
+                <h2 className="text-sm font-black text-ink">
                   商品收貨成本價
                 </h2>
 
-                <p className="mt-1 max-w-2xl text-[10px] leading-relaxed text-[#8C8880]">
+                <p className="mt-1 max-w-2xl text-[10px] leading-relaxed text-muted">
                   每月撥給廠商的貨款 = 賣出件數 × 成本價。調整成本價只影響之後完成的訂單，已經算好的貨款不會被改寫；
                   還沒設定成本價的商品賣出後，貨款會停在「待設定成本價」，設定後自動重算。
                 </p>
@@ -1598,13 +1599,13 @@ export default function AdminFinance() {
                   value={costKeyword}
                   onChange={(e) => setCostKeyword(e.target.value)}
                   placeholder="搜尋商品名稱"
-                  className="rounded-xl border border-[#E2DDD4] bg-white px-3 py-2 text-xs outline-none focus:border-[#C8522A]"
+                  className="rounded-xl border border-edge bg-white px-3 py-2 text-xs outline-none focus:border-brand"
                 />
 
                 <select
                   value={costVendorFilter}
                   onChange={(e) => setCostVendorFilter(e.target.value)}
-                  className="rounded-xl border border-[#E2DDD4] bg-white px-3 py-2 text-xs outline-none focus:border-[#C8522A]"
+                  className="rounded-xl border border-edge bg-white px-3 py-2 text-xs outline-none focus:border-brand"
                 >
                   <option value="">全部廠商</option>
                   {costVendors.map((vendor) => (
@@ -1614,12 +1615,12 @@ export default function AdminFinance() {
                   ))}
                 </select>
 
-                <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-bold text-[#1A1A18]">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-bold text-ink">
                   <input
                     type="checkbox"
                     checked={costMissingOnly}
                     onChange={(e) => setCostMissingOnly(e.target.checked)}
-                    className="accent-[#C8522A]"
+                    className="accent-brand"
                   />
                   只看未設定（{missingCostCount}）
                 </label>
@@ -1639,8 +1640,8 @@ export default function AdminFinance() {
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[860px]">
-                  <thead className="border-b border-[#E2DDD4]">
-                    <tr className="text-left text-[10px] font-bold text-[#8C8880]">
+                  <thead className="border-b border-edge">
+                    <tr className="text-left text-[10px] font-bold text-muted">
                       <th className="px-5 py-3">商品</th>
                       <th className="px-5 py-3">廠商</th>
                       <th className="px-5 py-3">售價</th>
@@ -1651,7 +1652,7 @@ export default function AdminFinance() {
                     </tr>
                   </thead>
 
-                  <tbody className="divide-y divide-[#E2DDD4]">
+                  <tbody className="divide-y divide-edge">
                     {filteredProductCosts.map((item) => {
                       const productId = item.Product_id
                       const salePrice = Number(item.Discounted_price ?? item.Price ?? 0)
@@ -1668,17 +1669,17 @@ export default function AdminFinance() {
                       const saving = processingKey === `cost-${productId}`
 
                       return (
-                        <tr key={productId} className="text-xs text-[#1A1A18]">
+                        <tr key={productId} className="text-xs text-ink">
                           <td className="px-5 py-4">
                             <p className="font-bold">
                               {item.Product_name}
                               {item.Is_bundle && (
-                                <span className="ml-2 rounded-md bg-[#F5F0E8] px-1.5 py-0.5 text-[9px] font-bold text-[#8A6734]">
+                                <span className="ml-2 rounded-md bg-cream px-1.5 py-0.5 text-[9px] font-bold text-gold-ink">
                                   組合
                                 </span>
                               )}
                             </p>
-                            <p className="text-[10px] text-[#8C8880]">#{productId}</p>
+                            <p className="text-[10px] text-muted">#{productId}</p>
                           </td>
 
                           <td className="px-5 py-4 text-[11px]">
@@ -1690,7 +1691,7 @@ export default function AdminFinance() {
                             {item.Discounted_price !== null &&
                               item.Discounted_price !== undefined &&
                               item.Discounted_price !== item.Price && (
-                                <p className="text-[10px] font-normal text-[#8C8880] line-through">
+                                <p className="text-[10px] font-normal text-muted line-through">
                                   {money(item.Price)}
                                 </p>
                               )}
@@ -1698,7 +1699,7 @@ export default function AdminFinance() {
 
                           <td className="px-5 py-4">
                             <div className="flex items-center gap-1.5">
-                              <span className="text-[10px] text-[#8C8880]">NT$</span>
+                              <span className="text-[10px] text-muted">NT$</span>
                               <input
                                 type="number"
                                 min="0"
@@ -1715,10 +1716,10 @@ export default function AdminFinance() {
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter' && dirty) handleSaveCost(item)
                                 }}
-                                className={`w-24 rounded-lg border px-2 py-1.5 text-xs outline-none focus:border-[#C8522A] ${
+                                className={`w-24 rounded-lg border px-2 py-1.5 text-xs outline-none focus:border-brand ${
                                   item.Cost_price === null && !dirty
-                                    ? 'border-[#F2C9BC] bg-[#FDF0ED]'
-                                    : 'border-[#E2DDD4] bg-white'
+                                    ? 'border-brand-pale bg-brand-soft'
+                                    : 'border-edge bg-white'
                                 }`}
                               />
                             </div>
@@ -1726,12 +1727,12 @@ export default function AdminFinance() {
 
                           <td className="px-5 py-4">
                             {margin === null ? (
-                              <span className="text-[10px] text-[#8C8880]">—</span>
+                              <span className="text-[10px] text-muted">—</span>
                             ) : (
                               <span className={`text-[11px] font-bold ${margin < 0 ? 'text-[#D93025]' : 'text-[#2F6F45]'}`}>
                                 {money(margin)}
                                 {salePrice > 0 && (
-                                  <span className="ml-1 text-[10px] font-normal text-[#8C8880]">
+                                  <span className="ml-1 text-[10px] font-normal text-muted">
                                     （{Math.round((margin / salePrice) * 100)}%）
                                   </span>
                                 )}
@@ -1741,11 +1742,11 @@ export default function AdminFinance() {
 
                           <td className="px-5 py-4">
                             {item.Waiting_receivable_count > 0 ? (
-                              <span className="rounded-full bg-[#FDF0ED] px-2 py-1 text-[10px] font-bold text-[#C8522A]">
+                              <span className="rounded-full bg-brand-soft px-2 py-1 text-[10px] font-bold text-brand">
                                 {item.Waiting_receivable_count} 筆待計算
                               </span>
                             ) : (
-                              <span className="text-[10px] text-[#8C8880]">—</span>
+                              <span className="text-[10px] text-muted">—</span>
                             )}
                           </td>
 
@@ -1776,7 +1777,7 @@ export default function AdminFinance() {
       {activeTab === 'performance' && (
         <section className="space-y-5">
           {kocPerformanceError ? (
-            <div className="rounded-[1.5rem] border border-[#E2DDD4] bg-white">
+            <div className="rounded-[1.5rem] border border-edge bg-white">
               <EmptyState>
                 {kocPerformanceError}
               </EmptyState>
@@ -1819,13 +1820,13 @@ export default function AdminFinance() {
               </div>
 
 
-              <div className="overflow-hidden rounded-[1.5rem] border border-[#E2DDD4] bg-white">
-                <div className="border-b border-[#E2DDD4] bg-[#F8F9FA] px-5 py-4">
-                  <h2 className="text-sm font-black text-[#1A1A18]">
+              <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
+                <div className="border-b border-edge bg-mist px-5 py-4">
+                  <h2 className="text-sm font-black text-ink">
                     各活動合作成效
                   </h2>
 
-                  <p className="mt-1 text-[10px] text-[#8C8880]">
+                  <p className="mt-1 text-[10px] text-muted">
                     透過 KOC 優惠碼帶出的銷售。商品成本優先用訂單完成時的成本價，還沒完成的訂單用商品目前的成本價。
                   </p>
                 </div>
@@ -1837,8 +1838,8 @@ export default function AdminFinance() {
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[900px]">
-                      <thead className="border-b border-[#E2DDD4]">
-                        <tr className="text-left text-[10px] font-bold text-[#8C8880]">
+                      <thead className="border-b border-edge">
+                        <tr className="text-left text-[10px] font-bold text-muted">
                           <th className="px-5 py-3">活動</th>
                           <th className="px-5 py-3 text-right">GMV</th>
                           <th className="px-5 py-3 text-right">淨營業額</th>
@@ -1849,32 +1850,32 @@ export default function AdminFinance() {
                         </tr>
                       </thead>
 
-                      <tbody className="divide-y divide-[#E2DDD4]">
+                      <tbody className="divide-y divide-edge">
                         {kocPerformance.campaigns.map((row) => (
-                          <tr key={row.campaign_id} className="text-xs text-[#1A1A18]">
+                          <tr key={row.campaign_id} className="text-xs text-ink">
                             <td className="px-5 py-4">
                               <p className="font-bold">{row.campaign_name || '（未命名活動）'}</p>
-                              <p className="text-[10px] text-[#8C8880]">
+                              <p className="text-[10px] text-muted">
                                 {row.vendor_name || row.vendor_id}・{row.order_count} 單，淨 {row.net_order_count} 單
                               </p>
                             </td>
                             <td className="px-5 py-4 text-right">{money(row.gmv)}</td>
                             <td className="px-5 py-4 text-right font-bold">{money(row.net_sales)}</td>
-                            <td className="px-5 py-4 text-right text-[#8C8880]">
+                            <td className="px-5 py-4 text-right text-muted">
                               {money(row.cost)}
                               {!row.cost_complete && (
-                                <p className="text-[9px] font-bold text-[#C8522A]">成本不完整</p>
+                                <p className="text-[9px] font-bold text-brand">成本不完整</p>
                               )}
                             </td>
-                            <td className="px-5 py-4 text-right text-[#8C8880]">{money(row.commission)}</td>
+                            <td className="px-5 py-4 text-right text-muted">{money(row.commission)}</td>
                             <td className={`px-5 py-4 text-right font-bold ${row.gross_profit < 0 ? 'text-[#D93025]' : 'text-[#2F6F45]'}`}>
                               {money(row.gross_profit)}
                             </td>
                             <td className={`px-5 py-4 text-right font-black ${
                               row.roas === null
-                                ? 'text-[#8C8880]'
+                                ? 'text-muted'
                                 : row.roas >= 1
-                                  ? 'text-[#C8522A]'
+                                  ? 'text-brand'
                                   : 'text-[#D93025]'
                             }`}>
                               {roasText(row.roas)}
@@ -1915,14 +1916,14 @@ export default function AdminFinance() {
           </div>
 
 
-          <div className="overflow-hidden rounded-[1.5rem] border border-[#E2DDD4] bg-white">
-            <div className="flex flex-col gap-3 border-b border-[#E2DDD4] bg-[#F8F9FA] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
+            <div className="flex flex-col gap-3 border-b border-edge bg-mist px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h2 className="text-sm font-black text-[#1A1A18]">
+                <h2 className="text-sm font-black text-ink">
                   KOC 待撥款
                 </h2>
 
-                <p className="mt-1 text-[10px] text-[#8C8880]">
+                <p className="mt-1 text-[10px] text-muted">
                   KOC 申請提領後，在這裡確認匯款並完成電子簽核。
                 </p>
               </div>
@@ -1947,8 +1948,8 @@ export default function AdminFinance() {
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[820px]">
-                  <thead className="border-b border-[#E2DDD4]">
-                    <tr className="text-left text-[10px] font-bold text-[#8C8880]">
+                  <thead className="border-b border-edge">
+                    <tr className="text-left text-[10px] font-bold text-muted">
                       <th className="px-5 py-3">
                         KOC
                       </th>
@@ -1975,7 +1976,7 @@ export default function AdminFinance() {
                     </tr>
                   </thead>
 
-                  <tbody className="divide-y divide-[#E2DDD4]">
+                  <tbody className="divide-y divide-edge">
                     {kocPayouts.map(
                       (payout) => {
                         const payoutId =
@@ -2016,26 +2017,26 @@ export default function AdminFinance() {
                             key={payoutId}
                           >
                             <td className="px-5 py-4">
-                              <p className="text-xs font-black text-[#1A1A18]">
+                              <p className="text-xs font-black text-ink">
                                 {name}
                               </p>
 
-                              <p className="mt-1 text-[10px] text-[#8C8880]">
+                              <p className="mt-1 text-[10px] text-muted">
                                 {userId}
                               </p>
                             </td>
 
-                            <td className="px-5 py-4 text-[10px] text-[#8C8880]">
+                            <td className="px-5 py-4 text-[10px] text-muted">
                               {bank}
                             </td>
 
-                            <td className="px-5 py-4 text-xs font-black text-[#1A1A18]">
+                            <td className="px-5 py-4 text-xs font-black text-ink">
                               {money(
                                 amount
                               )}
                             </td>
 
-                            <td className="px-5 py-4 text-[10px] text-[#8C8880]">
+                            <td className="px-5 py-4 text-[10px] text-muted">
                               {dateText(
                                 date
                               )}
@@ -2103,13 +2104,13 @@ export default function AdminFinance() {
       ================================================== */}
       {activeTab === 'signatures' && (
         <section className="space-y-5">
-          <div className="overflow-hidden rounded-[1.5rem] border border-[#E2DDD4] bg-white">
-            <div className="border-b border-[#E2DDD4] bg-[#F8F9FA] px-5 py-4">
-              <h2 className="text-sm font-black text-[#1A1A18]">
+          <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
+            <div className="border-b border-edge bg-mist px-5 py-4">
+              <h2 className="text-sm font-black text-ink">
                 撥款電子簽核紀錄
               </h2>
 
-              <p className="mt-1 text-[10px] text-[#8C8880]">
+              <p className="mt-1 text-[10px] text-muted">
                 每次撥款都由財務管理員重新驗證密碼並手寫簽名，系統保存撥款內容快照與 SHA-256 雜湊；紀錄被竄改時會顯示「驗證失敗」。
               </p>
             </div>
@@ -2125,8 +2126,8 @@ export default function AdminFinance() {
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[820px]">
-                  <thead className="border-b border-[#E2DDD4]">
-                    <tr className="text-left text-[10px] font-bold text-[#8C8880]">
+                  <thead className="border-b border-edge">
+                    <tr className="text-left text-[10px] font-bold text-muted">
                       <th className="px-5 py-3">簽核時間</th>
                       <th className="px-5 py-3">類型／單號</th>
                       <th className="px-5 py-3">收款人</th>
@@ -2138,22 +2139,22 @@ export default function AdminFinance() {
                     </tr>
                   </thead>
 
-                  <tbody className="divide-y divide-[#E2DDD4]">
+                  <tbody className="divide-y divide-edge">
                     {signatures.map((sig) => (
-                      <tr key={sig.Signature_id} className="text-xs text-[#1A1A18]">
-                        <td className="px-5 py-4 text-[10px] text-[#8C8880]">
+                      <tr key={sig.Signature_id} className="text-xs text-ink">
+                        <td className="px-5 py-4 text-[10px] text-muted">
                           {dateTimeText(sig.Signed_at)}
                         </td>
                         <td className="px-5 py-4">
                           <p className="font-bold">{sig.Payout_type_label}</p>
-                          <p className="text-[10px] text-[#8C8880]">#{sig.Payout_ref_id}</p>
+                          <p className="text-[10px] text-muted">#{sig.Payout_ref_id}</p>
                         </td>
                         <td className="px-5 py-4 font-bold">{sig.Payee_name || '—'}</td>
                         <td className="px-5 py-4 font-black">{money(sig.Amount)}</td>
                         <td className="px-5 py-4 text-[10px]">{sig.Action_label}</td>
                         <td className="px-5 py-4">
                           <p className="font-bold">{sig.Signer_name}</p>
-                          <p className="text-[10px] text-[#8C8880]">{sig.Signer_email}</p>
+                          <p className="text-[10px] text-muted">{sig.Signer_email}</p>
                         </td>
                         <td className="px-5 py-4">
                           {sig.Is_valid ? (
@@ -2204,21 +2205,21 @@ export default function AdminFinance() {
           <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-6">
             <div className="mb-4 flex items-start justify-between gap-3">
               <div className="flex items-center gap-2">
-                <ShieldCheck size={20} className="text-[#C8522A]" />
-                <h2 className="text-base font-black text-[#1A1A18]">
+                <ShieldCheck size={20} className="text-brand" />
+                <h2 className="text-base font-black text-ink">
                   電子簽核 #{signatureDetail.Signature_id}
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setSignatureDetail(null)}
-                className="rounded-lg p-1 text-[#8C8880] hover:bg-[#F5F0E8]"
+                className="rounded-lg p-1 text-muted hover:bg-cream"
               >
                 <XCircle size={18} />
               </button>
             </div>
 
-            <div className="mb-4 rounded-2xl border border-[#E2DDD4] p-4 text-[11px] leading-relaxed text-[#1A1A18]">
+            <div className="mb-4 rounded-2xl border border-edge p-4 text-[11px] leading-relaxed text-ink">
               {signatureDetail.Statement}
             </div>
 
@@ -2226,7 +2227,7 @@ export default function AdminFinance() {
               <img
                 src={signatureDetail.Signature_image}
                 alt={`${signatureDetail.Signer_name} 的簽名`}
-                className="mb-4 w-full rounded-xl border border-[#E2DDD4] bg-white"
+                className="mb-4 w-full rounded-xl border border-edge bg-white"
               />
             ) : (
               <p className="mb-4 rounded-xl bg-[#FFF0F0] px-3 py-6 text-center text-[11px] font-bold text-[#D93025]">
@@ -2234,7 +2235,7 @@ export default function AdminFinance() {
               </p>
             )}
 
-            <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-1.5 rounded-2xl bg-[#F8F6F2] p-4 text-[11px]">
+            <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-1.5 rounded-2xl bg-mist p-4 text-[11px]">
               {[
                 ['簽署人', `${signatureDetail.Signer_name}（${signatureDetail.Signer_email}）`],
                 ['簽署時間', dateTimeText(signatureDetail.Signed_at)],
@@ -2249,8 +2250,8 @@ export default function AdminFinance() {
                     : '驗證失敗，紀錄內容與簽署時不一致'],
               ].map(([label, value]) => (
                 <React.Fragment key={label}>
-                  <dt className="font-bold text-[#8C8880]">{label}</dt>
-                  <dd className="break-all font-bold text-[#1A1A18]">{value || '—'}</dd>
+                  <dt className="font-bold text-muted">{label}</dt>
+                  <dd className="break-all font-bold text-ink">{value || '—'}</dd>
                 </React.Fragment>
               ))}
             </dl>
@@ -2264,18 +2265,18 @@ export default function AdminFinance() {
       
       {/* 對話框 Modal (Confirm / Prompt) */}
       {modal.show && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#1A1A18]/50 p-4 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="w-full max-w-sm rounded-[2rem] border border-[#E2DDD4] bg-white p-6 shadow-2xl animate-in zoom-in-95 duration-300">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-ink/50 p-4 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="w-full max-w-sm rounded-[2rem] border border-edge bg-white p-6 shadow-2xl animate-in zoom-in-95 duration-300">
             <div className="mb-4 flex items-center justify-between">
-              <h3 className={`text-lg font-black ${modal.danger ? 'text-[#D93025]' : 'text-[#1A1A18]'}`}>
+              <h3 className={`text-lg font-black ${modal.danger ? 'text-[#D93025]' : 'text-ink'}`}>
                 {modal.title}
               </h3>
-              <button onClick={closeModal} className="text-[#8C8880] hover:text-[#1A1A18] transition-colors">
+              <button onClick={closeModal} className="text-muted hover:text-ink transition-colors">
                 <X size={20} />
               </button>
             </div>
             
-            <div className="mb-6 space-y-2 text-sm leading-relaxed text-[#8C8880]">
+            <div className="mb-6 space-y-2 text-sm leading-relaxed text-muted">
               {modal.msg.split('\n').map((line, idx) => (
                 <p key={idx}>{line}</p>
               ))}
@@ -2288,14 +2289,14 @@ export default function AdminFinance() {
                 placeholder={modal.placeholder}
                 value={promptValue}
                 onChange={(e) => setPromptValue(e.target.value)}
-                className="mb-6 w-full rounded-xl border border-[#E2DDD4] px-4 py-3 text-sm font-bold text-[#1A1A18] outline-none placeholder:font-normal placeholder:text-[#B8B4AC] focus:border-[#C8522A] focus:ring-2 focus:ring-[#C8522A]/20"
+                className="mb-6 w-full rounded-xl border border-edge px-4 py-3 text-sm font-bold text-ink outline-none placeholder:font-normal placeholder:text-muted/70 focus:border-brand focus:ring-2 focus:ring-brand/20"
               />
             )}
 
             <div className="flex gap-3">
               <button
                 onClick={closeModal}
-                className="flex-1 rounded-xl border border-[#E2DDD4] bg-white py-3 text-sm font-bold text-[#8C8880] hover:bg-[#F8F9FA] hover:text-[#1A1A18] transition-all"
+                className="flex-1 rounded-xl border border-edge bg-white py-3 text-sm font-bold text-muted hover:bg-mist hover:text-ink transition-all"
               >
                 取消
               </button>
@@ -2305,7 +2306,7 @@ export default function AdminFinance() {
                 className={`flex-1 rounded-xl py-3 text-sm font-bold text-white transition-all disabled:opacity-50 ${
                   modal.danger 
                     ? 'bg-[#D93025] hover:bg-[#B3261D]' 
-                    : 'bg-[#C8522A] hover:bg-[#B44825]'
+                    : 'bg-brand hover:bg-brand-dark'
                 }`}
               >
                 確認

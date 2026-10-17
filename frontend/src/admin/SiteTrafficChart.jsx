@@ -8,7 +8,7 @@ import {
   CartesianGrid,
   Tooltip,
 } from 'recharts';
-import { Loader2, AlertCircle, TrendingUp } from 'lucide-react';
+import { Loader2, AlertCircle, TrendingUp, ChevronDown } from 'lucide-react';
 import { getAdminSiteTraffic } from '../api/platform';
 import { getErrorMessage } from '../errorMessage';
 
@@ -20,8 +20,8 @@ const RANGE_OPTIONS = [
 
 // 兩條線的顏色已用 dataviz 驗證工具檢查過（色盲可分辨、對淺色背景對比足夠）
 const SERIES = [
-  { key: 'page_views', label: '瀏覽量', color: '#C8522A' },
-  { key: 'visitors', label: '訪客數', color: '#2A72B5' },
+  { key: 'page_views', label: '瀏覽量', color: '#504785' },
+  { key: 'visitors', label: '訪客數', color: '#A39CD3' },
 ];
 
 const fmtNumber = n => Number(n || 0).toLocaleString();
@@ -31,15 +31,15 @@ const fmtDate = value => value.slice(5).replace('-', '/');
 function TrafficTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-white border border-[#E2DDD4] rounded-xl shadow-lg px-3 py-2 text-xs">
-      <div className="font-bold text-[#1A1A18] mb-1">{label}</div>
+    <div className="bg-white border border-edge rounded-xl shadow-lg px-3 py-2 text-xs">
+      <div className="font-bold text-ink mb-1">{label}</div>
       {SERIES.map(series => {
         const item = payload.find(p => p.dataKey === series.key);
         return (
-          <div key={series.key} className="flex items-center gap-2 text-[#8C8880]">
+          <div key={series.key} className="flex items-center gap-2 text-muted">
             <span className="w-2.5 h-0.5 rounded-full" style={{ backgroundColor: series.color }} />
             <span>{series.label}</span>
-            <span className="ml-auto font-bold text-[#1A1A18]">{fmtNumber(item?.value)}</span>
+            <span className="ml-auto font-bold text-ink">{fmtNumber(item?.value)}</span>
           </div>
         );
       })}
@@ -81,30 +81,33 @@ export default function SiteTrafficChart() {
   const hasTraffic = daily.some(day => day.page_views || day.visitors);
 
   return (
-    <div className="lg:col-span-2 bg-white p-5 sm:p-8 rounded-[1.5rem] shadow-sm border border-[#E2DDD4] flex flex-col">
+    <div className="lg:col-span-2 bg-white p-5 sm:p-8 rounded-[1.5rem] shadow-sm border border-edge flex flex-col">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-0 mb-4 sm:mb-6">
         <div>
-          <h2 className="text-lg sm:text-xl font-serif font-bold text-[#1A1A18]">網站流量趨勢</h2>
-          <p className="text-[11px] text-[#8C8880] mt-1">資料來源：Google Analytics，可能有數小時延遲</p>
+          <h2 className="text-lg sm:text-xl font-display font-bold text-ink">網站流量趨勢</h2>
+          <p className="text-[11px] text-muted mt-1">資料來源：Google Analytics，可能有數小時延遲</p>
         </div>
-        <select
-          value={range}
-          onChange={e => setRange(e.target.value)}
-          className="w-full sm:w-auto text-xs sm:text-sm font-bold border-[#E2DDD4] rounded-xl border px-3 sm:px-4 py-2 focus:outline-none focus:ring-2 focus:ring-[#C8522A]/20 cursor-pointer bg-[#F8F9FA] text-[#1A1A18]"
-        >
-          {RANGE_OPTIONS.map(option => (
-            <option key={option.value} value={option.value}>{option.label}</option>
-          ))}
-        </select>
+        <div className="relative w-full sm:w-auto">
+          <select
+            value={range}
+            onChange={e => setRange(e.target.value)}
+            className="w-full sm:w-auto appearance-none text-xs sm:text-sm font-bold border border-edge rounded-full pl-4 pr-10 py-2 bg-white text-ink cursor-pointer transition-colors hover:border-brand-light focus:outline-none focus:border-brand focus-visible:ring-2 focus-visible:ring-brand/20"
+          >
+            {RANGE_OPTIONS.map(option => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+          <ChevronDown size={16} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" />
+        </div>
       </div>
 
       {loading ? (
-        <div className="flex-1 flex items-center justify-center gap-2 text-[#8C8880] min-h-[250px] sm:min-h-[350px]">
+        <div className="flex-1 flex items-center justify-center gap-2 text-muted min-h-[250px] sm:min-h-[350px]">
           <Loader2 size={18} className="animate-spin" />
           <span className="text-sm font-bold">讀取中...</span>
         </div>
       ) : error ? (
-        <div className="flex-1 flex items-center justify-center gap-2 text-[#C8522A] min-h-[250px] sm:min-h-[350px]">
+        <div className="flex-1 flex items-center justify-center gap-2 text-brand min-h-[250px] sm:min-h-[350px]">
           <AlertCircle size={18} />
           <span className="text-sm font-bold">{error}</span>
         </div>
@@ -112,12 +115,12 @@ export default function SiteTrafficChart() {
         <>
           <div className="grid grid-cols-2 gap-3 sm:gap-4 mb-4 sm:mb-6">
             {SERIES.map(series => (
-              <div key={series.key} className="bg-[#F8F9FA] border border-[#E2DDD4] rounded-2xl p-3 sm:p-4">
-                <div className="flex items-center gap-2 text-xs font-bold text-[#8C8880] mb-1">
+              <div key={series.key} className="bg-mist border border-edge rounded-2xl p-3 sm:p-4">
+                <div className="flex items-center gap-2 text-xs font-bold text-muted mb-1">
                   <span className="w-3 h-0.5 rounded-full" style={{ backgroundColor: series.color }} />
                   {series.key === 'visitors' ? '不重複訪客' : '總瀏覽量'}
                 </div>
-                <div className="text-2xl sm:text-3xl font-black text-[#1A1A18]">
+                <div className="text-2xl sm:text-3xl font-black text-ink">
                   {fmtNumber(data?.totals?.[series.key])}
                 </div>
               </div>
@@ -125,25 +128,25 @@ export default function SiteTrafficChart() {
           </div>
 
           {!hasTraffic ? (
-            <div className="flex-1 bg-[#F8F9FA] rounded-[1rem] border border-dashed border-[#E2DDD4] flex flex-col items-center justify-center min-h-[220px]">
-              <TrendingUp size={36} className="text-[#E2DDD4] mb-3" />
-              <p className="text-[#8C8880] text-xs sm:text-sm font-bold">這段期間還沒有流量資料</p>
+            <div className="flex-1 bg-mist rounded-[1rem] border border-dashed border-edge flex flex-col items-center justify-center min-h-[220px]">
+              <TrendingUp size={36} className="text-edge mb-3" />
+              <p className="text-muted text-xs sm:text-sm font-bold">這段期間還沒有流量資料</p>
             </div>
           ) : showTable ? (
             <div className="overflow-auto max-h-[300px]">
               <table className="w-full text-left text-sm">
                 <thead className="sticky top-0 bg-white">
-                  <tr className="border-b border-[#E2DDD4] text-xs font-bold text-[#8C8880]">
+                  <tr className="border-b border-edge text-xs font-bold text-muted">
                     <th className="pb-2 pr-4">日期</th>
                     {SERIES.map(series => (
                       <th key={series.key} className="pb-2 pl-4 text-right">{series.label}</th>
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E2DDD4]">
+                <tbody className="divide-y divide-edge">
                   {daily.map(day => (
                     <tr key={day.date}>
-                      <td className="py-2 pr-4 font-bold text-[#1A1A18]">{day.date}</td>
+                      <td className="py-2 pr-4 font-bold text-ink">{day.date}</td>
                       {SERIES.map(series => (
                         <td key={series.key} className="py-2 pl-4 text-right font-bold">
                           {fmtNumber(day[series.key])}
@@ -158,25 +161,25 @@ export default function SiteTrafficChart() {
             <div className="flex-1 min-h-[220px] sm:min-h-[280px]">
               <ResponsiveContainer width="100%" height={280}>
                 <LineChart data={daily} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                  <CartesianGrid stroke="#E2DDD4" strokeDasharray="3 3" vertical={false} />
+                  <CartesianGrid stroke="#E4E2EC" strokeDasharray="3 3" vertical={false} />
                   <XAxis
                     dataKey="date"
                     tickFormatter={fmtDate}
-                    tick={{ fontSize: 11, fill: '#8C8880', fontWeight: 'bold' }}
+                    tick={{ fontSize: 11, fill: '#6B6780', fontWeight: 'bold' }}
                     axisLine={false}
                     tickLine={false}
                     minTickGap={24}
                   />
                   <YAxis
                     allowDecimals={false}
-                    tick={{ fontSize: 11, fill: '#8C8880' }}
+                    tick={{ fontSize: 11, fill: '#6B6780' }}
                     axisLine={false}
                     tickLine={false}
                     width={40}
                   />
                   <Tooltip
                     content={<TrafficTooltip />}
-                    cursor={{ stroke: '#8C8880', strokeWidth: 1, strokeDasharray: '3 3' }}
+                    cursor={{ stroke: '#6B6780', strokeWidth: 1, strokeDasharray: '3 3' }}
                   />
                   {SERIES.map(series => (
                     <Line
@@ -197,7 +200,7 @@ export default function SiteTrafficChart() {
 
           {hasTraffic && (
             <div className="flex flex-wrap items-center justify-between gap-3 mt-3">
-              <div className="flex items-center gap-4 text-xs font-bold text-[#8C8880]">
+              <div className="flex items-center gap-4 text-xs font-bold text-muted">
                 {SERIES.map(series => (
                   <span key={series.key} className="flex items-center gap-1.5">
                     <span className="w-4 h-0.5 rounded-full" style={{ backgroundColor: series.color }} />
@@ -208,7 +211,7 @@ export default function SiteTrafficChart() {
               <button
                 type="button"
                 onClick={() => setShowTable(value => !value)}
-                className="text-xs font-bold text-[#C8522A] hover:underline"
+                className="text-xs font-bold text-brand hover:underline"
               >
                 {showTable ? '顯示圖表' : '顯示表格'}
               </button>
