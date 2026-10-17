@@ -25,6 +25,7 @@ from api.models import (
     VendorWallet,
     Campaigns,
     Order,
+    ShipmentInfo,
     Transactions,
     ServiceTickets,
     KOCMissionNew,
@@ -2481,6 +2482,184 @@ def admin_support_dashboard(request):
             'invoice_failed': Order.objects.filter(invoice_status='failed').count(),
             'unread_support': SupportMessage.objects.filter(sender_role__in=['vendor', 'user'], is_read=False).count(),
         },
+    }, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# 訂單管理（平台買進再賣：消費者是跟平台買的，平台要看得到每一張訂單的
+# 付款、銷售發票、出貨物流與退貨狀況）。客服回答消費者問題、財務對帳都用這頁。
+# ==============================================================================
+
+ORDER_ADMIN_ROLES = SUPPORT_ADMIN_ROLES | FINANCE_ADMIN_ROLES
+
+ORDER_STATUS_LABELS = {
+    'pending': '處理中', 'processing': '處理中', 'cancel_requested': '申請取消中',
+    'completed': '已完成', 'cancelled': '已取消',
+}
+ORDER_PAYMENT_LABELS = {
+    'unpaid': '未付款', 'pending': '待付款', 'paid': '已付款', 'completed': '已付款', 'failed': '付款失敗',
+    'refund_pending': '待退款', 'refunded': '已退款',
+}
+ORDER_SHIPPING_LABELS = {
+    'unshipped': '待出貨', 'preparing': '備貨中', 'shipped': '已出貨', 'delivered': '已送達', 'cancelled': '已取消',
+}
+_PAID = ['paid', 'completed']
+_OPEN_RETURN_STATUSES = ['pending', 'approved', 'returning', 'received', 'refunding', 'disputed']
+
+
+def _order_tab_filters():
+    from django.db.models import Q
+    not_cancelled = ~Q(order_status__in=['cancelled'])
+    return {
+        'all': Q(),
+        'unpaid': Q(payment_status__in=['unpaid', 'pending', 'failed']) & not_cancelled,
+        'to_ship': Q(payment_status__in=_PAID, shipping_status__in=['unshipped', 'preparing']) & not_cancelled,
+        'shipping': Q(shipping_status='shipped') & not_cancelled,
+        'delivered': Q(shipping_status='delivered') & ~Q(order_status__in=['completed', 'cancelled']),
+        'completed': Q(order_status='completed'),
+        'cancelled': Q(order_status__in=['cancelled', 'cancel_requested']),
+        'returns': Q(return_requests__status__in=_OPEN_RETURN_STATUSES),
+        'invoice_failed': Q(invoice_status='failed'),
+    }
+
+
+def _shipment_of(order):
+    try:
+        return order.shipment_info
+    except ShipmentInfo.DoesNotExist:
+        return None
+
+
+def _serialize_admin_order(order, vendor_names):
+    payment_tx = pick_relevant_payment(order.payment_transactions.all())
+    payment_status = payment_tx.status if payment_tx else order.payment_status
+    shipment = _shipment_of(order)
+    address = order.address
+    items = list(order.items.all())
+    vendor_ids = sorted({item.product.vendor_id for item in items if item.product})
+    returns = sorted(order.return_requests.all(), key=lambda r: r.requested_at or order.created_at, reverse=True)
+    if shipment and shipment.logistics_type == 'CVS':
+        shipping_method = '7-ELEVEN 取貨'
+    elif shipment and shipment.logistics_type == 'HOME':
+        shipping_method = '黑貓宅配'
+    else:
+        shipping_method = ''
+    return {
+        'order_id': str(order.order_id),
+        'created_at': order.created_at,
+        'consumer_id': order.user_id,
+        'consumer_name': (order.user.display_name or order.user.name) if order.user else '',
+        'consumer_email': order.user.email if order.user else '',
+        'consumer_phone': order.user.phone if order.user else '',
+        'recipient_name': address.recipient_name if address else '',
+        'recipient_phone': address.phone if address else '',
+        'recipient_address': (
+            f"{address.postal_code or ''} {address.city or ''}{address.district or ''}{address.detail_address or ''}".strip()
+            if address else ''
+        ),
+        'vendors': [{'vendor_id': vid, 'name': vendor_names.get(vid, vid)} for vid in vendor_ids],
+        'items': [
+            {
+                'product_name': item.product.product_name if item.product else '',
+                'quantity': item.quantity,
+                'unit_price': float(item.unit_price or 0),
+                'subtotal': float(item.subtotal or 0),
+            }
+            for item in items
+        ],
+        'shipping_fee': float(order.shipping_fee or 0),
+        'total_amount': float(order.total_amount or 0),
+        'promotion_code': order.promotion_code,
+        'order_status': order.order_status,
+        'order_status_label': ORDER_STATUS_LABELS.get(order.order_status, order.order_status),
+        'cancel_reason': order.cancel_reason,
+        'payment_status': payment_status,
+        'payment_status_label': ORDER_PAYMENT_LABELS.get(payment_status, payment_status),
+        'payment_trade_no': payment_tx.ecpay_trade_no if payment_tx else None,
+        'shipping_status': order.shipping_status,
+        'shipping_status_label': ORDER_SHIPPING_LABELS.get(order.shipping_status, order.shipping_status),
+        'shipping_method': shipping_method,
+        'store_name': shipment.store_name if shipment else None,
+        'store_address': shipment.store_address if shipment else None,
+        'logistics_id': shipment.ecpay_logistics_id if shipment else None,
+        'cvs_payment_no': shipment.cvs_payment_no if shipment else None,
+        'delivered_at': order.delivered_at,
+        'completed_at': order.completed_at,
+        'invoice_number': order.invoice_number,
+        'invoice_status': order.invoice_status,
+        'invoice_error': order.invoice_error,
+        'returns': [
+            {
+                'return_id': str(r.return_id),
+                'status': r.status,
+                'status_label': r.get_status_display(),
+                'requested_amount': float(r.requested_amount or 0),
+                'requested_at': r.requested_at,
+            }
+            for r in returns
+        ],
+    }
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(ORDER_ADMIN_ROLES)
+def admin_list_orders(request):
+    """
+    平台訂單列表。
+    參數：tab（all/unpaid/to_ship/shipping/delivered/completed/cancelled/returns/invoice_failed）、
+    q（訂單編號、消費者姓名／Email／手機、收件人姓名／手機）、page、page_size（最多 50）。
+    回傳每個分頁的筆數，讓前端顯示在分頁標籤上。
+    """
+    from django.db.models import CharField, Q
+    from django.db.models.functions import Cast
+
+    filters = _order_tab_filters()
+    tab = request.query_params.get('tab') or 'all'
+    if tab not in filters:
+        return Response({'success': False, 'err': '不支援的訂單分類'}, status=status.HTTP_400_BAD_REQUEST)
+
+    base = Order.objects.all()
+    q = (request.query_params.get('q') or '').strip()
+    if q:
+        base = base.annotate(order_id_text=Cast('order_id', CharField())).filter(
+            Q(order_id_text__icontains=q.replace('-', '')) | Q(order_id_text__icontains=q)
+            | Q(user__name__icontains=q) | Q(user__display_name__icontains=q)
+            | Q(user__email__icontains=q) | Q(user__phone__icontains=q)
+            | Q(address__recipient_name__icontains=q) | Q(address__phone__icontains=q)
+        )
+
+    counts = {key: base.filter(condition).distinct().count() for key, condition in filters.items()}
+
+    try:
+        page = max(int(request.query_params.get('page') or 1), 1)
+        page_size = min(max(int(request.query_params.get('page_size') or 20), 1), 50)
+    except ValueError:
+        page, page_size = 1, 20
+
+    orders = (
+        base.filter(filters[tab]).distinct()
+        .select_related('user', 'address', 'shipment_info')
+        .prefetch_related('items__product', 'payment_transactions', 'return_requests')
+        .order_by('-created_at')
+    )
+    page_orders = list(orders[(page - 1) * page_size: page * page_size])
+
+    vendor_ids = {
+        item.product.vendor_id
+        for order in page_orders for item in order.items.all() if item.product
+    }
+    vendor_names = dict(Vendor.objects.filter(vendor_id__in=vendor_ids).values_list('vendor_id', 'company_name'))
+
+    return Response({
+        'success': True,
+        'err': '',
+        'tab': tab,
+        'page': page,
+        'page_size': page_size,
+        'total': counts[tab],
+        'counts': counts,
+        'orders': [_serialize_admin_order(order, vendor_names) for order in page_orders],
     }, status=status.HTTP_200_OK)
 
 

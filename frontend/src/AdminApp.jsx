@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, Store, UserCheck,
   ClipboardList, CreditCard, LogOut, History,
   ShieldAlert, Headset, FileText, Menu, X,
-  ChevronLeft, ChevronRight, ShieldCheck, Package, Megaphone, ClipboardCheck, RotateCcw
+  ChevronLeft, ChevronRight, ShieldCheck, Package, Megaphone, ClipboardCheck, RotateCcw, ShoppingBag
 } from 'lucide-react';
 
 import LogoIcon from './assets/logo.jpg';
@@ -23,6 +23,7 @@ import AdminProducts from './admin/AdminProducts';
 import AdminCampaigns from './admin/AdminCampaigns';
 import AdminApplications from './admin/AdminApplications';
 import AdminReturns from './admin/AdminReturns';
+import AdminOrders from './admin/AdminOrders';
 import AdminMissions from './admin/AdminMissions';
 import AdminFinance from './admin/AdminFinance';
 import AdminLogs from './admin/AdminLogs';
@@ -126,7 +127,8 @@ export default function AdminApp() {
     { id: 'koc', label: 'KOC 管理', icon: <UserCheck size={20} />, path: '/admin/koc', roles: ['super_admin', 'reviewer'] },
     { id: 'consumers', label: '一般使用者', icon: <Users size={20} />, path: '/admin/consumers', roles: ['super_admin', 'reviewer'] },
     { id: 'missions', label: '任務與活動追蹤', icon: <ClipboardList size={20} />, path: '/admin/missions', roles: ['super_admin', 'reviewer'] },
-    { id: 'finance', label: '訂單與財務', icon: <CreditCard size={20} />, path: '/admin/finance', roles: ['super_admin', 'finance'] },
+    { id: 'orders', label: '訂單管理', icon: <ShoppingBag size={20} />, path: '/admin/orders', roles: ['super_admin', 'support', 'finance'] },
+    { id: 'finance', label: '財務與撥款', icon: <CreditCard size={20} />, path: '/admin/finance', roles: ['super_admin', 'finance'] },
     { id: 'taxForms', label: '勞報單審核', icon: <FileText size={20} />, path: '/admin/tax-forms', roles: ['super_admin', 'finance'] },
     { id: 'returns', label: '退貨處理', icon: <RotateCcw size={20} />, path: '/admin/returns', roles: ['super_admin', 'support'] },
     { id: 'support', label: '客服聊天室', icon: <Headset size={20} />, path: '/admin/support', roles: ['super_admin', 'support'] },
@@ -359,6 +361,12 @@ export default function AdminApp() {
             <Route path="/tax-forms" element={
               <ProtectedRoute allowedRoles={['super_admin', 'finance']} adminRole={adminRole}>
                 <AdminTaxForms />
+              </ProtectedRoute>
+            } />
+
+            <Route path="/orders" element={
+              <ProtectedRoute allowedRoles={['super_admin', 'support', 'finance']} adminRole={adminRole}>
+                <AdminOrders />
               </ProtectedRoute>
             } />
 

@@ -250,6 +250,11 @@ export const retryPlatformReturnLogistics = (data) => {
   return api.post('/platform/returns/retry-logistics', data)
 }
 
+// 訂單管理：{ tab, q, page, page_size } → { orders, counts, total }
+export const getPlatformOrders = (params) => {
+  return api.get('/platform/orders', { params })
+}
+
 // 銷售發票開立失敗的訂單
 export const getFailedInvoices = () => {
   return api.get('/platform/orders/invoice/failed')
