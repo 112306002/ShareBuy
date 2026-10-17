@@ -415,7 +415,7 @@ def _apply_payment_result(payment: PaymentTransaction, *, ecpay_trade_no, raw_re
         newly_paid_count = (
             Order.objects.filter(order_id=payment.order_id)
             .exclude(payment_status="paid")
-            .update(payment_status="paid")
+            .update(payment_status="paid", updated_at=timezone.now())
         )
         if newly_paid_count:
             _notify_vendors_new_order(payment.order_id)

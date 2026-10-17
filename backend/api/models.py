@@ -248,6 +248,9 @@ class Order(models.Model):
     payment_status = models.CharField(max_length=50, default='unpaid')
     shipping_status = models.CharField(max_length=50, default='unshipped')
     created_at = models.DateTimeField(auto_now_add=True)
+    # 訂單本身、物流（ShipmentInfo）或退貨（ReturnRequest）有任何存檔都會更新（見 api/signals.py），
+    # 廠商 ERP 用 updated_since 增量同步就是看這個欄位。舊訂單是 null，查詢時退回用 created_at。
+    updated_at = models.DateTimeField(null=True, blank=True, db_index=True, db_column='updated_at')
     # 出貨狀態變成 'delivered' 的當下寫入（vendor.py），作為退貨期限與廠商鑑賞期的起算點。
     # 注意：這是廠商標記送達的時間，不是消費者確認收貨的時間，兩者可能不同——
     # 退貨期限一定要用這個欄位算，不能等消費者確認收貨才起算。
@@ -651,6 +654,8 @@ class Product(models.Model):
     # 依「成本價 × 件數」月結撥款給廠商；由平台端「商品成本價」設定，
     # 還沒設定（null）的商品賣出後，貨款會停在「待設定成本價」不進月結。
     cost_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, db_column='cost_price')
+    # 廠商自己 ERP 裡的料號，讓廠商串接 ERP 時對得上庫存；由上架人員填，廠商可以改
+    vendor_sku = models.CharField(max_length=64, blank=True, null=True, db_column='vendor_sku')
     category = models.CharField(max_length=100, blank=True, null=True)
     image_url = models.CharField(max_length=500, blank=True, null=True)
     status = models.CharField(max_length=50)
@@ -2894,3 +2899,25 @@ class InquiryMessage(models.Model):
 
     def __str__(self):
         return f"InquiryMessage {self.message_id} in room {self.room_id}"
+
+class VendorApiKey(models.Model):
+    """
+    廠商 ERP 串接用的 API 金鑰（見 api/erp_api.py）。
+    完整金鑰只在建立當下顯示一次，資料庫只存 SHA-256 雜湊；prefix 是金鑰開頭幾碼，
+    讓廠商在列表上認得是哪一把。撤銷後立刻失效，不能復原，要用就重新產生一把。
+    """
+    key_id = models.AutoField(primary_key=True)
+    vendor = models.ForeignKey(Vendor, on_delete=models.CASCADE, related_name='api_keys', db_column='vendor_id')
+    name = models.CharField(max_length=50)
+    prefix = models.CharField(max_length=16)
+    key_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'VendorApiKey'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.vendor_id} {self.prefix}…"

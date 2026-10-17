@@ -116,6 +116,7 @@ from .views.vendor import vendor_upload_image
 from .views import shipping
 from .views import support
 from .views import order_chat
+from . import erp_api
 from .views import inquiry
 from .views import notifications as notification_views
 from .views import vendor_reports
@@ -305,6 +306,13 @@ urlpatterns = [
     # Vendor 報表（銷售／訂單／結算）與 CSV 匯出
     path('vendor/report/summary', vendor_reports.vendor_report_summary, name='vendor-report-summary'),
     path('vendor/report/export', vendor_reports.vendor_report_export, name='vendor-report-export'),
+
+    # Vendor ERP 串接：廠商在設定頁管理 API 金鑰，ERP 用金鑰讀訂單（見 api/erp_api.py）
+    path('vendor/apiKey/list', erp_api.vendor_api_key_list, name='vendor-api-key-list'),
+    path('vendor/apiKey/create', erp_api.vendor_api_key_create, name='vendor-api-key-create'),
+    path('vendor/apiKey/revoke', erp_api.vendor_api_key_revoke, name='vendor-api-key-revoke'),
+    path('erp/v1/orders', erp_api.erp_list_orders, name='erp-orders'),
+    path('erp/v1/orders/<str:order_id>', erp_api.erp_get_order, name='erp-order-detail'),
 
     # Vendor 退貨退款 API
     path('vendor/return/getlist', vendor.vendor_return_getlist, name='vendor-return-getlist'),

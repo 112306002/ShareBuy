@@ -120,6 +120,9 @@ class VendorProductCreateSerializer(serializers.ModelSerializer):
     def validate_product_name(self, value):
         return validate_ecpay_goods_name(value)
 
+    def validate_vendor_sku(self, value):
+        return (value or "").strip() or None
+
     def validate_category(self, value):
         if value and value not in PRODUCT_CATEGORY_CODES:
             raise serializers.ValidationError("不是有效的商品分類")
@@ -153,6 +156,7 @@ class VendorProductCreateSerializer(serializers.ModelSerializer):
             "status",
             "is_returnable",
             "non_returnable_reason",
+            "vendor_sku",
         ]
         read_only_fields = ["product_id"]
 
@@ -160,6 +164,9 @@ class VendorProductCreateSerializer(serializers.ModelSerializer):
 class VendorProductUpdateSerializer(serializers.ModelSerializer):
     def validate_product_name(self, value):
         return validate_ecpay_goods_name(value)
+
+    def validate_vendor_sku(self, value):
+        return (value or "").strip() or None
 
     def validate_category(self, value):
         if value and value not in PRODUCT_CATEGORY_CODES:
@@ -194,6 +201,7 @@ class VendorProductUpdateSerializer(serializers.ModelSerializer):
             "status",
             "is_returnable",
             "non_returnable_reason",
+            "vendor_sku",
         ]
         read_only_fields = ["product_id", "vendor_id"]
 

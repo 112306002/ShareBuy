@@ -63,7 +63,8 @@ class VendorPlatformPaymentReadTests(TestCase):
         self.assertIsNotNone(payment)  # 有 PaymentTransaction 時一定要有值，不能是 None
         self.assertEqual(payment["payment_status"], "paid")
         self.assertEqual(payment["payment_method"], "信用卡")
-        self.assertEqual(payment["transaction_id"], "2026081900000001")
+        # 綠界交易編號屬於平台的付款資訊，廠商端不提供（平台買進再賣）
+        self.assertNotIn("transaction_id", payment)
 
     def test_vendor_detail_falls_back_to_order_payment_status_without_transaction(self):
         # 模擬舊版轉帳/貨到付款流程：只有 Order.payment_status 被寫成 paid，沒有 PaymentTransaction

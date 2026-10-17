@@ -150,7 +150,7 @@ export default function OrderChatModal({ open, orderId, vendorId, items = [], to
                   </span>
                   <span className="font-mono font-bold text-muted">x{item.quantity}</span>
                   <span className="font-mono font-bold text-brand w-16 text-right">
-                    {formatCurrency(item.subtotal)}
+                    {item.costAmount == null ? "—" : formatCurrency(item.costAmount)}
                   </span>
                 </div>
               ))}
@@ -158,7 +158,7 @@ export default function OrderChatModal({ open, orderId, vendorId, items = [], to
 
             {totalAmount != null && (
               <div className="mt-3 flex items-center justify-between border-t border-edge pt-3">
-                <span className="text-xs font-bold text-muted">訂單總金額</span>
+                <span className="text-xs font-bold text-muted">本單貨款</span>
                 <span className="text-sm font-black text-brand">{formatCurrency(totalAmount)}</span>
               </div>
             )}

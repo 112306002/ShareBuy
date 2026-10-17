@@ -45,6 +45,7 @@ from api.models import (
     VendorPayoutBatch,
     VendorReceivable,
 )
+from api.erp_api import item_cost_amount, item_unit_cost
 from api.views.constants import has_unresolved_return_request
 from payments.services import is_payment_effectively_failed, pick_relevant_payment
 
@@ -888,7 +889,7 @@ def _export_orders(vendor, start_day, end_day, start_dt, end_dt, request):
         "訂單編號", "下單時間", "付款狀態", "訂單狀態", "出貨狀態",
         "配送方式", "取貨門市", "收件人", "收件電話", "收件地址",
         "物流商", "物流單號", "綠界物流編號", "出貨時間", "送達時間",
-        "優惠碼", "商品編號", "商品名稱", "組合內容", "數量", "單價", "小計", "發票號碼",
+        "商品編號", "廠商料號", "商品名稱", "組合內容", "數量", "成本價", "貨款小計",
     ]
 
     rows = []
@@ -907,6 +908,8 @@ def _export_orders(vendor, start_day, end_day, start_dt, end_dt, request):
                 if address else ""
             )
 
+        unit_cost = item_unit_cost(item)
+        cost_amount = item_cost_amount(item)
         bundle_text = "、".join(
             f"{bundle_item.component.product_name} x{bundle_item.quantity * (item.quantity or 0)}"
             for bundle_item in bundle_contents.get(item.product_id, [])
@@ -928,14 +931,14 @@ def _export_orders(vendor, start_day, end_day, start_dt, end_dt, request):
             (shipment.ecpay_logistics_id or "") if shipment else "",
             _local_text(shipment.shipped_at) if shipment else "",
             _local_text(order.delivered_at),
-            order.promotion_code or "",
             item.product_id,
+            item.product.vendor_sku or "",
             item.product.product_name,
             bundle_text,
             item.quantity,
-            float(item.unit_price or 0),
-            float(item.subtotal or 0),
-            order.invoice_number or "",
+            # 平台買進再賣：廠商看到的是成本價與貨款，不是消費者付的售價（見 api/erp_api.py）
+            "" if unit_cost is None else float(unit_cost),
+            "" if cost_amount is None else float(cost_amount),
         ])
 
     return header, rows

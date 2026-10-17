@@ -27,6 +27,7 @@ import CartPage from './shopping/CartPage';
 import CheckoutPage from './shopping/CheckoutPage';
 import PaymentResultPage from './shopping/PaymentResultPage';
 import ECPayStoreResult from './shopping/ECPayStoreResult';
+import ErpApiDocs from './developers/ErpApiDocs';
 import OrdersPage from './shopping/OrdersPage';
 import OrderChatPage from './shopping/OrderChatPage';
 import InquiryChatPage from './shopping/InquiryChatPage';
@@ -887,6 +888,8 @@ export default function App() {
       <Route path="/*" element={<MainSystem />} />
       <Route path="/vendor-login" element={<VendorLogin />} />
       <Route path="/vendor/*" element={<VendorApp />} />
+      {/* 廠商 ERP 串接 API 說明（公開頁面，給廠商的工程師看） */}
+      <Route path="/developers/erp" element={<ErpApiDocs />} />
 
       <Route path="/admin-login" element={<AdminLogin />} />
       <Route path="/admin/*" element={<AdminApp />} />

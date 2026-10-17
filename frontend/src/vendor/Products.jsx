@@ -40,6 +40,8 @@ function mapProductFromApi(product) {
     id: product.product_id,
     name: product.product_name,
     sku: `PRODUCT-${String(product.product_id).padStart(5, '0')}`,
+    // 廠商 ERP 裡的料號（串接 ERP 對庫存用）
+    vendorSku: product.vendor_sku || '',
     category: product.category || '未分類',
     adCategory: product.ad_category || 'other',
     isReturnable: product.is_returnable !== false,
@@ -151,7 +153,7 @@ function CostTag({ costPrice }) {
 function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptions = [] }) {
   const { toast } = useToast()
   const emptyForm = {
-    name: '', sku: '', category: '', adCategory: 'other', isReturnable: true, nonReturnableReason: '', price: '', discountedPrice: '',
+    name: '', sku: '', vendorSku: '', category: '', adCategory: 'other', isReturnable: true, nonReturnableReason: '', price: '', discountedPrice: '',
     stock: '', description: '', imageUrl: '', thumbnail: '📦'
   }
   
@@ -195,6 +197,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
       setForm({
         name: editingProduct.name || '',
         sku: editingProduct.sku || '',
+        vendorSku: editingProduct.vendorSku || '',
         category: editingProduct.category || '',
         adCategory: editingProduct.adCategory || 'other',
         isReturnable: editingProduct.isReturnable !== false,
@@ -267,6 +270,8 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
           </div>
 
           <Input label="商品描述" value={form.description} onChange={set('description')} placeholder="輸入商品介紹" />
+
+          <Input label="廠商料號" value={form.vendorSku} onChange={set('vendorSku')} placeholder="廠商 ERP 裡的料號（選填，串接 ERP 時用來對庫存）" />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input label="商品價格 *" type="number" value={form.price} onChange={set('price')} />
@@ -470,12 +475,13 @@ export default function Products() {
       price: Number(form.price), discounted_price: form.discountedPrice === '' ? null : Number(form.discountedPrice),
       stock: Number(form.stock), category: form.category || '', ad_category: form.adCategory || 'other',
       is_returnable: form.isReturnable, non_returnable_reason: form.isReturnable ? null : (form.nonReturnableReason || null),
-      image_url: form.imageUrl.trim(), status: editingProduct?.apiStatus || 'active'
+      image_url: form.imageUrl.trim(), status: editingProduct?.apiStatus || 'active',
+      vendor_sku: form.vendorSku.trim()
     }
     if (editingProduct) {
       await updateVendorProduct({ ...payload, product_id: editingProduct.id })
       setProds(previous => previous.map(product => product.id === editingProduct.id ? {
-        ...product, name: form.name, category: form.category || '未分類', adCategory: form.adCategory || 'other',
+        ...product, name: form.name, vendorSku: form.vendorSku.trim(), category: form.category || '未分類', adCategory: form.adCategory || 'other',
         price: Number(form.price), discountedPrice: form.discountedPrice === '' ? null : Number(form.discountedPrice),
         stock: Number(form.stock), description: form.description, imageUrl: form.imageUrl, thumbnail: form.imageUrl || '📦',
         status: payload.status !== 'active' ? 'delisted' : Number(form.stock) === 0 ? 'empty' : product.isPromoting ? 'active' : 'idle'
@@ -484,7 +490,7 @@ export default function Products() {
     }
     const response = await createVendorProduct(payload)
     const newProduct = {
-      id: response.data.product_id, name: form.name,
+      id: response.data.product_id, name: form.name, vendorSku: form.vendorSku.trim(),
       sku: form.sku || `PRODUCT-${String(response.data.product_id).padStart(5, '0')}`,
       category: form.category || '未分類', adCategory: form.adCategory || 'other',
       price: Number(form.price), discountedPrice: form.discountedPrice === '' ? null : Number(form.discountedPrice),
@@ -607,7 +613,7 @@ export default function Products() {
                   <Thumb emoji={p.thumbnail}/>
                   <div className="flex-1 min-w-0 pt-1">
                     <div className="text-sm font-bold text-ink line-clamp-2 leading-snug mb-1">{p.name}</div>
-                    <div className="text-[10px] text-muted font-mono tracking-wider">{p.sku || '無 SKU'}</div>
+                    <div className="text-[10px] text-muted font-mono tracking-wider">{p.sku || '無 SKU'}{p.vendorSku ? `・料號 ${p.vendorSku}` : ''}</div>
                   </div>
                 </div>
 
@@ -659,7 +665,7 @@ export default function Products() {
                   <tr key={p.id} className="hover:bg-mist transition-colors group">
                     <td className="p-4 sm:p-5">
                       <div className="flex items-center gap-3 sm:gap-4"><Thumb emoji={p.thumbnail} size="sm"/>
-                        <div className="max-w-[200px]"><div className="text-sm font-bold text-ink mb-1 truncate">{p.name}</div><div className="text-[10px] font-bold text-muted font-mono tracking-wider">{p.sku}</div></div>
+                        <div className="max-w-[200px]"><div className="text-sm font-bold text-ink mb-1 truncate">{p.name}</div><div className="text-[10px] font-bold text-muted font-mono tracking-wider">{p.sku}{p.vendorSku ? `・料號 ${p.vendorSku}` : ''}</div></div>
                       </div>
                     </td>
                     <td className="p-4 sm:p-5 text-xs font-bold text-muted">{displayCategory(p.category)}</td>

@@ -550,3 +550,18 @@ export const toDateInputValue = (date) => {
   const d = String(date.getDate()).padStart(2, '0')
   return `${y}-${m}-${d}`
 }
+// ======================================================
+// ERP 串接：API 金鑰（完整金鑰只在建立時回傳一次）
+// ======================================================
+
+export const getVendorApiKeys = (vendorId) => {
+  return api.get('/vendor/apiKey/list', { params: { vendor_id: vendorId } })
+}
+
+export const createVendorApiKey = (data) => {
+  return api.post('/vendor/apiKey/create', data)
+}
+
+export const revokeVendorApiKey = (data) => {
+  return api.post('/vendor/apiKey/revoke', data)
+}
