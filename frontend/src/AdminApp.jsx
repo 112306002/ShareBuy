@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, Store, UserCheck,
   ClipboardList, CreditCard, LogOut, History,
   ShieldAlert, Headset, FileText, Menu, X,
-  ChevronLeft, ChevronRight, ShieldCheck
+  ChevronLeft, ChevronRight, ShieldCheck, Package, Megaphone
 } from 'lucide-react';
 
 import LogoIcon from './assets/logo.jpg';
@@ -19,12 +19,16 @@ import AdminConsumers from './admin/AdminConsumers';
 import AdminConsumerDetail from './admin/AdminConsumerDetail';
 import AdminVendors from './admin/AdminVendors';
 import AdminVendorDetail from './admin/AdminVendorDetail';
+import AdminProducts from './admin/AdminProducts';
+import AdminCampaigns from './admin/AdminCampaigns';
 import AdminMissions from './admin/AdminMissions';
 import AdminFinance from './admin/AdminFinance';
 import AdminLogs from './admin/AdminLogs';
 import AdminSupport from './admin/AdminSupport';
 import AdminTaxForms from './admin/AdminTaxForms';
 import AdminSecurity from './admin/AdminSecurity';
+import { ToastProvider } from './vendor/components/ui/Toast';
+import { ConfirmProvider } from './vendor/components/ui/ConfirmDialog';
 
 // 路由保護元件：定義在元件外層，避免每次 AdminApp 重新渲染（例如側邊欄收合、
 // 個人選單開關）就產生一個全新的元件型別，導致 React 把底下的頁面整個卸載重掛，
@@ -109,6 +113,8 @@ export default function AdminApp() {
   const allMenuItems = [
     { id: 'overview', label: '平台總覽', icon: <LayoutDashboard size={20} />, path: '/admin', roles: ['super_admin', 'finance', 'reviewer'] },
     { id: 'vendors', label: '廠商管理', icon: <Store size={20} />, path: '/admin/vendors', roles: ['super_admin', 'reviewer'] },
+    { id: 'products', label: '商品管理', icon: <Package size={20} />, path: '/admin/products', roles: ['super_admin', 'reviewer'] },
+    { id: 'campaigns', label: '活動管理', icon: <Megaphone size={20} />, path: '/admin/campaigns', roles: ['super_admin', 'reviewer'] },
     { id: 'koc', label: 'KOC 管理', icon: <UserCheck size={20} />, path: '/admin/koc', roles: ['super_admin', 'reviewer'] },
     { id: 'consumers', label: '一般使用者', icon: <Users size={20} />, path: '/admin/consumers', roles: ['super_admin', 'reviewer'] },
     { id: 'missions', label: '任務與活動追蹤', icon: <ClipboardList size={20} />, path: '/admin/missions', roles: ['super_admin', 'reviewer'] },
@@ -260,7 +266,11 @@ export default function AdminApp() {
         </header>
 
         {/* 頁面內容區 */}
+        {/* 商品/活動管理頁面沿用 vendor 端的 useToast/useConfirm，兩個 Provider
+            要包在這裡，不然那兩個 hook 一掛載就會直接 throw，整頁變空白。 */}
         <div className="p-4 sm:p-6 md:p-10 flex-1 overflow-x-hidden">
+          <ToastProvider>
+          <ConfirmProvider>
           <Routes>
             <Route path="/" element={
               <ProtectedRoute allowedRoles={['super_admin', 'finance', 'reviewer']} adminRole={adminRole}>
@@ -277,7 +287,19 @@ export default function AdminApp() {
               <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
                 <AdminVendorDetail />
               </ProtectedRoute>
-            } />     
+            } />
+
+            <Route path="/products" element={
+              <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
+                <AdminProducts />
+              </ProtectedRoute>
+            } />
+
+            <Route path="/campaigns" element={
+              <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
+                <AdminCampaigns />
+              </ProtectedRoute>
+            } />
 
             <Route path="/koc" element={
               <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
@@ -343,6 +365,8 @@ export default function AdminApp() {
               </ProtectedRoute>
             } />
           </Routes>
+          </ConfirmProvider>
+          </ToastProvider>
         </div>
 
       </main>

@@ -69,6 +69,121 @@ export const createVendorAuditLog = (data) => {
 }
 
 // ======================================================
+// 商品管理（admin 代操任一廠商的商品／組合商品）
+// ======================================================
+
+export const getAdminProductList = (adminId, vendorId, status) => {
+  return api.get('/platform/product/getlist', {
+    params: {
+      Admin_id: adminId,
+      vendor_id: vendorId,
+      status,
+    },
+  })
+}
+
+export const createAdminProduct = (data) => {
+  return api.post('/platform/product/create', data)
+}
+
+export const updateAdminProduct = (data) => {
+  return api.post('/platform/product/update', data)
+}
+
+export const deleteAdminProduct = (data) => {
+  return api.post('/platform/product/delete', data)
+}
+
+export const updateAdminProductStatus = (data) => {
+  return api.post('/platform/product/updateStatus', data)
+}
+
+export const uploadAdminProductImage = (formData) => {
+  return api.post('/platform/product/upload-image', formData, {
+    headers: {
+      'Content-Type': 'multipart/form-data',
+    },
+  })
+}
+
+export const getAdminBundleList = (adminId, vendorId, status) => {
+  return api.get('/platform/bundle/getlist', {
+    params: {
+      Admin_id: adminId,
+      vendor_id: vendorId,
+      status,
+    },
+  })
+}
+
+export const createAdminBundle = (data) => {
+  return api.post('/platform/bundle/create', data)
+}
+
+// ======================================================
+// 活動管理（admin 代操任一廠商的活動／KOC 報名審核）
+// ======================================================
+
+export const getAdminCampaignList = (adminId, vendorId, status) => {
+  return api.get('/platform/campaign/getlist', {
+    params: {
+      Admin_id: adminId,
+      vendor_id: vendorId,
+      status,
+    },
+  })
+}
+
+export const createAdminCampaign = (data) => {
+  return api.post('/platform/campaign/create', data)
+}
+
+export const updateAdminCampaign = (data) => {
+  return api.post('/platform/campaign/update', data)
+}
+
+export const deleteAdminCampaign = (data) => {
+  return api.post('/platform/campaign/delete', data)
+}
+
+export const getAdminApplicationList = (
+  adminId,
+  vendorId,
+  campaignId = '',
+  applicationStatus = ''
+) => {
+  const params = {
+    Admin_id: adminId,
+    vendor_id: vendorId,
+  }
+
+  if (campaignId) {
+    params.campaign_id = campaignId
+  }
+
+  if (applicationStatus) {
+    params.status = applicationStatus
+  }
+
+  return api.get('/platform/application/getlist', { params })
+}
+
+export const reviewAdminApplication = (data) => {
+  return api.post('/platform/application/review', data)
+}
+
+// 審核接案申請時查看 KOC 的過往接案紀錄
+export const getAdminVendorKocHistory = (adminId, vendorId, kocId) => {
+  return api.get('/platform/vendor/koc/history', {
+    params: {
+      Admin_id: adminId,
+      vendor_id: vendorId,
+      koc_id: kocId,
+    },
+  })
+}
+
+// ======================================================
 // 平台資料查詢
 // ======================================================
 

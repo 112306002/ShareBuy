@@ -597,9 +597,7 @@ def vendor_profile_update(request):
 
 
 
-@api_view(["POST"])
-@permission_classes([AllowAny])
-def vendor_product_create(request):
+def _vendor_product_create_impl(request):
     """
     新增商品
     URL: /vendor/product/create
@@ -637,7 +635,11 @@ def vendor_product_create(request):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
-def vendor_product_update(request):
+def vendor_product_create(request):
+    return _vendor_product_create_impl(request)
+
+
+def _vendor_product_update_impl(request):
     """
     修改商品資料
     URL: /vendor/product/update
@@ -698,7 +700,11 @@ def vendor_product_update(request):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
-def vendor_product_update_status(request):
+def vendor_product_update(request):
+    return _vendor_product_update_impl(request)
+
+
+def _vendor_product_update_status_impl(request):
     """
     商品上架 / 下架
     URL: /vendor/product/updateStatus
@@ -746,7 +752,11 @@ def vendor_product_update_status(request):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
-def vendor_product_delete(request):
+def vendor_product_update_status(request):
+    return _vendor_product_update_status_impl(request)
+
+
+def _vendor_product_delete_impl(request):
     """
     刪除商品
     URL: /vendor/product/delete
@@ -816,9 +826,13 @@ def vendor_product_delete(request):
     }, status=status.HTTP_200_OK)
 
 
-@api_view(["GET"])
+@api_view(["POST"])
 @permission_classes([AllowAny])
-def vendor_product_getlist(request):
+def vendor_product_delete(request):
+    return _vendor_product_delete_impl(request)
+
+
+def _vendor_product_getlist_impl(request):
     """
     獲取商品清單
     URL: /vendor/product/getlist
@@ -913,6 +927,12 @@ def vendor_product_getlist(request):
         "err": "",
         "products": product_list
     }, status=status.HTTP_200_OK)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def vendor_product_getlist(request):
+    return _vendor_product_getlist_impl(request)
 
 
 
@@ -1146,9 +1166,7 @@ def _serialize_bundle(bundle, bundle_items, bound_campaign_map, sold_info, has_o
     }
 
 
-@api_view(["GET"])
-@permission_classes([AllowAny])
-def vendor_bundle_getlist(request):
+def _vendor_bundle_getlist_impl(request):
     """
     組合商品清單
     URL: /vendor/bundle/getlist?vendor_id=&status=
@@ -1219,9 +1237,13 @@ def vendor_bundle_getlist(request):
     }, status=status.HTTP_200_OK)
 
 
-@api_view(["POST"])
+@api_view(["GET"])
 @permission_classes([AllowAny])
-def vendor_bundle_create(request):
+def vendor_bundle_getlist(request):
+    return _vendor_bundle_getlist_impl(request)
+
+
+def _vendor_bundle_create_impl(request):
     """
     建立組合商品
     URL: /vendor/bundle/create
@@ -1291,6 +1313,12 @@ def vendor_bundle_create(request):
         "err": "",
         "bundle_id": bundle.product_id,
     }, status=status.HTTP_201_CREATED)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def vendor_bundle_create(request):
+    return _vendor_bundle_create_impl(request)
 
 
 @api_view(["POST"])
@@ -1441,9 +1469,7 @@ def _commission_base_rate(commission_tiers):
     return Decimal(str(commission_tiers[0][1]))
 
 
-@api_view(["POST"])
-@permission_classes([AllowAny])
-def vendor_campaign_create(request):
+def _vendor_campaign_create_impl(request):
     """
     建立任務。
 
@@ -1636,7 +1662,11 @@ def vendor_campaign_create(request):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
-def vendor_campaign_update(request):
+def vendor_campaign_create(request):
+    return _vendor_campaign_create_impl(request)
+
+
+def _vendor_campaign_update_impl(request):
     """
     修改任務。
 
@@ -1891,9 +1921,13 @@ def vendor_campaign_update(request):
         "status": campaign.status
     }, status=status.HTTP_200_OK)
 
+
 @api_view(["POST"])
 @permission_classes([AllowAny])
-def vendor_campaign_delete(request):
+def vendor_campaign_update(request):
+    return _vendor_campaign_update_impl(request)
+
+def _vendor_campaign_delete_impl(request):
     """
     刪除任務草稿
     URL: /vendor/campaign/delete
@@ -1943,9 +1977,13 @@ def vendor_campaign_delete(request):
         "campaign_id": str(campaign_id)
     }, status=status.HTTP_200_OK)
 
-@api_view(["GET"])
+
+@api_view(["POST"])
 @permission_classes([AllowAny])
-def vendor_campaign_getlist(request):
+def vendor_campaign_delete(request):
+    return _vendor_campaign_delete_impl(request)
+
+def _vendor_campaign_getlist_impl(request):
     # 讀取活動列表前先跑一次過期同步，不然 end_date 已過的活動會一直卡在
     # status='active'（後台卡片顯示「招募中」），因為全專案沒有排程會自動
     # 更新這個欄位，只能靠讀取的當下 lazy-write 補上。
@@ -2081,14 +2119,18 @@ def vendor_campaign_getlist(request):
     }, status=status.HTTP_200_OK)
 
 
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def vendor_campaign_getlist(request):
+    return _vendor_campaign_getlist_impl(request)
+
+
 
 # ──────────────────────────────────────────────
 # Vendor KOC 報名審核
 # ──────────────────────────────────────────────
 
-@api_view(["GET"])
-@permission_classes([AllowAny])
-def vendor_application_getlist(request):
+def _vendor_application_getlist_impl(request):
     vendor_id = request.GET.get("vendor_id")
     campaign_id = request.GET.get("campaign_id")
     application_status = request.GET.get("status")
@@ -2283,6 +2325,12 @@ def vendor_application_getlist(request):
         "applications": application_list
     }, status=status.HTTP_200_OK)
 
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def vendor_application_getlist(request):
+    return _vendor_application_getlist_impl(request)
+
 # 審核頁「接案紀錄」最多列出幾筆過往任務
 KOC_HISTORY_MISSION_LIMIT = 30
 
@@ -2298,9 +2346,7 @@ def _mission_outcome(mission):
     }.get(mission.end_reason, "completed")
 
 
-@api_view(["GET"])
-@permission_classes([AllowAny])
-def vendor_koc_history(request):
+def _vendor_koc_history_impl(request):
     """
     廠商審核接案申請時查看 KOC 的過往接案紀錄：違規次數、成效（平均一次接案賣出多少）、每次任務的結果。
     URL: /vendor/koc/history?vendor_id=&koc_id=
@@ -2425,6 +2471,12 @@ def vendor_koc_history(request):
     }, status=status.HTTP_200_OK)
 
 
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def vendor_koc_history(request):
+    return _vendor_koc_history_impl(request)
+
+
 # 產生優惠碼
 def generate_promotion_code(koc_id):
     while True:
@@ -2437,9 +2489,7 @@ def generate_promotion_code(koc_id):
             return code
 
 
-@api_view(["POST"])
-@permission_classes([AllowAny])
-def vendor_application_review(request):
+def _vendor_application_review_impl(request):
     """
     廠商審核 KOC 接案申請
     URL: /vendor/application/review
@@ -2680,6 +2730,12 @@ def vendor_application_review(request):
         "chatroom_created": chatroom_created,
 
     }, status=status.HTTP_200_OK)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def vendor_application_review(request):
+    return _vendor_application_review_impl(request)
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
@@ -4692,9 +4748,7 @@ def vendor_chatroom_mark_read(request):
         "updated_count": updated_count
     }, status=status.HTTP_200_OK)
     
-@api_view(["POST"])
-@permission_classes([AllowAny])
-def vendor_upload_image(request):
+def _vendor_upload_image_impl(request):
     """
     上傳商品圖片到 R2，回傳圖片網址
     URL: /vendor/product/upload-image
@@ -4718,6 +4772,12 @@ def vendor_upload_image(request):
             "success": False,
             "err": internal_error_message("圖片上傳失敗")
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def vendor_upload_image(request):
+    return _vendor_upload_image_impl(request)
 
 # ==============================================================================
 # Vendor 月結財務

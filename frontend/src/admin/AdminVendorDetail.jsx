@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { getAdminVendorDetail, reviewAdminVendor} from '../api/platform';
-import { 
-  ArrowLeft, FileText, Wallet, ShieldAlert, CheckCircle, 
-  AlertTriangle, Building2, Megaphone, Calendar
+import {
+  ArrowLeft, FileText, Wallet, ShieldAlert, CheckCircle,
+  AlertTriangle, Building2, Megaphone, Calendar, Package
 } from 'lucide-react';
 import { formatApiError } from '../errorMessage';
 
@@ -204,6 +204,18 @@ export default function AdminVendorDetail() {
           </div>
 
           <div className="flex flex-row flex-wrap gap-2 sm:gap-3 w-full md:w-auto mt-2 md:mt-0">
+            <button
+              onClick={() => navigate(`/admin/products?vendor_id=${vendor.id}`)}
+              className="flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 px-4 sm:px-6 py-2.5 sm:py-3 bg-white border border-[#E2DDD4] text-[#1A1A18] rounded-xl font-bold hover:border-[#1A1A18] hover:bg-[#F5F0E8] transition-all text-xs sm:text-sm"
+            >
+              <Package size={14} /> 管理商品
+            </button>
+            <button
+              onClick={() => navigate(`/admin/campaigns?vendor_id=${vendor.id}`)}
+              className="flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 px-4 sm:px-6 py-2.5 sm:py-3 bg-white border border-[#E2DDD4] text-[#1A1A18] rounded-xl font-bold hover:border-[#1A1A18] hover:bg-[#F5F0E8] transition-all text-xs sm:text-sm"
+            >
+              <Megaphone size={14} /> 管理活動
+            </button>
             {vendor.status === 'pending' && (
               <>
                 <button onClick={() => handleActionClick('approve')} className="flex-1 md:flex-none px-4 sm:px-6 py-2.5 sm:py-3 bg-[#1A1A18] text-[#F5F0E8] rounded-xl font-bold hover:bg-[#333] transition-all shadow-md text-xs sm:text-sm">核准入駐</button>

@@ -53,6 +53,21 @@ from .views.platform import (
     admin_resolve_return_dispute,
     admin_get_tax_forms,
     admin_review_tax_form,
+    admin_product_getlist,
+    admin_product_create,
+    admin_product_update,
+    admin_product_update_status,
+    admin_product_delete,
+    admin_product_upload_image,
+    admin_bundle_getlist,
+    admin_bundle_create,
+    admin_campaign_getlist,
+    admin_campaign_create,
+    admin_campaign_update,
+    admin_campaign_delete,
+    admin_application_getlist,
+    admin_application_review,
+    admin_vendor_koc_history,
 )
 
 from .views.consumer import (
@@ -353,7 +368,25 @@ urlpatterns = [
     path('platform/analytics/traffic', admin_site_traffic, name='admin-site-traffic'),
     path('platform/coupons', admin_coupon_usage, name='admin-coupon-usage'),
     path('platform/performance', admin_performance, name='admin-performance'),
-    
+
+    # Admin 商品／活動管理 API（代操任一廠商的商品與活動，限 super_admin / reviewer）
+    path('platform/product/getlist', admin_product_getlist, name='admin-product-getlist'),
+    path('platform/product/create', admin_product_create, name='admin-product-create'),
+    path('platform/product/update', admin_product_update, name='admin-product-update'),
+    path('platform/product/updateStatus', admin_product_update_status, name='admin-product-update-status'),
+    path('platform/product/delete', admin_product_delete, name='admin-product-delete'),
+    path('platform/product/upload-image', admin_product_upload_image, name='admin-product-upload-image'),
+    path('platform/bundle/getlist', admin_bundle_getlist, name='admin-bundle-getlist'),
+    path('platform/bundle/create', admin_bundle_create, name='admin-bundle-create'),
+    path('platform/campaign/getlist', admin_campaign_getlist, name='admin-campaign-getlist'),
+    path('platform/campaign/create', admin_campaign_create, name='admin-campaign-create'),
+    path('platform/campaign/update', admin_campaign_update, name='admin-campaign-update'),
+    path('platform/campaign/delete', admin_campaign_delete, name='admin-campaign-delete'),
+    path('platform/application/getlist', admin_application_getlist, name='admin-application-getlist'),
+    path('platform/application/review', admin_application_review, name='admin-application-review'),
+    path('platform/vendor/koc/history', admin_vendor_koc_history, name='admin-vendor-koc-history'),
+
+
     path('user/loginHistory', get_login_history, name='get-login-history'),
     path('user/changePassword', change_password, name='change-password'),
 
