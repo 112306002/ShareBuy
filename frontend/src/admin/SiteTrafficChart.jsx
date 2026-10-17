@@ -20,7 +20,7 @@ const RANGE_OPTIONS = [
 
 // 兩條線的顏色已用 dataviz 驗證工具檢查過（色盲可分辨、對淺色背景對比足夠）
 const SERIES = [
-  { key: 'page_views', label: '瀏覽量', color: '#504785' },
+  { key: 'page_views', label: '瀏覽量', color: '#A8803A' }, // 平台第二色：亮金（--color-gold-bright）
   { key: 'visitors', label: '訪客數', color: '#A39CD3' },
 ];
 
