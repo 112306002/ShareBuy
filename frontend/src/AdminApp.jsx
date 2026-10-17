@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, Store, UserCheck,
   ClipboardList, CreditCard, LogOut, History,
   ShieldAlert, Headset, FileText, Menu, X,
-  ChevronLeft, ChevronRight, ShieldCheck, Package, Megaphone
+  ChevronLeft, ChevronRight, ShieldCheck, Package, Megaphone, ClipboardCheck
 } from 'lucide-react';
 
 import LogoIcon from './assets/logo.jpg';
@@ -21,6 +21,7 @@ import AdminVendors from './admin/AdminVendors';
 import AdminVendorDetail from './admin/AdminVendorDetail';
 import AdminProducts from './admin/AdminProducts';
 import AdminCampaigns from './admin/AdminCampaigns';
+import AdminApplications from './admin/AdminApplications';
 import AdminMissions from './admin/AdminMissions';
 import AdminFinance from './admin/AdminFinance';
 import AdminLogs from './admin/AdminLogs';
@@ -116,18 +117,19 @@ export default function AdminApp() {
 
   // 根據角色定義左側選單與允許的路由
   const allMenuItems = [
-    { id: 'overview', label: '平台總覽', icon: <LayoutDashboard size={20} />, path: '/admin', roles: ['super_admin', 'finance', 'reviewer'] },
+    { id: 'overview', label: '平台總覽', icon: <LayoutDashboard size={20} />, path: '/admin', roles: ['super_admin', 'finance', 'reviewer', 'catalog'] },
     { id: 'vendors', label: '廠商管理', icon: <Store size={20} />, path: '/admin/vendors', roles: ['super_admin', 'reviewer'] },
-    { id: 'products', label: '商品管理', icon: <Package size={20} />, path: '/admin/products', roles: ['super_admin', 'reviewer'] },
-    { id: 'campaigns', label: '活動管理', icon: <Megaphone size={20} />, path: '/admin/campaigns', roles: ['super_admin', 'reviewer'] },
+    { id: 'products', label: '商品管理', icon: <Package size={20} />, path: '/admin/products', roles: ['super_admin', 'catalog'] },
+    { id: 'campaigns', label: '活動管理', icon: <Megaphone size={20} />, path: '/admin/campaigns', roles: ['super_admin', 'catalog'] },
+    { id: 'applications', label: 'KOC 接案申請', icon: <ClipboardCheck size={20} />, path: '/admin/applications', roles: ['super_admin', 'reviewer'] },
     { id: 'koc', label: 'KOC 管理', icon: <UserCheck size={20} />, path: '/admin/koc', roles: ['super_admin', 'reviewer'] },
     { id: 'consumers', label: '一般使用者', icon: <Users size={20} />, path: '/admin/consumers', roles: ['super_admin', 'reviewer'] },
     { id: 'missions', label: '任務與活動追蹤', icon: <ClipboardList size={20} />, path: '/admin/missions', roles: ['super_admin', 'reviewer'] },
     { id: 'finance', label: '訂單與財務', icon: <CreditCard size={20} />, path: '/admin/finance', roles: ['super_admin', 'finance'] },
     { id: 'taxForms', label: '勞報單審核', icon: <FileText size={20} />, path: '/admin/tax-forms', roles: ['super_admin', 'finance'] },
     { id: 'support', label: '客服聊天室', icon: <Headset size={20} />, path: '/admin/support', roles: ['super_admin', 'reviewer'] },
-    { id: 'logs', label: '操作紀錄', icon: <History size={20} />, path: '/admin/logs', roles: ['super_admin', 'reviewer', 'finance'] },
-    { id: 'security', label: '登入與安全性', icon: <ShieldCheck size={20} />, path: '/admin/security', roles: ['super_admin', 'reviewer', 'finance'] },
+    { id: 'logs', label: '操作紀錄', icon: <History size={20} />, path: '/admin/logs', roles: ['super_admin', 'reviewer', 'finance', 'catalog'] },
+    { id: 'security', label: '登入與安全性', icon: <ShieldCheck size={20} />, path: '/admin/security', roles: ['super_admin', 'reviewer', 'finance', 'catalog'] },
   ];
 
   const allowedMenuItems = allMenuItems.filter(item => item.roles.includes(adminRole));
@@ -278,7 +280,7 @@ export default function AdminApp() {
           <ConfirmProvider>
           <Routes>
             <Route path="/" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'finance', 'reviewer']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'finance', 'reviewer', 'catalog']} adminRole={adminRole}>
                 <AdminOverview currentRole={adminRole} />
               </ProtectedRoute>
             } />
@@ -295,14 +297,20 @@ export default function AdminApp() {
             } />
 
             <Route path="/products" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'catalog']} adminRole={adminRole}>
                 <AdminProducts />
               </ProtectedRoute>
             } />
 
             <Route path="/campaigns" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'catalog']} adminRole={adminRole}>
                 <AdminCampaigns />
+              </ProtectedRoute>
+            } />
+
+            <Route path="/applications" element={
+              <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
+                <AdminApplications />
               </ProtectedRoute>
             } />
 
@@ -359,13 +367,13 @@ export default function AdminApp() {
             } />
 
             <Route path="/logs" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance', 'catalog']} adminRole={adminRole}>
                 <AdminLogs />
               </ProtectedRoute>
             } />
 
             <Route path="/security" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance', 'catalog']} adminRole={adminRole}>
                 <AdminSecurity onLogout={handleLogout} />
               </ProtectedRoute>
             } />

@@ -7,6 +7,7 @@ const ROLE_LABELS = {
   super_admin: "超級管理員",
   finance: "財務管理",
   reviewer: "審核員",
+  catalog: "上架人員",
 };
 
 function parseUserAgent(ua) {

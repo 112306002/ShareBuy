@@ -1,5 +1,29 @@
 // frontend/src/api/platform.js
-import api from './index'
+import baseApi from './index'
+
+// 平台端的請求一律帶上目前登入的管理員 ID（Admin_id），後端靠它檢查角色權限；
+// 呼叫端自己有帶 Admin_id 時以呼叫端為準。
+const currentAdminId = () => localStorage.getItem('admin_id') || undefined
+
+const withAdminData = (data) => {
+  const adminId = currentAdminId()
+  if (!adminId) return data
+  if (data instanceof FormData) {
+    if (!data.has('Admin_id')) data.append('Admin_id', adminId)
+    return data
+  }
+  return { Admin_id: adminId, ...(data || {}) }
+}
+
+const api = {
+  get: (url, config = {}) =>
+    baseApi.get(url, {
+      ...config,
+      params: { Admin_id: currentAdminId(), ...(config.params || {}) },
+    }),
+  post: (url, data, config) => baseApi.post(url, withAdminData(data), config),
+  patch: (url, data, config) => baseApi.patch(url, withAdminData(data), config),
+}
 
 // ======================================================
 // KOC 管理
@@ -190,6 +214,11 @@ export const getAdminVendorKocHistory = (adminId, vendorId, kocId) => {
 // 取得平台總覽
 export const getAdminOverview = () => {
   return api.get('/platform/overview')
+}
+
+// 審核工作台：各類待處理事項的數量與等最久的前幾筆（審核員／super_admin）
+export const getReviewDashboard = () => {
+  return api.get('/platform/review/dashboard')
 }
 
 // 取得管理員操作紀錄

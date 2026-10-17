@@ -1,16 +1,14 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Plus, Calendar, Users, TrendingUp, Check, ChevronRight, ChevronLeft, Upload, Package, X, Eye, FileText, ArrowRight, Instagram, CheckCircle2, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, Store } from 'lucide-react'
+import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, Store } from 'lucide-react'
 import { formatCurrency, budgetUsedPct, cn } from '../vendor/lib/utils'
 import {
   getAdminVendorList,
   getAdminProductList, getAdminBundleList, createAdminBundle,
   getAdminCampaignList, createAdminCampaign, updateAdminCampaign, deleteAdminCampaign,
-  getAdminApplicationList, reviewAdminApplication,
 } from '../api/platform'
 import { useToast } from '../vendor/components/ui/Toast'
-import KocHistoryPanel from './AdminKocHistoryPanel'
 import { commissionModeHint, commissionTiersText } from '../commissionText'
 import { useConfirm } from '../vendor/components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
@@ -133,81 +131,17 @@ const newBundleRow = () => ({
   quantity: '1'
 })
 
-// ── KOC 分潤設定（廠商自己選固定或階層式）──
-// 後端沒回傳限制時用的預設值；實際以後端 commission_limits 為準
-const DEFAULT_COMMISSION_LIMITS = { min_rate: 3, max_rate: 15, max_tiers: 3, platform_base_rate: 3, service_fee_rate: 15 }
-
-// 階層式的預設三層：第 1–10 件、第 11–50 件、第 51 件以上（最後一層沒有上限，upTo 留空）
-const defaultCommissionTiers = () => [
-  { upTo: '10', rate: '3' },
-  { upTo: '50', rate: '5' },
-  { upTo: '', rate: '10' },
-]
-
-// 後端的 commission → 表單欄位。舊活動（平台統一級距）打開編輯時，先帶入固定分潤的預設值
-function commissionFormFromApi(commission) {
-  if (commission?.mode === 'progressive' && commission.tiers?.length) {
-    return {
-      commissionMode: 'progressive',
-      commissionRate: String(commission.base_rate ?? DEFAULT_COMMISSION_LIMITS.min_rate),
-      commissionTiers: commission.tiers.map(tier => ({
-        upTo: tier.max_quantity == null ? '' : String(tier.max_quantity),
-        rate: String(tier.rate),
-      })),
-    }
-  }
-  return {
-    commissionMode: 'fixed',
-    commissionRate: String(commission?.base_rate ?? DEFAULT_COMMISSION_LIMITS.min_rate),
-    commissionTiers: defaultCommissionTiers(),
-  }
-}
-
-const isValidRate = (value, limits) => {
-  if (value === '' || value === null || value === undefined) return false
-  const rate = Number(value)
-  return Number.isFinite(rate) && rate >= limits.min_rate && rate <= limits.max_rate
-}
-
-// 檢查表單上的分潤設定，回傳要顯示的錯誤訊息（沒問題回傳空字串）。規則跟後端一致
-function commissionFormError(form, limits) {
-  const range = `${limits.min_rate}% 到 ${limits.max_rate}%`
-  // 固定制一律是平台基本分潤率，沒有可以填錯的欄位
-  if (form.commissionMode !== 'progressive') return ''
-  const tiers = form.commissionTiers || []
-  if (tiers.length < 2) return '階層式分潤至少要設定兩層'
-  let previousUpTo = 0
-  let previousRate = null
-  for (let index = 0; index < tiers.length; index += 1) {
-    const tier = tiers[index]
-    const label = `第 ${index + 1} 層`
-    if (!isValidRate(tier.rate, limits)) return `${label}的分潤比例需介於 ${range} 之間`
-    if (previousRate !== null && Number(tier.rate) < previousRate) return `${label}的分潤比例不能比前一層低`
-    previousRate = Number(tier.rate)
-    if (index < tiers.length - 1) {
-      const upTo = Number(tier.upTo)
-      if (tier.upTo === '' || !Number.isInteger(upTo) || upTo < 1) return `${label}請填到第幾件（整數）`
-      if (upTo <= previousUpTo) return `${label}的件數要比前一層大`
-      previousUpTo = upTo
-    }
-  }
-  return ''
-}
-
-// 表單 → 送給後端的欄位
-function commissionPayload(form) {
-  if (form.commissionMode === 'progressive') {
-    const tiers = form.commissionTiers || []
-    return {
-      commission_mode: 'progressive',
-      commission_tiers: tiers.map((tier, index) => [
-        index === tiers.length - 1 ? null : Number(tier.upTo),
-        Number(tier.rate),
-      ]),
-    }
-  }
-  // 固定制的分潤率由後端決定（平台基本分潤率），不用送
-  return { commission_mode: 'fixed' }
+// ── KOC 分潤：平台統一的累進制，不能自訂 ──
+// 後端沒回傳時用的預設顯示；實際以後端 platform_commission 為準
+const DEFAULT_PLATFORM_COMMISSION = {
+  mode: 'progressive',
+  label: '累進制 3%–7%',
+  base_rate: '3',
+  tiers: [
+    { name: '第 1 層', min_quantity: 1, max_quantity: 10, rate: '3' },
+    { name: '第 2 層', min_quantity: 11, max_quantity: 50, rate: '5' },
+    { name: '第 3 層', min_quantity: 51, max_quantity: null, rate: '7' },
+  ],
 }
 
 // ─── 廠商選擇器：admin 沒有「自己是哪個廠商」的概念，必須明選要代操哪一家 ──────────────
@@ -231,7 +165,7 @@ function VendorPicker({ vendors, loading, value, onChange }) {
   )
 }
 
-function CampaignWizard({ open, onClose, onComplete, initialData, existingProducts, existingBundles = [], onBundleCreated, commissionLimits = DEFAULT_COMMISSION_LIMITS, vendorId }) {
+function CampaignWizard({ open, onClose, onComplete, initialData, existingProducts, existingBundles = [], onBundleCreated, platformCommission = DEFAULT_PLATFORM_COMMISSION, vendorId }) {
   const { toast } = useToast()
   const [step, setStep] = useState(0)
   const [prodMode, setProdMode] = useState('existing')
@@ -255,6 +189,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     prodDescription: '',
     prodPrice: '',
     prodDiscountedPrice: '',
+    prodCostPrice: '',
     prodStock: '',
     prodCategory: '',
     prodImageUrl: '',
@@ -264,9 +199,8 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     discountValue: '',
     kocCommissionRate: '',
     // 分潤方式：fixed 固定、progressive 階層式累進
-    ...commissionFormFromApi(null),
+    // 既有活動的分潤設定（後端的 commission）；新活動用平台設定
     commission: null,
-    commissionLocked: false,
 
     status: 'draft',
     couponUsed: false,
@@ -384,49 +318,11 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
   // 就以優惠價為基準去算折扣後金額，而不是用原價。
   const originalPrice = channelDiscountedPrice ?? listPrice
   const discountValue = Number(form.discountValue) || 0
-  // 已有 KOC 接案的活動，分潤設定鎖定不能改
-  const commissionLocked = Boolean(form.commissionLocked)
-  const commissionError = commissionLocked ? '' : commissionFormError(form, commissionLimits)
-  // 預估每件分潤用的比例：固定就是那個比例；階層式是第一層到最後一層的範圍
-  const commissionRates = commissionLocked && form.commission?.tiers?.length
-    ? form.commission.tiers.map(tier => Number(tier.rate))
-    : form.commissionMode === 'progressive'
-      ? (form.commissionTiers || []).map(tier => Number(tier.rate) || 0)
-      // 固定制一律是平台基本分潤率
-      : [Number(commissionLimits.platform_base_rate ?? 3)]
+  // KOC 分潤由平台統一決定：既有活動顯示它建立時存的設定，新活動顯示目前的平台設定
+  const shownCommission = form.commission || platformCommission
+  const commissionRates = (shownCommission.tiers || []).map(tier => Number(tier.rate) || 0)
   const commissionRate = commissionRates[0] || 0
   const maxCommissionRate = commissionRates[commissionRates.length - 1] || 0
-
-  const setCommissionTier = (index, key) => event => {
-    const value = event.target.value
-    setForm(previous => ({
-      ...previous,
-      commissionTiers: previous.commissionTiers.map((tier, i) => (i === index ? { ...tier, [key]: value } : tier)),
-    }))
-  }
-
-  // 新增一層：加在最後面（新的最後一層沒有上限），原本的最後一層要補上件數
-  const addCommissionTier = () => {
-    setForm(previous => {
-      const tiers = previous.commissionTiers
-      const last = tiers[tiers.length - 1]
-      return {
-        ...previous,
-        commissionTiers: [...tiers.slice(0, -1), { ...last, upTo: '' }, { upTo: '', rate: last.rate }],
-      }
-    })
-  }
-
-  // 移除最後一層：前一層變成沒有上限
-  const removeCommissionTier = () => {
-    setForm(previous => {
-      const tiers = previous.commissionTiers.slice(0, -1)
-      return {
-        ...previous,
-        commissionTiers: tiers.map((tier, i) => (i === tiers.length - 1 ? { ...tier, upTo: '' } : tier)),
-      }
-    })
-  }
 
   const estimatedPrice =
     form.discountType === 'percentage'
@@ -439,18 +335,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     safeEstimatedPrice * (commissionRate / 100)
   const maxEstimatedCommission =
     safeEstimatedPrice * (maxCommissionRate / 100)
-
-  // 誰出這筆分潤：平台從 15% 服務費裡負擔基本額度，超過的部分是廠商加碼、併入月結單。
-  // 舊活動（平台統一級距）全部由平台負擔，沒有加碼。
-  const platformBaseRate = Number(commissionLimits.platform_base_rate ?? 3)
-  const serviceFeeRate = Number(commissionLimits.service_fee_rate ?? 15)
-  const hasVendorBonus = !(commissionLocked && form.commission?.mode === 'platform_tier')
-  const bonusRateOf = rate => (hasVendorBonus ? Math.max(0, rate - platformBaseRate) : 0)
-  const minBonusRate = bonusRateOf(commissionRate)
-  const maxBonusRate = bonusRateOf(maxCommissionRate)
-  // 12 → '12'、12.5 → '12.5'
-  const percentText = value => String(Math.round(value * 100) / 100)
-  const rangeText = (low, high, format) => (high > low ? `${format(low)} ~ ${format(high)}` : format(low))
 
   // ── 同一商品同一時間只能綁一個活動 ──
   // 編輯中的活動本身不算佔用；日期都是 YYYY-MM-DD 字串，可以直接用字串比大小。
@@ -506,6 +390,14 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         return Math.floor(product.stock / quantity)
       }))
 
+  // 新建立的商品／組合要一併填收貨成本價（平台端才有，廠商端看不到）
+  const newProductCostError = (() => {
+    if (form.prodCostPrice === '') return '請填寫收貨成本價'
+    const cost = Number(form.prodCostPrice)
+    if (!Number.isFinite(cost) || cost < 0) return '收貨成本價必須是 0 以上的數字'
+    return ''
+  })()
+
   // 規則與後端 VendorBundleSaveSerializer 相同
   const bundleError = (() => {
     if (!isNewBundle) return ''
@@ -517,6 +409,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     if (bundleRows.length === 1 && Number(bundleRows[0].quantity) < 2) return '組合至少要有兩種商品，或單一商品數量 2 個以上'
     if (!form.prodName.trim()) return '請輸入組合名稱'
     if (!(Number(form.prodPrice) > 0)) return '請輸入組合售價'
+    if (newProductCostError) return newProductCostError
     return ''
   })()
 
@@ -545,6 +438,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       vendor_id: vendorId,
       product_name: form.prodName.trim(),
       price: Number(form.prodPrice),
+      cost_price: form.prodCostPrice,
       description: form.prodDescription.trim(),
       category: '',
       // 有另外上傳就用上傳的，沒有就用第一個有圖的組成商品
@@ -569,6 +463,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       prodDescription: '',
       prodPrice: '',
       prodDiscountedPrice: '',
+      prodCostPrice: '',
       prodStock: '',
       prodCategory: '',
       prodImageUrl: '',
@@ -599,6 +494,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         prodDescription: '',
         prodPrice: '',
         prodDiscountedPrice: '',
+        prodCostPrice: '',
         prodStock: '',
         prodCategory: '',
         prodImageUrl: '',
@@ -737,7 +633,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       discount_type: form.discountType,
       discount_value: Number(form.discountValue),
       // 分潤方式由廠商決定；已有 KOC 接案時設定已鎖定，不送，後端會維持原本的設定
-      ...(commissionLocked ? {} : commissionPayload(form)),
 
       promo_days: Number(form.promoDays),
       start_date: form.startDate,
@@ -759,6 +654,8 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
     return {
       ...basePayload,
+      // 一併建立的新商品的收貨成本價（後端只套用在這次新建立的商品）
+      cost_price: form.prodCostPrice,
       product: {
         product_name: form.prodName.trim(),
         description: form.prodDescription.trim(),
@@ -1046,6 +943,16 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                     />
                   </div>
 
+                  <Input
+                    label="組合收貨成本價 (NT$) *"
+                    type="number"
+                    min="0"
+                    disabled={locked}
+                    value={form.prodCostPrice}
+                    onChange={set('prodCostPrice')}
+                    placeholder="跟廠商談好的整組成本價"
+                  />
+
                   <div className="text-[11px] font-bold text-muted flex flex-wrap gap-x-4 gap-y-1">
                     <span>單品原價加總 {formatCurrency(bundleItemsTotal)}</span>
                     {Number(form.prodPrice) > 0 && bundleItemsTotal > Number(form.prodPrice) && (
@@ -1113,6 +1020,15 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 <Input label="商品售價 (NT$) *" type="number" disabled={locked} value={form.prodPrice} onChange={set('prodPrice')} placeholder="1200" />
                 <Input label="提供庫存 *" type="number" value={form.prodStock} onChange={set('prodStock')} placeholder="100" />
               </div>
+              <Input
+                label="收貨成本價 (NT$) *"
+                type="number"
+                min="0"
+                disabled={locked}
+                value={form.prodCostPrice}
+                onChange={set('prodCostPrice')}
+                placeholder="跟廠商談好的單件成本價"
+              />
               <div className="flex flex-col gap-1.5 w-full">
                 <label className="text-xs font-bold text-muted uppercase tracking-wider">商品分類</label>
                 <select
@@ -1239,121 +1155,19 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
             </div>
 
             <div className="flex flex-col gap-2 w-full">
-              <label className="text-xs font-bold text-muted uppercase tracking-wider">KOC 分潤方式 *</label>
+              <label className="text-xs font-bold text-muted uppercase tracking-wider">KOC 分潤方式</label>
 
-              {commissionLocked ? (
-                <div className="w-full bg-cream border border-edge rounded-xl px-4 py-3">
-                  <div className="text-sm font-bold text-ink">{form.commission?.label || '—'}</div>
-                  {commissionTiersText(form.commission) && (
-                    <div className="mt-1 text-xs font-bold text-muted">{commissionTiersText(form.commission)}</div>
-                  )}
-                  <div className="mt-1 text-[11px] font-medium text-muted">{commissionModeHint(form.commission)}</div>
-                  <div className="mt-2 flex items-start gap-1.5 text-[11px] font-bold text-muted">
-                    <Lock size={12} className="shrink-0 mt-0.5" />
-                    此活動已有 KOC 接案，分潤設定無法再修改
-                  </div>
+              <div className="w-full bg-cream border border-edge rounded-xl px-4 py-3">
+                <div className="text-sm font-bold text-ink">{shownCommission.label || '—'}</div>
+                {commissionTiersText(shownCommission) && (
+                  <div className="mt-1 text-xs font-bold text-muted">{commissionTiersText(shownCommission)}</div>
+                )}
+                <div className="mt-1 text-[11px] font-medium text-muted">{commissionModeHint(shownCommission)}</div>
+                <div className="mt-2 flex items-start gap-1.5 text-[11px] font-bold text-muted">
+                  <Lock size={12} className="shrink-0 mt-0.5" />
+                  KOC 分潤由平台統一設定並全部由平台負擔，無法修改
                 </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-2 gap-2">
-                    {[
-                      { key: 'fixed', title: `固定 ${commissionLimits.platform_base_rate ?? 3}%`, desc: '每筆訂單都一樣，由平台負擔' },
-                      { key: 'progressive', title: '階層式', desc: '賣越多，後面的件數比例越高' },
-                    ].map(option => (
-                      <button
-                        key={option.key}
-                        type="button"
-                        onClick={() => setForm(previous => ({ ...previous, commissionMode: option.key }))}
-                        className={cn(
-                          'rounded-xl border px-4 py-3 text-left transition-colors',
-                          form.commissionMode === option.key
-                            ? 'border-brand bg-brand-soft'
-                            : 'border-edge bg-mist hover:border-brand'
-                        )}
-                      >
-                        <div className={cn('text-sm font-bold', form.commissionMode === option.key ? 'text-brand' : 'text-ink')}>
-                          {option.title}
-                        </div>
-                        <div className="mt-0.5 text-[11px] font-medium text-muted">{option.desc}</div>
-                      </button>
-                    ))}
-                  </div>
-
-                  {form.commissionMode === 'fixed' ? (
-                    <div className="w-full bg-cream border border-edge rounded-xl px-4 py-3 text-sm font-bold text-ink">
-                      {commissionLimits.platform_base_rate ?? 3}%（固定比例，全部由平台負擔）
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {form.commissionTiers.map((tier, index) => {
-                        const isLast = index === form.commissionTiers.length - 1
-                        // 這一層從第幾件開始＝前一層的件數 + 1
-                        const previousUpTo = index === 0 ? 0 : Number(form.commissionTiers[index - 1].upTo)
-                        const fromText = index === 0 ? '1' : (Number.isInteger(previousUpTo) && previousUpTo > 0 ? String(previousUpTo + 1) : '?')
-                        return (
-                          <div key={index} className="flex flex-wrap items-center gap-2 rounded-xl border border-edge bg-mist px-3 py-2.5 text-sm font-bold text-ink">
-                            <span className="text-xs text-muted w-12 shrink-0">第 {index + 1} 層</span>
-                            <span className="whitespace-nowrap">第 {fromText} 件</span>
-                            {isLast ? (
-                              <span className="whitespace-nowrap">以上</span>
-                            ) : (
-                              <>
-                                <span className="whitespace-nowrap">到第</span>
-                                <input
-                                  type="number"
-                                  min="1"
-                                  step="1"
-                                  value={tier.upTo}
-                                  onChange={setCommissionTier(index, 'upTo')}
-                                  className="w-20 bg-white border border-edge rounded-lg px-2 py-1.5 text-sm text-center outline-none focus:border-brand"
-                                />
-                                <span className="whitespace-nowrap">件</span>
-                              </>
-                            )}
-                            <span className="ml-auto flex items-center gap-1.5">
-                              <input
-                                type="number"
-                                min={commissionLimits.min_rate}
-                                max={commissionLimits.max_rate}
-                                step="0.01"
-                                value={tier.rate}
-                                onChange={setCommissionTier(index, 'rate')}
-                                className="w-20 bg-white border border-edge rounded-lg px-2 py-1.5 text-sm text-center outline-none focus:border-brand"
-                              />
-                              %
-                            </span>
-                          </div>
-                        )
-                      })}
-                      <div className="flex gap-3">
-                        {form.commissionTiers.length < commissionLimits.max_tiers && (
-                          <button type="button" onClick={addCommissionTier} className="text-xs font-bold text-brand hover:underline">
-                            ＋ 新增一層
-                          </button>
-                        )}
-                        {form.commissionTiers.length > 2 && (
-                          <button type="button" onClick={removeCommissionTier} className="text-xs font-bold text-muted hover:text-red-600 hover:underline">
-                            移除最後一層
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {commissionError && (
-                    <p className="flex items-center gap-1 text-[11px] font-bold text-red-600">
-                      <AlertCircle size={12} className="shrink-0" />
-                      {commissionError}
-                    </p>
-                  )}
-                  <p className="text-[10px] sm:text-[11px] text-muted leading-relaxed">
-                    {form.commissionMode === 'progressive'
-                      ? `每一層的比例可設定 ${commissionLimits.min_rate}% 到 ${commissionLimits.max_rate}%。階層式為累進計算：每一段件數各用各的比例（例如前 10 件 3%、第 11 件起 10%），以商品件數計，每個 KOC 任務每月從第 1 件重新計算。`
-                      : `固定制的分潤比例一律是 ${commissionLimits.platform_base_rate ?? 3}%，您不用另外支付；想給 KOC 更高的分潤請選擇階層式。`}
-                    有 KOC 接案後就不能再修改。
-                  </p>
-                </>
-              )}
+              </div>
             </div>
 
             <div className="bg-mist border border-edge rounded-xl p-4 sm:p-5 mt-4 space-y-3">
@@ -1385,26 +1199,10 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                     : '—'}
                 </span>
               </div>
-              {/* 廠商實際要付多少：15% 服務費 + 超過平台基本額度的加碼 */}
-              <div className="pt-3 border-t border-edge space-y-2">
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-muted font-bold">其中由您加碼（每件）</span>
-                  <span className="font-bold text-ink">
-                    {originalPrice > 0 && form.discountValue !== ''
-                      ? rangeText(safeEstimatedPrice * minBonusRate / 100, safeEstimatedPrice * maxBonusRate / 100, formatCurrency)
-                      : '—'}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-muted font-bold">您的月結費率</span>
-                  <span className="font-black text-ink">
-                    {rangeText(serviceFeeRate + minBonusRate, serviceFeeRate + maxBonusRate, value => `${percentText(value)}%`)}
-                  </span>
-                </div>
+              {/* KOC 分潤全部由平台負擔，廠商不用另外付費 */}
+              <div className="pt-3 border-t border-edge">
                 <p className="text-[10px] sm:text-[11px] text-muted leading-relaxed">
-                  {hasVendorBonus
-                    ? `KOC 分潤中 ${percentText(platformBaseRate)}% 由平台從 ${percentText(serviceFeeRate)}% 服務費裡負擔；您設定的比例超過 ${percentText(platformBaseRate)}% 的部分是您給 KOC 的加碼獎勵，會併入每月的服務費月結單一起繳。月結費率 = ${percentText(serviceFeeRate)}% +（分潤比例 − ${percentText(platformBaseRate)}%）。`
-                    : `這個活動沿用原本的平台統一級距，KOC 分潤全部由平台從 ${percentText(serviceFeeRate)}% 服務費裡負擔，您不用另外支付。`}
+                  KOC 分潤全部由平台負擔，廠商不用另外支付；平台每月依商品收貨成本價撥付貨款給廠商。
                 </p>
               </div>
             </div>
@@ -1473,8 +1271,8 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 onClick={() => setStep(s=>s+1)} 
                 disabled={
                   (step === 0 && (!form.name || !form.startDate || !form.recruitEndDate)) ||
-                  (step === 1 && (!form.prodName || hasScheduleConflict || Boolean(bundleError))) ||
-                  (step === 2 && (form.discountValue === '' || Number(form.discountValue) <= 0 || (form.discountType === 'percentage' && Number(form.discountValue) > 100) || (form.discountType === 'fixed' && Number(form.discountValue) > originalPrice) || Boolean(commissionError))) ||
+                  (step === 1 && (!form.prodName || hasScheduleConflict || Boolean(bundleError) || (prodMode === 'new' && Boolean(newProductCostError)))) ||
+                  (step === 2 && (form.discountValue === '' || Number(form.discountValue) <= 0 || (form.discountType === 'percentage' && Number(form.discountValue) > 100) || (form.discountType === 'fixed' && Number(form.discountValue) > originalPrice))) ||
                   isSaving
                 }
                 className="gap-1.5 px-8 w-full sm:w-auto"
@@ -1508,28 +1306,21 @@ export default function AdminCampaigns() {
   const [vendors, setVendors] = useState([])
   const [vendorsLoading, setVendorsLoading] = useState(true)
   const [vendorId, setVendorId] = useState(searchParams.get('vendor_id') || '')
-  const [kocList, setKocList] = useState([])
   const [view, setView] = useState('grid')
-  // 審核名單裡目前展開接案紀錄的是哪一列（申請的 id），再點一次收起來
-  const [historyRowId, setHistoryRowId] = useState(null)
   // 已結案的活動獨立放在下方一區，可以收合
   const [showClosed, setShowClosed] = useState(true)
-  const [kocLoading, setKocLoading] = useState(false)
-  const [kocError, setKocError] = useState('')
   const [existingProducts, setExistingProducts] = useState([])
   const [existingBundles, setExistingBundles] = useState([])
   const [productsVersion, setProductsVersion] = useState(0)
   const [productLoading, setProductLoading] = useState(true)
   const [error, setError] = useState('')
   const [items, setItems] = useState([])
-  // 廠商設定分潤時的上下限與最多幾層（後端回傳）
-  const [commissionLimits, setCommissionLimits] = useState(DEFAULT_COMMISSION_LIMITS)
+  // 平台統一的 KOC 分潤規則（後端回傳，只顯示不能改）
+  const [platformCommission, setPlatformCommission] = useState(DEFAULT_PLATFORM_COMMISSION)
   const [campaignLoading, setCampaignLoading] = useState(true)
   const [wizardOpen, setWizardOpen] = useState(false)
   const [editingDraft, setEditingDraft] = useState(null)
   const [selectedTask, setSelectedTask] = useState(null)
-  const [showKocList, setShowKocList] = useState(false)
-  const [reviewingApplicationId, setReviewingApplicationId] = useState(null)
 
   useEffect(() => {
     async function loadVendors() {
@@ -1609,139 +1400,9 @@ export default function AdminCampaigns() {
       setWizardOpen(true)
     } else {
       setSelectedTask(c)
-      setKocList([])
-      loadKocApplications(c)
     }
   }
 
-  const loadKocApplications = async campaign => {
-    if (!vendorId || !campaign?.id) return
-
-    try {
-      setKocLoading(true)
-      setKocError('')
-
-      const response = await getAdminApplicationList(
-        adminId,
-        vendorId,
-        campaign.id
-      )
-
-      setKocList(
-        (response.data.applications || []).map(application => ({
-          id: application.application_id,
-          applicationId: application.application_id,
-          kocId: application.koc_id,
-          name:
-            application.koc_name ||
-            application.koc_id ||
-            '未命名 KOC',
-          campaignId: application.campaign_id,
-          campaignName: application.campaign_name,
-          status: application.status,
-          orderId: application.order_id,
-
-          handle: application.koc_id,
-          orders: 0,
-          gmv: 0,
-          avatar: '👤',
-          violationCount: application.koc_violation_count || 0,
-          avgSalesAmount: application.koc_avg_sales_amount
-        }))
-      )
-    } catch (error) {
-      setKocList([])
-
-      setKocError(
-        getErrorMessage(error, 'KOC 報名名單載入失敗')
-      )
-    } finally {
-      setKocLoading(false)
-    }
-  }
-
-  const handleReviewApplication = async (
-    application,
-    reviewStatus
-  ) => {
-    const actionText =
-      reviewStatus === 'approved'
-        ? '通過'
-        : '拒絕'
-
-    let rejectReason = ''
-    if (reviewStatus === 'rejected') {
-      const reason = await confirm({
-        title: `拒絕 KOC「${application.name}」的申請？`,
-        confirmText: '拒絕申請',
-        danger: true,
-        requireReason: true,
-        reasonLabel: '拒絕原因',
-        reasonPlaceholder: '請說明拒絕原因，KOC 會收到這則訊息',
-      })
-      if (!reason) return // 使用者取消
-      rejectReason = reason
-    } else {
-      const confirmed = await confirm({
-        title: `確定要${actionText} KOC「${application.name}」的申請嗎？`,
-        description: '通過後系統會建立任務並產生已啟用的優惠碼。',
-        confirmText: '通過申請',
-      })
-      if (!confirmed) return
-    }
-
-    try {
-      setReviewingApplicationId(
-        application.applicationId
-      )
-      setKocError('')
-
-      const response = await reviewAdminApplication({
-        Admin_id: adminId,
-        vendor_id: vendorId,
-        application_id: application.applicationId,
-        status: reviewStatus,
-        ...(reviewStatus === 'rejected' ? { reject_reason: rejectReason.trim() } : {})
-      })
-
-      if (response.data?.success === false) {
-        throw new Error(
-          response.data.err || '審核失敗'
-        )
-      }
-
-      setKocList(previous =>
-        previous.map(item =>
-          item.applicationId === application.applicationId
-            ? {
-                ...item,
-                status: reviewStatus,
-                promotionCode:
-                  response.data.promotion_code || null,
-                kocmissionId:
-                  response.data.kocmission_id || null
-              }
-            : item
-        )
-      )
-
-      toast.success(
-        reviewStatus === 'approved'
-          ? '申請已通過，已建立任務與已啟用優惠碼'
-          : '申請已拒絕'
-      )
-    } catch (error) {
-      console.error('審核 KOC 申請失敗：', error)
-
-
-      setKocError(
-        getErrorMessage(error, '審核失敗')
-      )
-    } finally {
-      setReviewingApplicationId(null)
-    }
-  }
-  
   function mapCampaignFromApi(campaign) {
     const product = campaign.products?.[0] || {}
 
@@ -1773,8 +1434,6 @@ export default function AdminCampaigns() {
           : '',
       // 分潤方式（後端的 commission：mode / label / tiers）與編輯表單用的欄位
       commission: campaign.commission || null,
-      commissionLocked: Boolean(campaign.commission_locked),
-      ...commissionFormFromApi(campaign.commission),
 
       prodId: product.product_id || '',
       isBundle: Boolean(product.is_bundle),
@@ -1810,7 +1469,7 @@ export default function AdminCampaigns() {
         setError('')
         const response = await getAdminCampaignList(adminId, vendorId)
         setItems((response.data.campaigns || []).map(mapCampaignFromApi))
-        if (response.data.commission_limits) setCommissionLimits(response.data.commission_limits)
+        if (response.data.platform_commission) setPlatformCommission(response.data.platform_commission)
       } catch (error) {
         setError(getErrorMessage(error, '任務資料載入失敗'))
       } finally {
@@ -2098,12 +1757,12 @@ export default function AdminCampaigns() {
         existingProducts={existingProducts}
         existingBundles={existingBundles}
         onBundleCreated={() => setProductsVersion(version => version + 1)}
-        commissionLimits={commissionLimits}
+        platformCommission={platformCommission}
         vendorId={vendorId}
       />
 
       {/* 任務詳細資料 Modal */}
-      {selectedTask && !showKocList && (
+      {selectedTask && (
         <Modal open={!!selectedTask} onClose={() => setSelectedTask(null)} title="任務詳細資訊" maxWidth="max-w-2xl">
           <div className="px-4 sm:px-8 py-4 sm:py-6 space-y-4 sm:space-y-6 overflow-y-auto flex-1">
             
@@ -2167,22 +1826,13 @@ export default function AdminCampaigns() {
                 <div>
                   <div className="text-xs font-bold text-muted uppercase tracking-widest mb-2">已參與 KOC</div>
                   <div className="text-2xl font-black text-ink mb-2">
-                    {kocLoading
-                      ? '—'
-                      : kocList.filter(k => k.status === 'approved').length}
+                    {selectedTask.approvedCount || 0}
                     {' '}<span className="text-sm text-muted">人</span>
                   </div>
                 </div>
-                <button
-                  onClick={async () => {
-                    await loadKocApplications(selectedTask)
-                    setShowKocList(true)
-                  }}
-                  className="text-xs font-bold text-brand hover:underline flex items-center gap-1 transition-all mt-4 sm:mt-0"
-                >
-                  查看完整名單
-                  <ArrowRight size={12} />
-                </button>
+                <p className="text-[11px] font-bold text-muted mt-4 sm:mt-0">
+                  KOC 接案申請由審核員在「KOC 接案申請」頁審核
+                </p>
               </div>
             </div>
           </div>
@@ -2204,152 +1854,6 @@ export default function AdminCampaigns() {
         </Modal>
       )}
 
-      {/* KOC 參與名單 Modal */}
-      {showKocList && (
-        <Modal open={showKocList} onClose={() => setShowKocList(false)} title={`${selectedTask?.name} - 參與名單`} maxWidth="max-w-4xl">
-          <div className="overflow-x-auto w-full flex-1">
-            <table className="w-full text-left border-collapse min-w-[800px]">
-              <thead>
-                <tr className="bg-mist border-b border-edge sticky top-0 z-10">
-                  {['KOC 資訊', '審核狀態', '歷史違規', '平均接案銷售額', '帶來訂單', '創造 GMV', '審核'].map(h => (
-                    <th
-                      key={h}
-                      className={cn(
-                        'p-4 sm:p-5 text-xs font-bold text-muted tracking-widest whitespace-nowrap',
-                        h === '歷史違規' && 'relative group cursor-help'
-                      )}
-                    >
-                      {h}
-                      {h === '歷史違規' && (
-                        <div className="hidden group-hover:block absolute left-1/2 -translate-x-1/2 top-full mt-2 w-64 bg-ink text-white text-[11px] font-medium normal-case whitespace-normal tracking-normal leading-relaxed rounded-xl px-3 py-2 shadow-lg z-20">
-                          任務逾期未完成（沒交文案或作品連結）的累計次數
-                        </div>
-                      )}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-edge">
-                {kocLoading ? (
-                  <tr>
-                    <td colSpan={7} className="py-16 text-center text-sm font-bold text-muted">
-                      KOC 報名名單載入中...
-                    </td>
-                  </tr>
-                ) : kocError ? (
-                  <tr>
-                    <td colSpan={7} className="py-16 text-center text-sm font-bold text-red-600">
-                      {kocError}
-                    </td>
-                  </tr>
-                ) : kocList.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-16 text-center text-sm font-bold text-muted">
-                      目前尚無 KOC 報名
-                    </td>
-                  </tr>
-                ) : (
-                  kocList.map(koc => (
-                    <React.Fragment key={koc.id}>
-                    <tr className="hover:bg-mist transition-colors">
-                      <td className="p-4 sm:p-5">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 bg-cream border border-edge rounded-full flex items-center justify-center text-lg shrink-0">
-                            {koc.avatar}
-                          </div>
-                          <div>
-                            <div className="text-sm font-bold text-ink">{koc.name}</div>
-                            <div className="text-[11px] font-bold text-muted">{koc.kocId}</div>
-                            {/* 審核前可以先看這位 KOC 的過往接案紀錄（違規、成效、每次任務結果） */}
-                            <button
-                              type="button"
-                              onClick={() => setHistoryRowId(previous => (previous === koc.id ? null : koc.id))}
-                              className="mt-1 text-[11px] font-bold text-brand hover:underline whitespace-nowrap"
-                            >
-                              {historyRowId === koc.id ? '收起接案紀錄' : '查看接案紀錄'}
-                            </button>
-                          </div>
-                        </div>
-                      </td>
-
-
-                      <td className="p-4 sm:p-5">
-                        <span className={cn('inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap',
-                            koc.status === 'approved' ? 'bg-green-50 text-green-700' : 
-                            koc.status === 'rejected' ? 'bg-red-50 text-red-600' : 'bg-brand-soft text-brand'
-                          )}>
-                          {{ pending: '待審核', approved: '已通過', rejected: '已拒絕' }[koc.status] || koc.status}
-                        </span>
-                      </td>
-
-                      <td className="p-4 sm:p-5">
-                        <span
-                          className={cn(
-                            'inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold',
-                            koc.violationCount > 0
-                              ? 'bg-brand-soft text-brand'
-                              : 'bg-cream text-muted'
-                          )}
-                        >
-                          {koc.violationCount} 次
-                        </span>
-                      </td>
-
-                      <td className="p-4 sm:p-5 text-sm font-bold text-ink">
-                        {koc.avgSalesAmount != null ? formatCurrency(koc.avgSalesAmount) : '—'}
-                      </td>
-
-                      <td className="p-4 sm:p-5 text-sm font-black text-ink">{koc.orders}</td>
-                      <td className="p-4 sm:p-5 text-sm font-black text-brand">{formatCurrency(koc.gmv)}</td>
-
-                      <td className="p-4 sm:p-5">
-                        {koc.status === 'pending' ? (
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={reviewingApplicationId === koc.applicationId}
-                              onClick={() => handleReviewApplication(koc, 'approved')}
-                              className="px-3 py-1.5 rounded-full bg-brand text-white text-xs font-bold hover:bg-brand-dark disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-                            >
-                              通過
-                            </button>
-                            <button
-                              type="button"
-                              disabled={reviewingApplicationId === koc.applicationId}
-                              onClick={() => handleReviewApplication(koc, 'rejected')}
-                              className="px-3 py-1.5 rounded-full border border-edge bg-white text-muted text-xs font-bold hover:text-red-600 hover:border-red-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-                            >
-                              拒絕
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-xs font-bold text-muted whitespace-nowrap">
-                            已完成審核
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                    {/* 接案紀錄直接展開在這位 KOC 的列下方，不另外跳視窗 */}
-                    {historyRowId === koc.id && (
-                      <tr className="bg-mist">
-                        <td colSpan={7} className="p-3 sm:p-5">
-                          <KocHistoryPanel koc={koc} vendorId={vendorId} />
-                        </td>
-                      </tr>
-                    )}
-                    </React.Fragment>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-          <div className="px-4 sm:px-8 py-4 sm:py-5 border-t border-edge bg-mist flex justify-between items-center shrink-0">
-            <Button variant="ghost" onClick={() => setShowKocList(false)} className="gap-1.5 px-6">
-              <ChevronLeft size={14}/> 返回任務詳情
-            </Button>
-          </div>
-        </Modal>
-      )}
 
     </div>
   )

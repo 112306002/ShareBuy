@@ -1,3 +1,4 @@
+import functools
 import logging
 import csv
 import io
@@ -93,6 +94,28 @@ FINANCE_ADMIN_ROLES = {'super_admin', 'finance'}
 # KOC / 廠商的核准、退回只有 super_admin / reviewer 能做（finance 不負責審核）。
 REVIEW_ADMIN_ROLES = {'super_admin', 'reviewer'}
 
+# 每個管理員角色都能用的頁面（平台總覽、操作紀錄等）
+ALL_ADMIN_ROLES = {'super_admin', 'reviewer', 'finance', 'catalog'}
+# 廠商列表：審核員管理廠商、上架人員選擇要代哪家廠商上架都會用到
+VENDOR_LIST_ADMIN_ROLES = {'super_admin', 'reviewer', 'catalog'}
+
+
+def admin_role_required(allowed_roles):
+    """
+    放在 @api_view 底下的權限裝飾器：GET 從 query string、其他方法從 body 讀 Admin_id，
+    角色不在 allowed_roles 就直接回 400／403／404，不會執行 view 本身。
+    """
+    def decorator(view):
+        @functools.wraps(view)
+        def wrapped(request, *args, **kwargs):
+            source = 'query' if request.method == 'GET' else 'data'
+            _admin_obj, err = require_admin_role(request, allowed_roles, source=source)
+            if err:
+                return err
+            return view(request, *args, **kwargs)
+        return wrapped
+    return decorator
+
 
 def reject_unless_review_admin(admin_obj):
     """審核類 API 已經自己取到 admin_obj 時用；角色不對回傳 403 Response，通過回傳 None。"""
@@ -169,7 +192,39 @@ def require_admin_role(request, allowed_roles, source='data'):
 # wrapper 內部才 import，執行到的時候兩個模組都已經載入完畢，不會有這個問題。
 # ==============================================================================
 
-CATALOG_ADMIN_ROLES = {'super_admin', 'reviewer'}
+# 上架人員（catalog）：代廠商上架商品、組合商品與活動，上架時一併填收貨成本價。
+CATALOG_ADMIN_ROLES = {'super_admin', 'catalog'}
+# KOC 接案申請的審核（與審核時查看 KOC 過往紀錄）由審核員負責，不在上架人員的範圍。
+KOC_APPLICATION_ADMIN_ROLES = {'super_admin', 'reviewer'}
+
+
+def _catalog_cost_from_request(request):
+    """
+    上架時一併帶的成本價（cost_price，可省略）。
+    回傳 (cost_price 或 None, None) 或 (None, 400 Response)；要在建立商品之前先檢查，
+    避免商品建好了才發現成本價格式錯。
+    """
+    raw = request.data.get('cost_price')
+    if raw in (None, ''):
+        return None, None
+    cost = _parse_cost_price(raw)
+    if cost is None:
+        return None, Response({
+            'success': False,
+            'err': '成本價必須是 0 以上的數字'
+        }, status=status.HTTP_400_BAD_REQUEST)
+    return cost, None
+
+
+def _apply_catalog_cost(response, admin_obj, product_id, cost_price):
+    """商品／組合建立或修改成功後，把上架人員填的成本價存進去（共用財務設定成本價的邏輯）。"""
+    if cost_price is None or not getattr(response, 'data', {}).get('success'):
+        return response
+    with transaction.atomic():
+        product = Product.objects.select_for_update().get(product_id=product_id)
+        response.data['resolved_receivable_count'] = _set_product_cost(admin_obj, product, cost_price)
+    response.data['cost_price'] = float(cost_price)
+    return response
 
 
 @api_view(["GET"])
@@ -179,27 +234,46 @@ def admin_product_getlist(request):
     _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='query')
     if err:
         return err
-    return _vendor_product_getlist_impl(request)
+    response = _vendor_product_getlist_impl(request)
+    # 廠商端看不到成本價；平台端（上架人員）列表要帶出來，編輯時才能預先填好
+    rows = getattr(response, 'data', {}).get('products') or []
+    costs = dict(
+        Product.objects
+        .filter(product_id__in=[row['product_id'] for row in rows])
+        .values_list('product_id', 'cost_price')
+    )
+    for row in rows:
+        cost = costs.get(row['product_id'])
+        row['cost_price'] = float(cost) if cost is not None else None
+    return response
 
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def admin_product_create(request):
     from api.views.vendor import _vendor_product_create_impl
-    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    admin_obj, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
     if err:
         return err
-    return _vendor_product_create_impl(request)
+    cost_price, err = _catalog_cost_from_request(request)
+    if err:
+        return err
+    response = _vendor_product_create_impl(request)
+    return _apply_catalog_cost(response, admin_obj, response.data.get('product_id'), cost_price)
 
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def admin_product_update(request):
     from api.views.vendor import _vendor_product_update_impl
-    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    admin_obj, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
     if err:
         return err
-    return _vendor_product_update_impl(request)
+    cost_price, err = _catalog_cost_from_request(request)
+    if err:
+        return err
+    response = _vendor_product_update_impl(request)
+    return _apply_catalog_cost(response, admin_obj, response.data.get('product_id'), cost_price)
 
 
 @api_view(["POST"])
@@ -246,10 +320,14 @@ def admin_bundle_getlist(request):
 @permission_classes([AllowAny])
 def admin_bundle_create(request):
     from api.views.vendor import _vendor_bundle_create_impl
-    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    admin_obj, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
     if err:
         return err
-    return _vendor_bundle_create_impl(request)
+    cost_price, err = _catalog_cost_from_request(request)
+    if err:
+        return err
+    response = _vendor_bundle_create_impl(request)
+    return _apply_catalog_cost(response, admin_obj, response.data.get('bundle_id'), cost_price)
 
 
 @api_view(["GET"])
@@ -266,10 +344,17 @@ def admin_campaign_getlist(request):
 @permission_classes([AllowAny])
 def admin_campaign_create(request):
     from api.views.vendor import _vendor_campaign_create_impl
-    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    admin_obj, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
     if err:
         return err
-    return _vendor_campaign_create_impl(request)
+    cost_price, err = _catalog_cost_from_request(request)
+    if err:
+        return err
+    response = _vendor_campaign_create_impl(request)
+    # 只有「建立活動時一併建立的新商品」才套用這裡的成本價；綁既有商品不會改它原本的成本價
+    if not response.data.get('product_created'):
+        return response
+    return _apply_catalog_cost(response, admin_obj, response.data.get('product_id'), cost_price)
 
 
 @api_view(["POST"])
@@ -296,7 +381,7 @@ def admin_campaign_delete(request):
 @permission_classes([AllowAny])
 def admin_application_getlist(request):
     from api.views.vendor import _vendor_application_getlist_impl
-    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='query')
+    _, err = require_admin_role(request, KOC_APPLICATION_ADMIN_ROLES, source='query')
     if err:
         return err
     return _vendor_application_getlist_impl(request)
@@ -306,7 +391,7 @@ def admin_application_getlist(request):
 @permission_classes([AllowAny])
 def admin_application_review(request):
     from api.views.vendor import _vendor_application_review_impl
-    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    _, err = require_admin_role(request, KOC_APPLICATION_ADMIN_ROLES, source='data')
     if err:
         return err
     return _vendor_application_review_impl(request)
@@ -316,7 +401,7 @@ def admin_application_review(request):
 @permission_classes([AllowAny])
 def admin_vendor_koc_history(request):
     from api.views.vendor import _vendor_koc_history_impl
-    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='query')
+    _, err = require_admin_role(request, KOC_APPLICATION_ADMIN_ROLES, source='query')
     if err:
         return err
     return _vendor_koc_history_impl(request)
@@ -1990,6 +2075,35 @@ def _parse_cost_price(value):
     return cost
 
 
+def _set_product_cost(admin_obj, product, cost_price):
+    """
+    設定商品成本價、重算還在等成本價的貨款並留下操作紀錄；回傳重算的貨款數。
+    呼叫端要在 transaction.atomic() 裡、先 select_for_update 鎖住商品。
+    只影響「之後」完成的訂單與還停在待設定成本價的貨款；
+    已經計算過成本價的訂單維持當時的快照，不會被回頭改寫。
+    """
+    previous = product.cost_price
+    if previous is not None and Decimal(str(previous)) == cost_price:
+        return 0
+    product.cost_price = cost_price
+    product.save(update_fields=['cost_price'])
+
+    resolved = recalculate_cost_missing_receivables(product)
+
+    AdminAuditLogs.objects.create(
+        admin_id=admin_obj,
+        action_type='update_product_cost',
+        vendor=Vendor.objects.filter(vendor_id=product.vendor_id).first(),
+        tasks_id=str(product.product_id),
+        action_reason=(
+            f'商品「{product.product_name}」成本價 '
+            f'{"未設定" if previous is None else f"NT$ {previous}"} → NT$ {cost_price}'
+            + (f'，重算 {resolved} 筆待設定成本價的貨款' if resolved else '')
+        ),
+    )
+    return resolved
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_list_product_costs(request):
@@ -2062,25 +2176,7 @@ def admin_update_product_cost(request):
                 'err': '找不到這個商品'
             }, status=status.HTTP_404_NOT_FOUND)
 
-        previous = product.cost_price
-        product.cost_price = cost_price
-        product.save(update_fields=['cost_price'])
-
-        # 只影響「之後」完成的訂單，以及還停在待設定成本價的貨款；
-        # 已經計算過成本價的訂單維持當時的快照，不會被回頭改寫。
-        resolved = recalculate_cost_missing_receivables(product)
-
-        AdminAuditLogs.objects.create(
-            admin_id=admin_obj,
-            action_type='update_product_cost',
-            vendor=Vendor.objects.filter(vendor_id=product.vendor_id).first(),
-            tasks_id=str(product.product_id),
-            action_reason=(
-                f'商品「{product.product_name}」成本價 '
-                f'{"未設定" if previous is None else f"NT$ {previous}"} → NT$ {cost_price}'
-                + (f'，重算 {resolved} 筆待設定成本價的貨款' if resolved else '')
-            ),
-        )
+        resolved = _set_product_cost(admin_obj, product, cost_price)
 
     return Response({
         'success': True,
@@ -2516,8 +2612,113 @@ def admin_get_earnings(request):
 # GET /platform_admin/overview
 # ==============================================================================
 
+# ==============================================================================
+# 審核工作台（審核員首頁）：各類待處理事項的數量，以及每類等最久的前幾筆
+# GET /platform/review/dashboard?Admin_id=1
+# ==============================================================================
+
+REVIEW_DASHBOARD_PREVIEW = 5
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(REVIEW_ADMIN_ROLES)
+def admin_review_dashboard(request):
+    from api.models import SupportMessage
+
+    now = timezone.now()
+
+    pending_vendors = Vendor.objects.filter(status='pending').order_by('created_at')
+    pending_kocs = (
+        KOC.objects.filter(approval_status='pending')
+        .select_related('user')
+        .order_by('user__created_at')
+    )
+    pending_applications = (
+        Application.objects.filter(status='pending')
+        .select_related('koc__user', 'campaign__vendor')
+        .order_by('created_at', 'application_id')
+    )
+    # 跟「逾期未交件」提醒同一套規則：停在待交文案／待交作品連結，而且已經超過交件期限
+    overdue_missions = (
+        KOCMissionNew.objects.filter(
+            stage__in=['writing', 'publishing'],
+            submission_deadline_at__lt=now,
+        )
+        .select_related('koc__user', 'application__campaign')
+        .order_by('submission_deadline_at')
+    )
+    # 廠商／消費者傳來、客服還沒讀的訊息
+    unread_support = SupportMessage.objects.filter(
+        sender_role__in=['vendor', 'user'], is_read=False,
+    )
+
+    preview = REVIEW_DASHBOARD_PREVIEW
+    return Response({
+        'success': True,
+        'err': '',
+        'counts': {
+            'pending_vendors': pending_vendors.count(),
+            'pending_kocs': pending_kocs.count(),
+            'pending_applications': pending_applications.count(),
+            'overdue_missions': overdue_missions.count(),
+            'unread_support': unread_support.count(),
+        },
+        'pending_vendors': [
+            {
+                'vendor_id': vendor.vendor_id,
+                'name': vendor.company_name,
+                'since': vendor.created_at,
+            }
+            for vendor in pending_vendors[:preview]
+        ],
+        'pending_kocs': [
+            {
+                'koc_id': koc.koc_id,
+                'name': koc.user.display_name or koc.user.name if koc.user else koc.koc_id,
+                'since': koc.user.created_at if koc.user else None,
+            }
+            for koc in pending_kocs[:preview]
+        ],
+        'pending_applications': [
+            {
+                'application_id': application.application_id,
+                'koc_name': (
+                    (application.koc.user.display_name or application.koc.user.name)
+                    if application.koc and application.koc.user else ''
+                ),
+                'campaign_name': application.campaign.name if application.campaign else '',
+                'vendor_id': application.campaign.vendor_id if application.campaign else '',
+                'vendor_name': (
+                    application.campaign.vendor.company_name
+                    if application.campaign and application.campaign.vendor else ''
+                ),
+                'since': application.created_at,
+            }
+            for application in pending_applications[:preview]
+        ],
+        'overdue_missions': [
+            {
+                'kocmission_id': mission.kocmission_id,
+                'koc_name': (
+                    (mission.koc.user.display_name or mission.koc.user.name)
+                    if mission.koc and mission.koc.user else ''
+                ),
+                'campaign_name': (
+                    mission.application.campaign.name
+                    if mission.application and mission.application.campaign else ''
+                ),
+                'stage': mission.stage,
+                'deadline': mission.submission_deadline_at,
+            }
+            for mission in overdue_missions[:preview]
+        ],
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(ALL_ADMIN_ROLES)
 def admin_overview(request):
     user_count = User.objects.count()
     vendor_count = Vendor.objects.count()
@@ -2559,6 +2760,7 @@ TRAFFIC_RANGE_DAYS = {"7d": 7, "30d": 30}
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(ALL_ADMIN_ROLES)
 def admin_site_traffic(request):
     from api.ga4_client import get_site_traffic, GA4NotConfigured, friendly_error
 
@@ -2603,6 +2805,7 @@ def admin_site_traffic(request):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(VENDOR_LIST_ADMIN_ROLES)
 def admin_vendor_list(request):
     vendor_id = request.query_params.get('Vendor_id')
     company_name = request.query_params.get('Company_name')
@@ -2648,6 +2851,7 @@ def admin_vendor_list(request):
 # 顯示待審核koc名單
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(REVIEW_ADMIN_ROLES)
 def koc_get_pending_list(request):
     # 查所有 approval_status='pending' 的 KOC
     pending_kocs = KOC.objects.filter(
@@ -2685,6 +2889,7 @@ def koc_get_pending_list(request):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(REVIEW_ADMIN_ROLES)
 def admin_vendor_detail(request):
     vendor_id = request.query_params.get('Vendor_id')
 
@@ -2942,6 +3147,7 @@ def admin_vendor_review(request):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(ALL_ADMIN_ROLES)
 def admin_coupon_usage(request):
     promotion_code = request.query_params.get('Promotion_code')
     campaign_id = request.query_params.get('Campaign_id')
@@ -3060,6 +3266,7 @@ def admin_coupon_usage(request):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(ALL_ADMIN_ROLES)
 def admin_performance(request):
     now = timezone.localtime()
 
@@ -3380,6 +3587,7 @@ def koc_reject(request):
 # 顯示koc列表
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(REVIEW_ADMIN_ROLES)
 def koc_get_list(request):
     # 只列出審核通過的 KOC
     kocs = KOC.objects.filter(
@@ -3408,6 +3616,7 @@ def koc_get_list(request):
 # 獲取koc任務詳情
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(REVIEW_ADMIN_ROLES)
 def koc_get_detail(request):
     sync_expired_promoting_missions()
 
@@ -3714,6 +3923,7 @@ def admin_revert_mission_stage(request):
 # 查看全平台所有 KOC 任務
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(REVIEW_ADMIN_ROLES)
 def get_all_missions(request):
     sync_expired_promoting_missions()
 
@@ -3747,6 +3957,7 @@ def get_all_missions(request):
 # 查看使用推薦碼的訂單與對應分潤資料
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(REVIEW_ADMIN_ROLES)
 def get_earnings_tracking(request):
     # 只撈訂單有帶推薦碼、且已經產生分潤紀錄的 Earnings
     earnings_list = list(
@@ -3867,9 +4078,9 @@ def admin_login(request):
 
 # ── 新增管理員帳號（只有 super_admin 可以） ──
 # POST /platform/admins/create
-# Body: Admin_id（操作者）, Name, Email, Password, Role（reviewer / finance / super_admin）
-ADMIN_ACCOUNT_ROLES = {'reviewer', 'finance', 'super_admin'}
-ADMIN_ROLE_LABELS = {'reviewer': '審核員', 'finance': '財務管理', 'super_admin': '超級管理員'}
+# Body: Admin_id（操作者）, Name, Email, Password, Role（reviewer / finance / catalog / super_admin）
+ADMIN_ACCOUNT_ROLES = {'reviewer', 'finance', 'catalog', 'super_admin'}
+ADMIN_ROLE_LABELS = {'reviewer': '審核員', 'finance': '財務管理', 'catalog': '上架人員', 'super_admin': '超級管理員'}
 ADMIN_PASSWORD_MIN_LENGTH = 8
 
 
@@ -3933,6 +4144,7 @@ def admin_create_account(request):
 # ── 查看一般使用者列表 ──
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(REVIEW_ADMIN_ROLES)
 def get_consumers(request):
     user_id = request.query_params.get('User_id', None)
     role = request.query_params.get('Role', None)
@@ -3964,6 +4176,7 @@ def get_consumers(request):
 # ── 查看使用者訂單資料 ──
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(REVIEW_ADMIN_ROLES)
 def get_consumer_orders(request):
     user_id = request.query_params.get('User_id', None)
     order_id = request.query_params.get('Order_id', None)
@@ -4154,6 +4367,7 @@ AUDIT_ACTION_LABELS = {
 # 選填 limit：只取最新 N 筆（平台總覽用）
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(ALL_ADMIN_ROLES)
 def get_audit_logs(request):
     admin_id = request.query_params.get('Admin_id', None)
     action_type = request.query_params.get('Action_type', None)

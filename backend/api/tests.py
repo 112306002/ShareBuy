@@ -106,7 +106,7 @@ class VendorPlatformPaymentReadTests(TestCase):
 
         self.make_order()  # 還沒付款，不該被算進 Payment_count
 
-        resp = self.client.get("/api/platform/overview")
+        resp = self.client.get("/api/platform/overview", {"Admin_id": self.admin.admin_id})
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["overview"]["Payment_count"], 1)
@@ -901,6 +901,11 @@ class SupportChatTests(TestCase):
             role="consumer", name="測試消費者", email="support-user@example.com",
             password="x", phone="0900000000",
         )
+        # 平台客服端 API 需要帶審核員（或 super_admin）的 Admin_id
+        self.support_admin = Admins.objects.create(
+            name="客服", email="support-admin@example.com", password="x",
+            role="reviewer", status="active",
+        )
 
     # ── 廠商端 ──
 
@@ -1016,15 +1021,15 @@ class SupportChatTests(TestCase):
     # ── 平台客服端 ──
 
     def test_admin_get_rooms_requires_valid_participant_type(self):
-        resp = self.client.get("/api/platform/support/getRooms", {"participant_type": "invalid"})
+        resp = self.client.get("/api/platform/support/getRooms", {"Admin_id": self.support_admin.admin_id, "participant_type": "invalid"})
         self.assertEqual(resp.status_code, 400)
 
     def test_admin_get_rooms_filters_by_participant_type(self):
         SupportChatRoom.objects.create(participant_type="vendor", participant_id="V00001")
         SupportChatRoom.objects.create(participant_type="user", participant_id=self.user.user_id)
 
-        vendor_resp = self.client.get("/api/platform/support/getRooms", {"participant_type": "vendor"})
-        user_resp = self.client.get("/api/platform/support/getRooms", {"participant_type": "user"})
+        vendor_resp = self.client.get("/api/platform/support/getRooms", {"Admin_id": self.support_admin.admin_id, "participant_type": "vendor"})
+        user_resp = self.client.get("/api/platform/support/getRooms", {"Admin_id": self.support_admin.admin_id, "participant_type": "user"})
 
         vendor_rooms = vendor_resp.json()["rooms"]
         user_rooms = user_resp.json()["rooms"]
@@ -1042,7 +1047,7 @@ class SupportChatTests(TestCase):
         SupportMessage.objects.create(room=room, sender_role="vendor", sender_id="V00001", content="訊息一")
         SupportMessage.objects.create(room=room, sender_role="admin", sender_id="1", content="已讀客服訊息不算")
 
-        resp = self.client.get("/api/platform/support/getRooms", {"participant_type": "vendor"})
+        resp = self.client.get("/api/platform/support/getRooms", {"Admin_id": self.support_admin.admin_id, "participant_type": "vendor"})
         self.assertEqual(resp.json()["rooms"][0]["unread_count"], 1)
 
     def test_admin_send_message_and_get_messages(self):
@@ -1050,13 +1055,13 @@ class SupportChatTests(TestCase):
 
         send_resp = self.client.post(
             "/api/platform/support/sendMessage",
-            data={"room_id": room.room_id, "admin_id": "1", "content": "您好，我是客服"},
+            data={"Admin_id": self.support_admin.admin_id, "room_id": room.room_id, "admin_id": str(self.support_admin.admin_id), "content": "您好，我是客服"},
             content_type="application/json",
         )
         self.assertEqual(send_resp.status_code, 201)
         self.assertEqual(send_resp.json()["message"]["sender_role"], "admin")
 
-        get_resp = self.client.get("/api/platform/support/getMessages", {"room_id": room.room_id})
+        get_resp = self.client.get("/api/platform/support/getMessages", {"Admin_id": self.support_admin.admin_id, "room_id": room.room_id})
         self.assertEqual(get_resp.status_code, 200)
         self.assertEqual(len(get_resp.json()["messages"]), 1)
         self.assertEqual(get_resp.json()["room"]["participant_name"], "測試廠商")
@@ -1065,7 +1070,7 @@ class SupportChatTests(TestCase):
         room = SupportChatRoom.objects.create(participant_type="vendor", participant_id="V00001")
         SupportMessage.objects.create(room=room, sender_role="vendor", sender_id="V00001", content="你好")
 
-        self.client.get("/api/platform/support/getMessages", {"room_id": room.room_id})
+        self.client.get("/api/platform/support/getMessages", {"Admin_id": self.support_admin.admin_id, "room_id": room.room_id})
 
         self.assertFalse(SupportMessage.objects.get(room=room).is_read)
 
@@ -1076,7 +1081,7 @@ class SupportChatTests(TestCase):
 
         resp = self.client.post(
             "/api/platform/support/markRead",
-            data={"room_id": room.room_id}, content_type="application/json",
+            data={"Admin_id": self.support_admin.admin_id, "room_id": room.room_id}, content_type="application/json",
         )
 
         self.assertEqual(resp.status_code, 200)
@@ -1088,7 +1093,7 @@ class SupportChatTests(TestCase):
         self.assertFalse(admin_msg.is_read)  # admin 自己發的訊息不受這支影響
 
     def test_admin_get_messages_for_missing_room_is_not_found(self):
-        resp = self.client.get("/api/platform/support/getMessages", {"room_id": 999999})
+        resp = self.client.get("/api/platform/support/getMessages", {"Admin_id": self.support_admin.admin_id, "room_id": 999999})
         self.assertEqual(resp.status_code, 404)
 
 

@@ -51,6 +51,11 @@ function mapProductFromApi(product) {
         ? null
         : Number(product.discounted_price),
     stock: Number(product.stock || 0),
+    // 收貨成本價：平台端才有（廠商端看不到），null 代表還沒設定
+    costPrice:
+      product.cost_price === null || product.cost_price === undefined
+        ? null
+        : Number(product.cost_price),
     sold: Number(product.quantity_sold || 0),
     totalSales: Number(product.total_sales || 0),
     thumbnail: product.image_url || '📦',
@@ -155,12 +160,21 @@ function VendorPicker({ vendors, loading, value, onChange }) {
   )
 }
 
+// 商品卡片／列表上的收貨成本價；沒設定時提醒上架人員補上
+function CostTag({ costPrice }) {
+  if (costPrice === null || costPrice === undefined) {
+    return <div className="mt-1 text-[10px] font-bold text-[#C8522A]">未設定成本價</div>
+  }
+  return <div className="mt-1 text-[10px] font-bold text-muted">成本 {formatCurrency(costPrice)}</div>
+}
+
+
 // ─── 簡化版的新增商品 Modal (存入資料庫) ──────────────────────────────────────────
 function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptions = [] }) {
   const { toast } = useToast()
   const emptyForm = {
     name: '', sku: '', category: '', adCategory: 'other', isReturnable: true, nonReturnableReason: '', price: '', discountedPrice: '',
-    stock: '', description: '', imageUrl: '', thumbnail: '📦'
+    costPrice: '', stock: '', description: '', imageUrl: '', thumbnail: '📦'
   }
 
   const [form, setForm] = useState(emptyForm)
@@ -210,6 +224,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
         nonReturnableReason: editingProduct.nonReturnableReason || '',
         price: editingProduct.price || '',
         discountedPrice: editingProduct.discountedPrice || '',
+        costPrice: editingProduct.costPrice ?? '',
         stock: editingProduct.stock ?? '',
         description: editingProduct.description || '',
         imageUrl: editingProduct.imageUrl || '',
@@ -226,6 +241,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
       setError('')
       const nameError = validateProductNameForEcpay(form.name)
       if (nameError) { setError(nameError); return; }
+      if (costPriceError) { setError(costPriceError); return; }
       setSaving(true)
       await onComplete(form)
       setForm(emptyForm)
@@ -236,6 +252,15 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
       setSaving(false)
     }
   }
+
+  // 收貨成本價必填：沒有成本價的商品賣出後，廠商貨款會卡在「待設定成本價」無法月結
+  const costNumber = Number(form.costPrice)
+  const costPriceError =
+    form.costPrice === '' ? '請填寫收貨成本價'
+      : !Number.isFinite(costNumber) || costNumber < 0 ? '收貨成本價必須是 0 以上的數字'
+        : ''
+  const salePrice = Number(form.discountedPrice || form.price || 0)
+  const costAboveSale = !costPriceError && salePrice > 0 && costNumber > salePrice
 
   if (!open) return null
   return (
@@ -280,6 +305,22 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input label="商品價格 *" type="number" value={form.price} onChange={set('price')} />
             <Input label="折扣價格" type="number" value={form.discountedPrice} onChange={set('discountedPrice')} />
+          </div>
+
+          <div>
+            <Input
+              label="收貨成本價 *"
+              type="number"
+              min="0"
+              value={form.costPrice}
+              onChange={set('costPrice')}
+              placeholder="跟廠商談好的單件成本價"
+            />
+            <p className={`mt-2 text-[10px] sm:text-[11px] font-bold ${costAboveSale ? 'text-red-600' : 'text-muted'}`}>
+              {costAboveSale
+                ? '成本價高於售價，平台每賣出一件都會虧損，請再確認一次'
+                : '每月撥給廠商的貨款 = 賣出件數 × 成本價；廠商端看不到這個欄位'}
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -359,7 +400,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
           <Button
             variant="brand"
             onClick={finish}
-            disabled={saving || Boolean(productNameError) || !form.price || form.stock === ''}
+            disabled={saving || Boolean(productNameError) || !form.price || form.stock === '' || Boolean(costPriceError)}
             className="w-full sm:w-auto order-1 sm:order-2"
           >
             {saving ? '儲存中...' : editingProduct ? '儲存修改' : '新增商品'}
@@ -497,13 +538,15 @@ export default function AdminProducts() {
       price: Number(form.price), discounted_price: form.discountedPrice === '' ? null : Number(form.discountedPrice),
       stock: Number(form.stock), category: form.category || '', ad_category: form.adCategory || 'other',
       is_returnable: form.isReturnable, non_returnable_reason: form.isReturnable ? null : (form.nonReturnableReason || null),
-      image_url: form.imageUrl.trim(), status: editingProduct?.apiStatus || 'inactive'
+      image_url: form.imageUrl.trim(), status: editingProduct?.apiStatus || 'inactive',
+      cost_price: form.costPrice
     }
     if (editingProduct) {
       await updateAdminProduct({ ...payload, product_id: editingProduct.id })
       setProds(previous => previous.map(product => product.id === editingProduct.id ? {
         ...product, name: form.name, category: form.category || '未分類', adCategory: form.adCategory || 'other',
         price: Number(form.price), discountedPrice: form.discountedPrice === '' ? null : Number(form.discountedPrice),
+        costPrice: Number(form.costPrice),
         stock: Number(form.stock), description: form.description, imageUrl: form.imageUrl, thumbnail: form.imageUrl || '📦',
         status: payload.status !== 'active' ? 'delisted' : Number(form.stock) === 0 ? 'empty' : product.isPromoting ? 'active' : 'idle'
       } : product))
@@ -515,6 +558,7 @@ export default function AdminProducts() {
       sku: form.sku || `PRODUCT-${String(response.data.product_id).padStart(5, '0')}`,
       category: form.category || '未分類', adCategory: form.adCategory || 'other',
       price: Number(form.price), discountedPrice: form.discountedPrice === '' ? null : Number(form.discountedPrice),
+      costPrice: Number(form.costPrice),
       stock: Number(form.stock), sold: 0, totalSales: 0, thumbnail: form.imageUrl || '📦', imageUrl: form.imageUrl,
       description: form.description, apiStatus: 'inactive', isPromoting: false, status: 'delisted'
     }
@@ -655,6 +699,7 @@ export default function AdminProducts() {
                       {p.discountedPrice !== null && p.discountedPrice < p.price && (
                         <div className="text-lg font-black text-brand">{formatCurrency(p.discountedPrice)}</div>
                       )}
+                      <CostTag costPrice={p.costPrice} />
                     </div>
                     <div className="text-[11px] font-bold text-muted mt-0.5">{displayCategory(p.category)}</div>
                   </div>
@@ -704,6 +749,7 @@ export default function AdminProducts() {
                       {p.discountedPrice !== null && p.discountedPrice < p.price && (
                         <div className="text-sm font-black text-brand">{formatCurrency(p.discountedPrice)}</div>
                       )}
+                      <CostTag costPrice={p.costPrice} />
                     </td>
                     <td className="p-4 sm:p-5 text-sm font-bold text-muted">{p.stock}</td>
                     <td className="p-4 sm:p-5 text-sm font-black text-brand">{p.sold}</td>

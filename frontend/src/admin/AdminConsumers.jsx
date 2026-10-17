@@ -14,7 +14,7 @@ export default function AdminConsumers() {
   useEffect(() => {
     const fetchConsumers = async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/platform/consumers`, {
+        const res = await fetch(`${API_BASE_URL}/api/platform/consumers?Admin_id=${encodeURIComponent(localStorage.getItem('admin_id') || '')}`, {
           headers: { Authorization: `Bearer ${token}` },
         });
         const data = await res.json();
