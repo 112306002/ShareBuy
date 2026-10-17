@@ -259,10 +259,16 @@ class Order(models.Model):
     # 買家申請取消訂單時填寫的原因（不管是待出貨直接取消，還是備貨中送出申請）
     cancel_reason = models.TextField(null=True, blank=True, db_column='cancel_reason')
 
-    # 廠商自行用綠界（或其他）系統開立發票後，回填發票號碼給平台，
-    # 平台收到後寄信通知消費者；平台本身不代開發票，不需要碰廠商的金流帳密。
+    # 銷售發票：平台是賣方，消費者付款成功後由平台用綠界開 B2C 電子發票
+    # （見 api/ecpay_invoice.py），以綠界載具寄到消費者信箱。退款時另開折讓。
+    # invoice_uploaded_at 是舊制（廠商自己開發票再回填）留下的欄位，新訂單記發票開立時間。
     invoice_number = models.CharField(max_length=20, blank=True, null=True, db_column='invoice_number')
     invoice_uploaded_at = models.DateTimeField(null=True, blank=True, db_column='invoice_uploaded_at')
+    invoice_date = models.DateTimeField(null=True, blank=True, db_column='invoice_date')
+    invoice_random_number = models.CharField(max_length=4, blank=True, null=True, db_column='invoice_random_number')
+    # issued 已開立／failed 開立失敗（客服或財務可以重開）；null 代表還沒開（未付款或舊訂單）
+    invoice_status = models.CharField(max_length=20, blank=True, null=True, db_column='invoice_status')
+    invoice_error = models.TextField(blank=True, null=True, db_column='invoice_error')
 
     # order_status 第一次變成 'completed'（消費者確認收貨，見 consumer.py 的
     # update_order_status）的當下寫入，純粹作稽核/報表用，不作為退貨期限依據。
@@ -883,6 +889,13 @@ class Vendor(models.Model):
     sender_city = models.CharField(max_length=50, blank=True, null=True)
     sender_district = models.CharField(max_length=50, blank=True, null=True)
     sender_address = models.CharField(max_length=255, blank=True, null=True)
+    # 7-ELEVEN 退貨收件門市：消費者的退貨用交貨便（C2C）直接寄到這間店，廠商自己去取。
+    # 取件人姓名要符合綠界規定（中文 2～5 字或英文 4～10 字母），手機 09 開頭 10 碼。
+    return_store_id = models.CharField(max_length=20, blank=True, null=True)
+    return_store_name = models.CharField(max_length=100, blank=True, null=True)
+    return_store_address = models.CharField(max_length=255, blank=True, null=True)
+    return_receiver_name = models.CharField(max_length=50, blank=True, null=True)
+    return_receiver_phone = models.CharField(max_length=20, blank=True, null=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', db_column='status',)
     created_at = models.DateTimeField(auto_now_add=True)
     # 預設 True 是為了不影響這個欄位加進來之前就已經存在的廠商帳號；
@@ -1526,6 +1539,76 @@ class VendorPayoutBatch(models.Model):
 #
 # 舊 VendorWallet / VendorPayouts 暫時只保留舊資料相容。
 # ==============================================================================
+
+
+class VendorPayoutAdjustment(models.Model):
+    """
+    廠商貨款的調整項（扣款），在產生下一張貨款月結單時一併扣除。
+
+    - return_clawback：已經撥款後才退貨，退貨商品的成本價要從之後的貨款扣回
+    - return_shipping_fee：退貨期間的物流運費
+    - payment_fee：退款時不會退還的金流手續費
+
+    手續費類（return_shipping_fee、payment_fee）在扣款的那張月結單產生時，
+    合計開一張 B2B 發票給廠商（VendorFeeInvoice）。amount 一律記正數，代表要扣多少。
+    """
+
+    TYPE_CHOICES = [
+        ('return_clawback', '退貨扣回貨款'),
+        ('return_shipping_fee', '退貨運費'),
+        ('payment_fee', '金流手續費'),
+    ]
+    FEE_TYPES = ('return_shipping_fee', 'payment_fee')
+
+    adjustment_id = models.AutoField(primary_key=True)
+    vendor = models.ForeignKey('Vendor', on_delete=models.PROTECT, db_column='vendor_id', related_name='payout_adjustments')
+    adjustment_type = models.CharField(max_length=30, choices=TYPE_CHOICES, db_column='adjustment_type')
+    amount = models.DecimalField(max_digits=14, decimal_places=2, db_column='amount')
+    return_request = models.ForeignKey(
+        'ReturnRequest', on_delete=models.SET_NULL, db_column='return_id',
+        related_name='payout_adjustments', null=True, blank=True,
+    )
+    note = models.CharField(max_length=255, blank=True, default='', db_column='note')
+    # 已經在哪一張月結單扣除；null 代表還沒扣，等下一次產生月結單
+    applied_batch = models.ForeignKey(
+        'VendorPayoutBatch', on_delete=models.SET_NULL, db_column='applied_batch_id',
+        related_name='adjustments', null=True, blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_column='created_at')
+
+    class Meta:
+        db_table = 'Vendor_Payout_Adjustment'
+        indexes = [models.Index(fields=['vendor', 'applied_batch'], name='idx_vpa_vendor_batch')]
+
+    def __str__(self):
+        return f"Adjustment {self.adjustment_id} {self.adjustment_type} {self.amount}"
+
+
+class VendorFeeInvoice(models.Model):
+    """平台開給廠商的手續費 B2B 發票：一張貨款月結單扣了多少手續費，就開一張。"""
+
+    STATUS_CHOICES = [('issued', '已開立'), ('failed', '開立失敗')]
+
+    fee_invoice_id = models.AutoField(primary_key=True)
+    vendor = models.ForeignKey('Vendor', on_delete=models.PROTECT, db_column='vendor_id', related_name='fee_invoices')
+    batch = models.OneToOneField(
+        'VendorPayoutBatch', on_delete=models.PROTECT, db_column='batch_id', related_name='fee_invoice',
+    )
+    relate_number = models.CharField(max_length=50, unique=True, db_column='relate_number')
+    total_amount = models.DecimalField(max_digits=14, decimal_places=2, db_column='total_amount')
+    sales_amount = models.DecimalField(max_digits=14, decimal_places=2, db_column='sales_amount')
+    tax_amount = models.DecimalField(max_digits=14, decimal_places=2, db_column='tax_amount')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, db_column='status')
+    invoice_number = models.CharField(max_length=20, blank=True, null=True, db_column='invoice_number')
+    error_message = models.TextField(blank=True, null=True, db_column='error_message')
+    created_at = models.DateTimeField(auto_now_add=True, db_column='created_at')
+    updated_at = models.DateTimeField(auto_now=True, db_column='updated_at')
+
+    class Meta:
+        db_table = 'Vendor_Fee_Invoice'
+
+    def __str__(self):
+        return f"FeeInvoice {self.fee_invoice_id} batch={self.batch_id} {self.status}"
 
 
 class VendorSettlement(models.Model):
@@ -2673,6 +2756,31 @@ class ReturnRequest(models.Model):
     ecpay_return_order_no = models.CharField(max_length=30, blank=True, null=True, db_column='ecpay_return_order_no')
     return_ship_deadline = models.DateTimeField(null=True, blank=True, db_column='return_ship_deadline')
     return_ship_expired = models.BooleanField(default=False, db_column='return_ship_expired')
+
+    # ── 平台處理退貨（新制）──
+    # 退貨寄回方式：home 黑貓宅配逆物流、直接寄回廠商倉庫；
+    # cvs 7-ELEVEN 交貨便（C2C），消費者寄到廠商選的門市（Vendor.return_store_*）
+    RETURN_METHOD_CHOICES = [('home', '宅配寄回廠商'), ('cvs', '7-ELEVEN 寄到廠商門市')]
+    # 7-ELEVEN 退貨交貨便：綠界物流編號（狀態通知用它對應）與 ibon 寄件驗證碼；
+    # 寄貨編號存在 ecpay_return_order_no，綠界訂單編號存在 ecpay_return_trade_no
+    return_logistics_id = models.CharField(max_length=30, blank=True, null=True, db_column='return_logistics_id')
+    return_cvs_validation_no = models.CharField(max_length=20, blank=True, null=True, db_column='return_cvs_validation_no')
+    return_method = models.CharField(max_length=10, choices=RETURN_METHOD_CHOICES, blank=True, null=True, db_column='return_method')
+    # 建立逆物流失敗時的錯誤訊息，客服可以重試
+    return_logistics_error = models.TextField(blank=True, null=True, db_column='return_logistics_error')
+    # 收到退貨的人回報的商品狀況（現在兩種寄回方式都是廠商收貨；platform 保留給舊資料）
+    RECEIVED_BY_CHOICES = [('vendor', '廠商'), ('platform', '平台客服')]
+    CONDITION_CHOICES = [('ok', '商品正常'), ('problem', '商品有問題')]
+    received_by = models.CharField(max_length=10, choices=RECEIVED_BY_CHOICES, blank=True, null=True, db_column='received_by')
+    received_condition = models.CharField(max_length=10, choices=CONDITION_CHOICES, blank=True, null=True, db_column='received_condition')
+    received_note = models.TextField(blank=True, null=True, db_column='received_note')
+    received_photo_urls = models.JSONField(default=list, blank=True, db_column='received_photo_urls')
+    # 退款方式：auto 綠界退刷 API 自動退款；manual 客服到綠界後台人工退款後回填
+    refund_method = models.CharField(max_length=10, blank=True, null=True, db_column='refund_method')
+    refund_error = models.TextField(blank=True, null=True, db_column='refund_error')
+    # 銷售發票折讓（退款時平台對原發票開折讓單）
+    invoice_allowance_no = models.CharField(max_length=20, blank=True, null=True, db_column='invoice_allowance_no')
+    invoice_allowance_error = models.TextField(blank=True, null=True, db_column='invoice_allowance_error')
 
     requested_at = models.DateTimeField(auto_now_add=True)
     approved_at = models.DateTimeField(null=True, blank=True)

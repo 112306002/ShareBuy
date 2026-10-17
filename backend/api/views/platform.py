@@ -44,6 +44,8 @@ from api.models import (
     VendorReceivable,
     VendorReceivablePayout,
     VendorPayoutBatch,
+    VendorPayoutAdjustment,
+    VendorFeeInvoice,
     Payouts,
     ReturnRequest,
     Submissions,
@@ -94,8 +96,10 @@ FINANCE_ADMIN_ROLES = {'super_admin', 'finance'}
 # KOC / 廠商的核准、退回只有 super_admin / reviewer 能做（finance 不負責審核）。
 REVIEW_ADMIN_ROLES = {'super_admin', 'reviewer'}
 
+# 平台客服（support）：退貨處理，以及廠商／消費者／KOC 的客服聊天室
+SUPPORT_ADMIN_ROLES = {'super_admin', 'support'}
 # 每個管理員角色都能用的頁面（平台總覽、操作紀錄等）
-ALL_ADMIN_ROLES = {'super_admin', 'reviewer', 'finance', 'catalog'}
+ALL_ADMIN_ROLES = {'super_admin', 'reviewer', 'finance', 'catalog', 'support'}
 # 廠商列表：審核員管理廠商、上架人員選擇要代哪家廠商上架都會用到
 VENDOR_LIST_ADMIN_ROLES = {'super_admin', 'reviewer', 'catalog'}
 
@@ -234,18 +238,8 @@ def admin_product_getlist(request):
     _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='query')
     if err:
         return err
-    response = _vendor_product_getlist_impl(request)
-    # 廠商端看不到成本價；平台端（上架人員）列表要帶出來，編輯時才能預先填好
-    rows = getattr(response, 'data', {}).get('products') or []
-    costs = dict(
-        Product.objects
-        .filter(product_id__in=[row['product_id'] for row in rows])
-        .values_list('product_id', 'cost_price')
-    )
-    for row in rows:
-        cost = costs.get(row['product_id'])
-        row['cost_price'] = float(cost) if cost is not None else None
-    return response
+    # 商品列表本身就帶成本價（廠商端與平台端共用；廠商只能看、不能改）
+    return _vendor_product_getlist_impl(request)
 
 
 @api_view(["POST"])
@@ -712,7 +706,7 @@ def reverse_earning_and_vendor_income_for_return(return_request):
     """退款完成後收回 KOC 分潤，並依成本價調整平台應撥給 Vendor 的貨款。
 
     目前既有 Vendor/Admin 實際退款端仍以整張訂單全額退款為主；此函式不再碰 VendorWallet。
-    已經撥款的貨款不直接改歷史金額，而列入 needs_manual_review，避免破壞已完成對帳。
+    已經撥款或已納入月結單的貨款不改原本的月結單，改建立扣回調整項，下期月結自動扣回。
     """
     order = return_request.order
     if not order:
@@ -729,7 +723,7 @@ def reverse_earning_and_vendor_income_for_return(return_request):
         'refund_scope': 'full_order' if full_refund else 'partial_item',
         'earning_adjustment': None,
         'receivable_adjustments': [],
-        'needs_manual_review': [],
+        'clawbacks': [],
     }
 
     earning = (Earnings.objects
@@ -804,16 +798,31 @@ def reverse_earning_and_vendor_income_for_return(return_request):
     for receivable in receivables:
         confirmed_paid = Decimal(str(receivable.amount_paid))
 
-        if confirmed_paid > 0:
-            # 已經實際撥款的歷史不直接改寫；後續要做追回/下期扣抵。
-            results['needs_manual_review'].append({
-                'vendor_id': receivable.vendor_id,
-                'receivable_id': receivable.receivable_id,
-                'reason': (
-                    '此商品款已全部或部分撥給廠商，退款需建立追回或下期扣抵，'
-                    '不可直接改寫已確認的撥款紀錄'
-                ),
-            })
+        if confirmed_paid > 0 or receivable.payout_batch_id:
+            # 已經撥款、或已經納入某張月結單：不回頭改那張月結單，
+            # 改成建立「退貨扣回貨款」調整項，在下一張月結單自動扣回。
+            if full_refund:
+                clawback = Decimal(str(receivable.amount_due or 0))
+            else:
+                returned_item = return_request.order_item
+                returned_qty = min(
+                    return_request.quantity or returned_item.quantity or 0,
+                    returned_item.quantity or 0,
+                )
+                clawback = Decimal(str(returned_item.unit_cost or 0)) * returned_qty
+            if clawback > 0:
+                adjustment = VendorPayoutAdjustment.objects.create(
+                    vendor=receivable.vendor,
+                    adjustment_type='return_clawback',
+                    amount=clawback.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+                    return_request=return_request,
+                    note=f'訂單 {order.order_id} 退貨，扣回已列入月結的貨款',
+                )
+                results['clawbacks'].append({
+                    'vendor_id': receivable.vendor_id,
+                    'adjustment_id': adjustment.adjustment_id,
+                    'amount': str(adjustment.amount),
+                })
             continue
 
         if full_refund:
@@ -963,6 +972,68 @@ def _sync_monthly_finance_eligibility():
             if receivable.status != 'eligible':
                 receivable.status = 'eligible'
                 receivable.save(update_fields=['status', 'updated_at'])
+
+
+ADJUSTMENT_TYPE_LABELS = dict(VendorPayoutAdjustment.TYPE_CHOICES)
+
+
+def serialize_adjustment(adjustment):
+    return {
+        'adjustment_id': adjustment.adjustment_id,
+        'type': adjustment.adjustment_type,
+        'type_label': ADJUSTMENT_TYPE_LABELS.get(adjustment.adjustment_type, adjustment.adjustment_type),
+        'amount': float(adjustment.amount),
+        'note': adjustment.note,
+        'order_id': str(adjustment.return_request.order_id) if adjustment.return_request_id else None,
+        'created_at': adjustment.created_at,
+    }
+
+
+def payout_batch_deductions(batch):
+    """月結單扣了哪些（退貨扣回、退貨運費、金流手續費）以及手續費發票，廠商端與財務端共用。"""
+    fee_invoice = VendorFeeInvoice.objects.filter(batch=batch).first()
+    return {
+        'Deductions': [
+            serialize_adjustment(adjustment)
+            for adjustment in batch.adjustments.select_related('return_request').order_by('created_at')
+        ],
+        'Fee_invoice': (
+            {
+                'status': fee_invoice.status,
+                'invoice_number': fee_invoice.invoice_number,
+                'total_amount': float(fee_invoice.total_amount),
+                'error_message': fee_invoice.error_message,
+            }
+            if fee_invoice else None
+        ),
+    }
+
+
+def _apply_pending_adjustments(batch):
+    """
+    把廠商還沒扣的調整項扣進這張月結單；呼叫端要在 transaction.atomic() 裡。
+    依建立先後扣，扣到不夠就停，剩下的留給下一期。回傳這期總共扣了多少。
+    """
+    remaining = Decimal(str(batch.amount_due))
+    deducted = Decimal('0.00')
+    applied_ids = []
+    for adjustment in (
+        VendorPayoutAdjustment.objects
+        .select_for_update()
+        .filter(vendor=batch.vendor, applied_batch__isnull=True)
+        .order_by('created_at', 'adjustment_id')
+    ):
+        if adjustment.amount > remaining:
+            break
+        remaining -= adjustment.amount
+        deducted += adjustment.amount
+        applied_ids.append(adjustment.adjustment_id)
+    if applied_ids:
+        VendorPayoutAdjustment.objects.filter(adjustment_id__in=applied_ids).update(applied_batch=batch)
+        batch.adjustment_amount = Decimal(str(batch.adjustment_amount)) - deducted
+        batch.amount_due = remaining
+        batch.save(update_fields=['adjustment_amount', 'amount_due', 'updated_at'])
+    return deducted
 
 
 def _next_supplemental_sequence(model_cls, vendor, period_start, period_end, type_field):
@@ -1581,8 +1652,23 @@ def admin_generate_vendor_payout_batch(request):
                 status='included'
             )
 
+            # 扣掉還沒扣的調整項（退貨扣回貨款、退貨運費、金流手續費），先來的先扣；
+            # 本期貨款不夠扣的留到下一期，月結單金額不會變成負數。
+            deducted = _apply_pending_adjustments(batch)
+
+        # 這期有扣手續費就開一張 B2B 手續費發票給廠商；開立失敗不影響月結單，財務可以重開
+        fee_invoice = None
+        try:
+            from api.invoicing import issue_batch_fee_invoice
+            fee_invoice = issue_batch_fee_invoice(batch)
+        except Exception:
+            logger.exception('手續費發票開立失敗（batch=%s）', batch.batch_id)
+        amount_due = batch.amount_due
+
         created_batches.append({
             'batch_id': batch.batch_id,
+            'deducted_amount': str(deducted),
+            'fee_invoice_status': fee_invoice.status if fee_invoice else None,
             'vendor_id': vendor_id,
             'vendor_name': vendor.company_name,
             'batch_type': batch.batch_type,
@@ -1784,6 +1870,7 @@ def admin_list_vendor_payout_batches(request):
             ),
 
             'Created_at': batch.created_at,
+            **payout_batch_deductions(batch),
         })
 
     return Response({
@@ -2215,6 +2302,257 @@ def admin_koc_performance(request):
 
 
 # ==============================================================================
+# 平台客服：退貨處理（流程見 api/platform_returns.py）
+# GET  /platform/returns                    退貨列表（status、method 篩選）
+# POST /platform/returns/receive            7-ELEVEN 退貨寄回平台門市：確認收貨並回報狀況
+# POST /platform/returns/refund             確認退款（帳務＋手續費＋綠界退刷／待人工退款）
+# POST /platform/returns/manual-refunded    人工退款完成後回填綠界退款單號
+# POST /platform/returns/reject             商品有問題、不予退款
+# POST /platform/returns/retry-logistics    重新建立逆物流
+# GET  /platform/support/dashboard          客服工作台
+# POST /platform/orders/invoice/retry       重開銷售發票（客服、財務）
+# POST /platform/vendor/fee-invoice/retry   重開手續費發票（財務）
+# ==============================================================================
+
+RETURN_STATUS_LABELS = dict(ReturnRequest.STATUS_CHOICES)
+
+
+def _serialize_platform_return(r):
+    from api.platform_returns import return_vendor
+    vendor = return_vendor(r)
+    order = r.order
+    item_rows = (
+        [r.order_item] if r.order_item_id
+        else list(order.items.select_related('product').all())
+    )
+    return {
+        'return_id': str(r.return_id),
+        'order_id': str(r.order_id),
+        'status': r.status,
+        'status_label': RETURN_STATUS_LABELS.get(r.status, r.status),
+        'reason': r.reason,
+        'reason_label': dict(ReturnRequest.REASON_CHOICES).get(r.reason, r.reason),
+        'description': r.description,
+        'consumer_name': (order.user.display_name or order.user.name) if order.user else '',
+        'consumer_email': order.user.email if order.user else '',
+        'vendor_id': vendor.vendor_id if vendor else '',
+        'vendor_name': vendor.company_name if vendor else '',
+        'items': [
+            {
+                'product_name': item.product.product_name if item.product else '',
+                'quantity': (r.quantity if r.order_item_id else item.quantity) or 0,
+                'subtotal': float(item.subtotal or 0),
+            }
+            for item in item_rows
+        ],
+        'requested_amount': float(r.requested_amount),
+        'refunded_amount': float(r.refunded_amount) if r.refunded_amount is not None else None,
+        'return_method': r.return_method,
+        'ecpay_return_trade_no': r.ecpay_return_trade_no,
+        'ecpay_return_order_no': r.ecpay_return_order_no,
+        'return_cvs_validation_no': r.return_cvs_validation_no,
+        'return_logistics_error': r.return_logistics_error,
+        'packing_proof_urls': r.packing_proof_urls,
+        'received_by': r.received_by,
+        'received_condition': r.received_condition,
+        'received_note': r.received_note,
+        'received_photo_urls': r.received_photo_urls,
+        'refund_method': r.refund_method,
+        'refund_error': r.refund_error,
+        'ecpay_refund_trade_no': r.ecpay_refund_trade_no,
+        'invoice_number': order.invoice_number,
+        'invoice_allowance_no': r.invoice_allowance_no,
+        'invoice_allowance_error': r.invoice_allowance_error,
+        'admin_note': r.admin_note,
+        'requested_at': r.requested_at,
+        'returned_at': r.returned_at,
+        'refunded_at': r.refunded_at,
+    }
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(SUPPORT_ADMIN_ROLES)
+def admin_list_returns(request):
+    returns = (
+        ReturnRequest.objects
+        .select_related('order__user', 'order_item__product')
+        .order_by('-requested_at')
+    )
+    status_filter = request.query_params.get('status')
+    if status_filter:
+        returns = returns.filter(status__in=status_filter.split(','))
+    method = request.query_params.get('method')
+    if method:
+        returns = returns.filter(return_method=method)
+    return Response({
+        'success': True,
+        'err': '',
+        'returns': [_serialize_platform_return(r) for r in returns[:300]],
+    }, status=status.HTTP_200_OK)
+
+
+def _return_action(request, handler):
+    """退貨操作共用：權限、找資料、把流程錯誤轉成 400。"""
+    from api.platform_returns import ReturnFlowError
+
+    admin_obj, err = require_admin_role(request, SUPPORT_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return_id = request.data.get('return_id')
+    if not return_id or not ReturnRequest.objects.filter(return_id=return_id).exists():
+        return Response({'success': False, 'err': '找不到這筆退貨'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        payload = handler(admin_obj, return_id) or {}
+    except ReturnFlowError as error:
+        return Response({'success': False, 'err': str(error)}, status=status.HTTP_400_BAD_REQUEST)
+    return_request = ReturnRequest.objects.select_related('order__user', 'order_item__product').get(return_id=return_id)
+    return Response({
+        'success': True, 'err': '',
+        'return': _serialize_platform_return(return_request),
+        **payload,
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_return_refund(request):
+    from api.platform_returns import execute_refund
+
+    def handler(admin_obj, return_id):
+        _return_request, message = execute_refund(return_id, admin_obj)
+        return {'message': message}
+    return _return_action(request, handler)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_return_manual_refunded(request):
+    from api.platform_returns import mark_refunded_manually
+
+    def handler(admin_obj, return_id):
+        mark_refunded_manually(return_id, admin_obj, request.data.get('ecpay_refund_trade_no'))
+    return _return_action(request, handler)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_return_reject(request):
+    from api.platform_returns import reject_return
+
+    def handler(admin_obj, return_id):
+        reject_return(return_id, admin_obj, request.data.get('note'))
+    return _return_action(request, handler)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_return_retry_logistics(request):
+    from api.platform_returns import ReturnFlowError, start_return_logistics
+
+    def handler(admin_obj, return_id):
+        return_request = ReturnRequest.objects.select_related('order').get(return_id=return_id)
+        if return_request.status not in ('approved',):
+            raise ReturnFlowError('只有還沒寄出的退貨可以重新建立逆物流')
+        start_return_logistics(return_request)
+        return_request.refresh_from_db()
+        if return_request.return_logistics_error:
+            raise ReturnFlowError(f'逆物流仍建立失敗：{return_request.return_logistics_error}')
+    return _return_action(request, handler)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(SUPPORT_ADMIN_ROLES)
+def admin_support_dashboard(request):
+    from api.models import SupportMessage
+
+    returns = ReturnRequest.objects.all()
+    return Response({
+        'success': True,
+        'err': '',
+        'counts': {
+            # 已收到退貨（廠商或客服回報過狀況），等客服確認退款
+            'awaiting_refund': returns.filter(status='received').count(),
+            # 已確認退款、等客服到綠界後台人工退款
+            'manual_refund': returns.filter(status='refunding').count(),
+            # 逆物流建立失敗，要重試或人工協助
+            'logistics_errors': returns.filter(status='approved').exclude(return_logistics_error__isnull=True).exclude(return_logistics_error='').count(),
+            'invoice_failed': Order.objects.filter(invoice_status='failed').count(),
+            'unread_support': SupportMessage.objects.filter(sender_role__in=['vendor', 'user'], is_read=False).count(),
+        },
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(SUPPORT_ADMIN_ROLES | FINANCE_ADMIN_ROLES)
+def admin_list_failed_invoices(request):
+    """付款成功但銷售發票沒開成功的訂單，客服／財務可以重開。"""
+    orders = Order.objects.filter(invoice_status='failed').select_related('user').order_by('-created_at')[:100]
+    return Response({
+        'success': True,
+        'err': '',
+        'orders': [
+            {
+                'order_id': str(order.order_id),
+                'consumer_name': (order.user.display_name or order.user.name) if order.user else '',
+                'consumer_email': order.user.email if order.user else '',
+                'total_amount': float(order.total_amount),
+                'invoice_error': order.invoice_error,
+                'created_at': order.created_at,
+            }
+            for order in orders
+        ],
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_retry_order_invoice(request):
+    from api.invoicing import issue_order_sales_invoice
+
+    _admin_obj, err = require_admin_role(request, SUPPORT_ADMIN_ROLES | FINANCE_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    order_id = request.data.get('order_id')
+    if not order_id or not Order.objects.filter(order_id=order_id).exists():
+        return Response({'success': False, 'err': '找不到這張訂單'}, status=status.HTTP_404_NOT_FOUND)
+    ok, message = issue_order_sales_invoice(order_id)
+    order = Order.objects.get(order_id=order_id)
+    return Response({
+        'success': ok,
+        'err': '' if ok else message,
+        'invoice_status': order.invoice_status,
+        'invoice_number': order.invoice_number,
+    }, status=status.HTTP_200_OK if ok else status.HTTP_502_BAD_GATEWAY)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_retry_fee_invoice(request):
+    from api.invoicing import issue_batch_fee_invoice
+
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    try:
+        batch = VendorPayoutBatch.objects.select_related('vendor').get(batch_id=request.data.get('batch_id'))
+    except (VendorPayoutBatch.DoesNotExist, ValueError, TypeError):
+        return Response({'success': False, 'err': '找不到這張月結單'}, status=status.HTTP_404_NOT_FOUND)
+    fee_invoice = issue_batch_fee_invoice(batch)
+    if not fee_invoice:
+        return Response({'success': False, 'err': '這張月結單沒有扣手續費，不需要開發票'}, status=status.HTTP_400_BAD_REQUEST)
+    ok = fee_invoice.status == 'issued'
+    return Response({
+        'success': ok,
+        'err': '' if ok else (fee_invoice.error_message or '手續費發票開立失敗'),
+        'invoice_number': fee_invoice.invoice_number,
+        'status': fee_invoice.status,
+    }, status=status.HTTP_200_OK if ok else status.HTTP_502_BAD_GATEWAY)
+
+
+# ==============================================================================
 # KOC 撥款申請：後台處理（比照廠商那一套，補上原本缺的後台端點）
 # GET  /platform/koc/payouts              列出 KOC 撥款申請
 # POST /platform/koc/payout/confirm       把撥款申請標記為完成或失敗
@@ -2624,8 +2962,6 @@ REVIEW_DASHBOARD_PREVIEW = 5
 @permission_classes([AllowAny])
 @admin_role_required(REVIEW_ADMIN_ROLES)
 def admin_review_dashboard(request):
-    from api.models import SupportMessage
-
     now = timezone.now()
 
     pending_vendors = Vendor.objects.filter(status='pending').order_by('created_at')
@@ -2648,11 +2984,6 @@ def admin_review_dashboard(request):
         .select_related('koc__user', 'application__campaign')
         .order_by('submission_deadline_at')
     )
-    # 廠商／消費者傳來、客服還沒讀的訊息
-    unread_support = SupportMessage.objects.filter(
-        sender_role__in=['vendor', 'user'], is_read=False,
-    )
-
     preview = REVIEW_DASHBOARD_PREVIEW
     return Response({
         'success': True,
@@ -2662,7 +2993,6 @@ def admin_review_dashboard(request):
             'pending_kocs': pending_kocs.count(),
             'pending_applications': pending_applications.count(),
             'overdue_missions': overdue_missions.count(),
-            'unread_support': unread_support.count(),
         },
         'pending_vendors': [
             {
@@ -4078,9 +4408,9 @@ def admin_login(request):
 
 # ── 新增管理員帳號（只有 super_admin 可以） ──
 # POST /platform/admins/create
-# Body: Admin_id（操作者）, Name, Email, Password, Role（reviewer / finance / catalog / super_admin）
-ADMIN_ACCOUNT_ROLES = {'reviewer', 'finance', 'catalog', 'super_admin'}
-ADMIN_ROLE_LABELS = {'reviewer': '審核員', 'finance': '財務管理', 'catalog': '上架人員', 'super_admin': '超級管理員'}
+# Body: Admin_id（操作者）, Name, Email, Password, Role（reviewer / finance / catalog / support / super_admin）
+ADMIN_ACCOUNT_ROLES = {'reviewer', 'finance', 'catalog', 'support', 'super_admin'}
+ADMIN_ROLE_LABELS = {'reviewer': '審核員', 'finance': '財務管理', 'catalog': '上架人員', 'support': '平台客服', 'super_admin': '超級管理員'}
 ADMIN_PASSWORD_MIN_LENGTH = 8
 
 
@@ -4358,6 +4688,10 @@ AUDIT_ACTION_LABELS = {
     'notify_vendor_review_overdue': '提醒廠商審核逾期',
     'create_admin': '新增管理員帳號',
     'update_product_cost': '設定商品成本價',
+    'return_confirm_received': '平台確認收到退貨',
+    'return_refund': '確認退貨退款',
+    'return_manual_refunded': '人工退款完成',
+    'return_reject': '退貨不予退款',
     'admin_close_mission': '強制結案 KOC 任務',
     'admin_revert_mission_stage': '退回 KOC 任務階段',
 }

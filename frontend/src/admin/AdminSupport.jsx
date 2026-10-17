@@ -180,7 +180,7 @@ export default function AdminSupport() {
       
       <div className="mb-4 md:mb-6 shrink-0">
         <h2 className="text-2xl md:text-3xl font-display font-black text-ink">客服聊天室</h2>
-        <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">即時回覆廠商與消費者的問題及需求。</p>
+        <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">即時回覆廠商、消費者與 KOC 的問題及需求。</p>
       </div>
 
       <div className="flex gap-4 md:gap-6 h-[75vh] md:h-[70vh]">
@@ -210,7 +210,7 @@ export default function AdminSupport() {
               }`}
             >
               <User size={16} className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
-              消費者
+              消費者／KOC
             </button>
           </div>
 
@@ -238,6 +238,9 @@ export default function AdminSupport() {
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <span className="text-sm font-bold text-ink truncate">
                       {room.participant_name || room.participant_id}
+                      {room.participant_kind === 'koc' && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded-md bg-brand-soft text-[9px] font-bold text-brand align-middle">KOC</span>
+                      )}
                     </span>
                     {room.unread_count > 0 && (
                       <span className="shrink-0 bg-brand text-white text-[9px] sm:text-[10px] w-4 h-4 sm:w-5 sm:h-5 flex items-center justify-center rounded-full font-bold">
@@ -281,7 +284,7 @@ export default function AdminSupport() {
                     {selectedRoom.participant_name || selectedRoom.participant_id}
                   </div>
                   <div className="text-[10px] sm:text-xs text-muted mt-0.5">
-                    {participantType === 'vendor' ? '廠商' : '消費者'}・{selectedRoom.participant_id}
+                    {participantType === 'vendor' ? '廠商' : selectedRoom.participant_kind === 'koc' ? 'KOC' : '消費者'}・{selectedRoom.participant_id}
                   </div>
                 </div>
               </div>

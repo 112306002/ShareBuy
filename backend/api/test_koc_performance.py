@@ -1,5 +1,5 @@
 """
-KOC 合作成效：平台端看 ROAS 與毛利（KOC 分潤是平台出的錢），廠商端只看銷售成效。
+KOC 合作成效：平台端看 ROAS 與毛利（KOC 分潤是平台出的錢），廠商端只看銷售成效、看不到分潤。
 
 情境：防曬乳售價 1000、成本價 600。KOC 優惠碼帶來 12 件（已完成），分潤累進制
 10 件 × 3% + 2 件 × 5% = 300 + 100 = 400。
@@ -85,7 +85,7 @@ class KocPerformanceTest(TestCase):
     def test_vendor_view_hides_platform_numbers(self):
         total, breakdown = _vendor_koc_performance(self.vendor.vendor_id)
         self.assertEqual(total['net_sales'], 12000)
-        for key in ('cost', 'gross_profit', 'roas'):
+        for key in ('commission', 'cost', 'gross_profit', 'roas'):
             self.assertNotIn(key, total)
             self.assertNotIn(key, breakdown[0])
 

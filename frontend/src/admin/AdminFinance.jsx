@@ -23,6 +23,7 @@ import {
 
   getProductCosts,
   updateProductCost,
+  retryFeeInvoice,
   getKocPerformance,
 
   getAdminKocPayouts,
@@ -899,6 +900,24 @@ export default function AdminFinance() {
     }
 
 
+  const handleRetryFeeInvoice = async (batch) => {
+    const key = `fee-invoice-${batch.Batch_id}`
+    setProcessingKey(key)
+    try {
+      await retryFeeInvoice({
+        Admin_id: adminId,
+        batch_id: batch.Batch_id,
+      })
+      showToast('手續費發票已開立', 'success')
+      await loadAll(false)
+    } catch (err) {
+      showToast(getErrorMessage(err, '手續費發票開立失敗'), 'error')
+    } finally {
+      setProcessingKey('')
+    }
+  }
+
+
   const handleSignSubmit = async (signature) => {
     try {
       await signRequest.submit(signature)
@@ -1467,6 +1486,30 @@ export default function AdminFinance() {
                           <td className="px-5 py-4 text-xs font-black text-ink">
                             {money(
                               batch.Amount_due
+                            )}
+                            {batch.Deductions?.length > 0 && (
+                              <p className="mt-1 text-[10px] font-bold text-[#D93025]">
+                                已扣 {money(batch.Deductions.reduce((sum, item) => sum + Number(item.amount || 0), 0))}
+                                （{batch.Deductions.map(item => item.type_label).filter((label, index, all) => all.indexOf(label) === index).join('、')}）
+                              </p>
+                            )}
+                            {batch.Fee_invoice && (
+                              <p className="mt-0.5 text-[10px] font-bold text-muted">
+                                手續費發票：
+                                {batch.Fee_invoice.status === 'issued' ? (
+                                  batch.Fee_invoice.invoice_number
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRetryFeeInvoice(batch)}
+                                    disabled={processingKey === `fee-invoice-${batch.Batch_id}`}
+                                    className="font-bold text-brand underline disabled:opacity-50"
+                                    title={batch.Fee_invoice.error_message || ''}
+                                  >
+                                    開立失敗，重新開立
+                                  </button>
+                                )}
+                              </p>
                             )}
                           </td>
 

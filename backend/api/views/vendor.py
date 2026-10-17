@@ -1,3 +1,4 @@
+import functools
 import random, string
 from django.contrib.auth.hashers import make_password, check_password
 from rest_framework.decorators import api_view, permission_classes
@@ -29,7 +30,7 @@ from api.models import (
     Vendor, Product, Campaigns, CampaignProduct, Application, KOCMissionNew,
     Submissions, Order, OrderItem, CouponNew, Earnings, ChatRoom, Message,
     Address, User, ShipmentInfo, VendorEmailVerificationCode, VendorPasswordResetCode, VendorLoginHistory, ReturnRequest,
-    VendorReceivable, VendorReceivablePayout, VendorPayoutBatch, KocLinkClickDaily,
+    VendorReceivable, VendorReceivablePayout, VendorPayoutBatch, VendorPayoutAdjustment, KocLinkClickDaily,
     ProductBundleItem, KOC,
 )
 from api.emails import (
@@ -38,7 +39,12 @@ from api.emails import (
 )
 from api.notifications import create_notification
 from payments.services import get_order_payment_status, is_payment_effectively_failed, pick_relevant_payment, mark_payment_refund_pending
-from .platform import reverse_earning_and_vendor_income_for_return
+from .platform import (
+    reverse_earning_and_vendor_income_for_return,
+    _refunded_quantity,
+    payout_batch_deductions,
+    serialize_adjustment,
+)
 
 from api.vendor_serializers import (
     VendorRegisterSerializer,
@@ -545,6 +551,11 @@ def vendor_profile_get(request):
             "sender_city": vendor.sender_city,
             "sender_district": vendor.sender_district,
             "sender_address": vendor.sender_address,
+            "return_store_id": vendor.return_store_id,
+            "return_store_name": vendor.return_store_name,
+            "return_store_address": vendor.return_store_address,
+            "return_receiver_name": vendor.return_receiver_name,
+            "return_receiver_phone": vendor.return_receiver_phone,
             "bank_code": vendor.bank_code,
             "bank_account": vendor.bank_account,
             "bank_account_name": vendor.bank_account_name,
@@ -918,6 +929,8 @@ def _vendor_product_getlist_impl(request):
             "is_promoting": product.product_id in promoting_product_ids,
             "bound_campaigns": bound_campaign_map.get(product.product_id, []),
             "is_bundle": product.is_bundle,
+            # 跟平台談好的收貨成本價（唯讀，由平台設定）；null 代表平台還沒設定
+            "cost_price": float(product.cost_price) if product.cost_price is not None else None,
             "category": product.category,
             "status": product.status,
         })
@@ -1478,6 +1491,46 @@ def vendor_bundle_delete(request):
 
 
 # ──────────────────────────────────────────────
+# 廠商端不顯示 KOC 分潤
+#
+# KOC 分潤全部由平台負擔，屬於平台的成本與收益資訊，不讓廠商知道。
+# 商品／活動／接案申請的 _impl 跟平台端（platform.py 的 admin_* wrapper）共用，
+# 平台端需要分潤資料，所以不改 _impl，而是在「廠商端」的 API 出口把分潤欄位拿掉。
+# ──────────────────────────────────────────────
+VENDOR_HIDDEN_FINANCE_KEYS = {
+    "commission",
+    "commission_label",
+    "commission_locked",
+    "koc_commission_rate",
+    "platform_commission",
+    "total_commission",
+}
+
+
+def _strip_finance_keys(value):
+    if isinstance(value, dict):
+        return {
+            key: _strip_finance_keys(item)
+            for key, item in value.items()
+            if key not in VENDOR_HIDDEN_FINANCE_KEYS
+        }
+    if isinstance(value, list):
+        return [_strip_finance_keys(item) for item in value]
+    return value
+
+
+def hide_platform_finance(view):
+    """放在廠商端 API 的 @api_view 底下：回傳前拿掉 KOC 分潤相關欄位。"""
+    @functools.wraps(view)
+    def wrapped(request, *args, **kwargs):
+        response = view(request, *args, **kwargs)
+        if isinstance(getattr(response, "data", None), (dict, list)):
+            response.data = _strip_finance_keys(response.data)
+        return response
+    return wrapped
+
+
+# ──────────────────────────────────────────────
 # Vendor 任務 / Campaign 管理
 # ──────────────────────────────────────────────
 
@@ -1681,6 +1734,7 @@ def _vendor_campaign_create_impl(request):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@hide_platform_finance
 def vendor_campaign_create(request):
     return _vendor_campaign_create_impl(request)
 
@@ -1944,6 +1998,7 @@ def _vendor_campaign_update_impl(request):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@hide_platform_finance
 def vendor_campaign_update(request):
     return _vendor_campaign_update_impl(request)
 
@@ -2141,6 +2196,7 @@ def _vendor_campaign_getlist_impl(request):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@hide_platform_finance
 def vendor_campaign_getlist(request):
     return _vendor_campaign_getlist_impl(request)
 
@@ -2348,6 +2404,7 @@ def _vendor_application_getlist_impl(request):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@hide_platform_finance
 def vendor_application_getlist(request):
     return _vendor_application_getlist_impl(request)
 
@@ -3484,8 +3541,18 @@ def vendor_return_getlist(request):
             "refunded_amount": str(r.refunded_amount) if r.refunded_amount is not None else None,
             "requested_at": r.requested_at,
             'vendor_note': r.vendor_note,
-            'vendor_dispute_deadline': r.vendor_dispute_deadline,
             'packing_proof_urls': r.packing_proof_urls,
+            # 平台處理退貨：宅配（home）寄回廠商倉庫、7-ELEVEN（cvs）寄到廠商選的退貨門市，
+            # 兩種都由廠商確認收貨並回報狀況
+            'return_method': r.return_method,
+            'ecpay_return_order_no': r.ecpay_return_order_no,
+            'return_ship_deadline': r.return_ship_deadline,
+            'needs_vendor_confirmation': bool(r.return_method) and r.status in ('approved', 'returning'),
+            'received_by': r.received_by,
+            'received_condition': r.received_condition,
+            'received_note': r.received_note,
+            'returned_at': r.returned_at,
+            'refunded_at': r.refunded_at,
         })
 
     return Response(result, status=status.HTTP_200_OK)
@@ -3494,130 +3561,24 @@ def vendor_return_getlist(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def vendor_return_review(request):
-    vendor_id = request.data.get('vendor_id')
-    return_id = request.data.get('return_id')
-    action = request.data.get('action')
-    vendor_note = (
-        request.data.get('vendor_note')
-        or ''
-    ).strip()
-
-    if (
-        not vendor_id
-        or not return_id
-        or action not in (
-            'approve',
-            'reject',
-        )
-    ):
-        return Response(
-            {
-                'success': False,
-                'err': (
-                    'vendor_id、return_id 為必填，'
-                    'action 必須是 approve 或 reject'
-                )
-            },
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    # 拒絕退貨時一定要留下理由
-    if (
-        action == 'reject'
-        and not vendor_note
-    ):
-        return Response(
-            {
-                'success': False,
-                'err': '拒絕退貨時必須填寫拒絕理由'
-            },
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    return_request, err = (
-        _get_return_request_for_vendor(
-            return_id,
-            vendor_id
-        )
-    )
-
-    if err:
-        return err
-
-    if (
-        return_request.status
-        != 'requested'
-    ):
-        return Response(
-            {
-                'success': False,
-                'err': (
-                    '此退貨申請目前狀態是'
-                    f'「{return_request.status}」，'
-                    '不是申請中，無法審核'
-                )
-            },
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    if action == 'approve':
-        return_request.status = (
-            'approved'
-        )
-
-        return_request.approved_at = (
-            timezone.now()
-        )
-
-        return_request.rejected_at = None
-
-    else:
-        return_request.status = (
-            'rejected'
-        )
-
-        return_request.rejected_at = (
-            timezone.now()
-        )
-
-        return_request.approved_at = None
-
-    return_request.vendor_note = (
-        vendor_note
-    )
-
-    return_request.save(
-        update_fields=[
-            'status',
-            'approved_at',
-            'rejected_at',
-            'vendor_note',
-        ]
-    )
-
-    return Response(
-        {
-            'success': True,
-            'err': '',
-            'return_id': str(
-                return_request.return_id
-            ),
-            'status':
-                return_request.status,
-            'vendor_note':
-                return_request.vendor_note,
-        },
-        status=status.HTTP_200_OK
-    )
+    """已停用：退貨已改由平台處理：符合鑑賞期的退貨會自動核准，廠商不需要審核"""
+    return Response({
+        "success": False,
+        "err": "退貨已改由平台處理：符合鑑賞期的退貨會自動核准，廠商不需要審核",
+    }, status=status.HTTP_410_GONE)
 
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_return_confirm_received(request):
-    """廠商確認收到消費者退回的商品，退款流程的下一步。"""
+    """
+    廠商確認收到黑貓寄回的退貨，並回報商品狀況（正常／有問題＋說明、最多 5 張照片網址）。
+    這是廠商在退貨流程裡唯一要做的事；退款由平台客服確認後執行。
+    """
+    from api.platform_returns import ReturnFlowError, record_received
+
     vendor_id = request.data.get("vendor_id")
     return_id = request.data.get("return_id")
-
     if not vendor_id or not return_id:
         return Response(
             {"success": False, "err": "vendor_id、return_id 為必填"},
@@ -3628,26 +3589,26 @@ def vendor_return_confirm_received(request):
     if err:
         return err
 
-    if return_request.status not in ("approved", "returning"):
-        return Response(
-            {"success": False, "err": f"此退貨申請目前狀態是「{return_request.status}」，尚未到可確認收貨的階段"},
-            status=status.HTTP_400_BAD_REQUEST
+    photo_urls = request.data.get("photo_urls") or []
+    if not isinstance(photo_urls, list):
+        photo_urls = []
+    try:
+        record_received(
+            return_request,
+            received_by="vendor",
+            condition=request.data.get("condition") or "ok",
+            note=request.data.get("note") or "",
+            photo_urls=[str(url) for url in photo_urls],
         )
-
-    now = timezone.now()
-    return_request.status = "received"
-    return_request.returned_at = now
-    # 廠商從現在起 48 小時內，如果認為商品有問題，要提出爭議佐證；逾期視為放棄，
-    # 交由平台端（或排程）依原流程走退款。
-    return_request.vendor_dispute_deadline = now + timedelta(hours=48)
-    return_request.save(update_fields=["status", "returned_at", "vendor_dispute_deadline"])
+    except ReturnFlowError as error:
+        return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
     return Response({
         "success": True,
         "err": "",
         "return_id": str(return_request.return_id),
         "status": return_request.status,
-        "vendor_dispute_deadline": return_request.vendor_dispute_deadline,
+        "received_condition": return_request.received_condition,
     }, status=status.HTTP_200_OK)
 
 
@@ -3751,246 +3712,36 @@ def vendor_order_respond_cancel_request(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_return_process_refund(request):
-    """
-    執行整張訂單全額退款的「平台內部帳務」處理。
-
-    第一版規則：
-    - 只支援整張訂單全額退款
-    - 退款金額固定等於 ReturnRequest.requested_amount / Order.total_amount
-    - 不接受前端傳 refunded_amount 改變退款金額
-    - 內部帳務收回成功後，才把 ReturnRequest 標記為 refunded
-
-    目前仍不會自動呼叫綠界退款 API；ecpay_refund_trade_no 僅用來記錄
-    外部退款完成後取得的交易識別資料。
-    """
-    vendor_id = request.data.get("vendor_id")
-    return_id = request.data.get("return_id")
-    ecpay_refund_trade_no = request.data.get("ecpay_refund_trade_no", "")
-
-    if not vendor_id or not return_id:
-        return Response(
-            {"success": False, "err": "vendor_id、return_id 為必填"},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    try:
-        with transaction.atomic():
-            try:
-                return_request = (
-                    ReturnRequest.objects
-                    .select_for_update()
-                    .select_related('order')
-                    .get(return_id=return_id)
-                )
-            except ReturnRequest.DoesNotExist:
-                return Response(
-                    {"success": False, "err": "找不到此退貨申請"},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-
-            # 同一個 transaction 內重新做廠商歸屬檢查，避免並發下資料被改動。
-            vendor_ids = set(
-                OrderItem.objects.filter(order=return_request.order)
-                .values_list('product__vendor_id', flat=True)
-            )
-            if len(vendor_ids) != 1:
-                return Response(
-                    {
-                        "success": False,
-                        "err": "目前整張訂單退款僅支援單一廠商訂單；此訂單包含多個廠商商品"
-                    },
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            if str(next(iter(vendor_ids), '')) != str(vendor_id):
-                return Response(
-                    {"success": False, "err": "此退貨申請不屬於這個廠商"},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-
-            if return_request.status not in ("approved", "returning", "received"):
-                return Response(
-                    {"success": False, "err": f"此退貨申請目前狀態是「{return_request.status}」，尚未到可退款的階段"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            order_total = Decimal(str(return_request.order.total_amount))
-            requested_total = Decimal(str(return_request.requested_amount))
-
-            if order_total <= 0:
-                return Response(
-                    {"success": False, "err": "訂單總金額異常，無法退款"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            # 第一版只支援整張訂單全額退款。若遇到舊資料 requested_amount
-            # 不是整張訂單金額，直接拒絕，避免用舊的部分退款資料誤扣帳。
-            if requested_total != order_total:
-                return Response(
-                    {
-                        "success": False,
-                        "err": "目前只支援整張訂單全額退款，此退貨申請金額與訂單總金額不一致"
-                    },
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            return_request.refunded_amount = order_total
-            return_request.ecpay_refund_trade_no = ecpay_refund_trade_no
-            return_request.status = "refunding"
-            return_request.save(
-                update_fields=["refunded_amount", "ecpay_refund_trade_no", "status"]
-            )
-
-            reversal_result = reverse_earning_and_vendor_income_for_return(return_request)
-            if not reversal_result.get("success"):
-                # 丟 exception 讓 transaction.atomic rollback：refunding、refunded_amount、
-                # 錢包與 Transactions 都一起回到執行退款前的狀態。
-                raise ValueError(
-                    reversal_result.get("message") or "退款帳務處理失敗"
-                )
-
-            return_request.status = "refunded"
-            return_request.refunded_at = timezone.now()
-            return_request.save(update_fields=["status", "refunded_at"])
-
-        return Response({
-            "success": True,
-            "err": "",
-            "return_id": str(return_request.return_id),
-            "status": return_request.status,
-            "refund_scope": "full_order",
-            "refunded_amount": str(return_request.refunded_amount),
-            "reversal": reversal_result,
-        }, status=status.HTTP_200_OK)
-
-    except ValueError as error:
-        return Response(
-            {"success": False, "err": str(error)},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-    except Exception:
-        return Response(
-            {"success": False, "err": internal_error_message("退款帳務處理失敗")},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR
-        )
+    """已停用：退貨已改由平台處理：退款由平台客服執行，廠商不需要處理"""
+    return Response({
+        "success": False,
+        "err": "退貨已改由平台處理：退款由平台客服執行，廠商不需要處理",
+    }, status=status.HTTP_410_GONE)
 
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_return_raise_dispute(request):
-    """
-    廠商確認收到退貨商品後，如果認為商品有問題（故意寄壞的、缺配件等），
-    要在 vendor_dispute_deadline（收貨後 48 小時）之前提出爭議，
-    附上照片佐證（1~5 張）和文字描述，交由平台端判定。
-    """
-    vendor_id = request.data.get("vendor_id")
-    return_id = request.data.get("return_id")
-    photo_urls = request.data.get("photo_urls", [])
-    description = request.data.get("description", "")
-
-    if not vendor_id or not return_id:
-        return Response(
-            {"success": False, "err": "vendor_id、return_id 為必填"},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    if not description or not description.strip():
-        return Response(
-            {"success": False, "err": "description 為必填，請說明商品問題"},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    if not isinstance(photo_urls, list) or not (1 <= len(photo_urls) <= 5):
-        return Response(
-            {"success": False, "err": "photo_urls 需為 1~5 張照片的網址陣列"},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    return_request, err = _get_return_request_for_vendor(return_id, vendor_id)
-    if err:
-        return err
-
-    if return_request.status != "received":
-        return Response(
-            {"success": False, "err": f"此退貨申請目前狀態是「{return_request.status}」，只有已收貨的申請能提出爭議"},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    if not return_request.vendor_dispute_deadline or timezone.now() > return_request.vendor_dispute_deadline:
-        return Response(
-            {"success": False, "err": "爭議提出期限（收貨後 48 小時）已過，無法再提出爭議"},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    return_request.status = "disputed"
-    return_request.vendor_dispute_photo_urls = photo_urls
-    return_request.vendor_dispute_description = description.strip()
-    return_request.save(update_fields=[
-        "status", "vendor_dispute_photo_urls", "vendor_dispute_description"
-    ])
-
+    """已停用：商品有問題請在「確認收到退貨」時選擇「商品有問題」並說明，平台客服會依說明判斷"""
     return Response({
-        "success": True,
-        "err": "",
-        "return_id": str(return_request.return_id),
-        "status": return_request.status,
-    }, status=status.HTTP_200_OK)
+        "success": False,
+        "err": "商品有問題請在「確認收到退貨」時選擇「商品有問題」並說明，平台客服會依說明判斷",
+    }, status=status.HTTP_410_GONE)
 
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_order_upload_invoice(request):
-    """
-    廠商自行用綠界（或其他系統）開立發票後，回填發票號碼給平台。
-    平台收到後存進 Order，並寄信通知消費者；平台本身不代開發票，
-    不需要碰廠商的金流帳密。
-    URL: /vendor/order/uploadInvoice
-    """
-    vendor_id = request.data.get("vendor_id")
-    order_id = request.data.get("order_id")
-    invoice_number = request.data.get("invoice_number")
-
-    if not vendor_id or not order_id or not invoice_number:
-        return Response({
-            "success": False,
-            "err": "vendor_id、order_id、invoice_number 為必填"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    try:
-        order = Order.objects.select_related("user").get(order_id=order_id)
-    except Order.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "找不到對應的訂單"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    order.invoice_number = invoice_number
-    order.invoice_uploaded_at = timezone.now()
-    order.save(update_fields=["invoice_number", "invoice_uploaded_at"])
-
-    try:
-        send_invoice_notification_email(order)
-    except Exception as e:
-        print(f"發票通知信寄送失敗（order_id={order_id}）: {e}")
-
-    create_notification(
-        user=order.user,
-        category="order",
-        title="發票已開立",
-        body=f"您的訂單發票號碼為 {invoice_number}。",
-        reference_type="order",
-        reference_id=order.order_id,
-    )
-
+    """已停用：銷售發票已改由平台開立給消費者，廠商不需要上傳發票"""
     return Response({
-        "success": True,
-        "err": "",
-        "order_id": str(order.order_id),
-        "invoice_number": order.invoice_number
-    }, status=status.HTTP_200_OK)
+        "success": False,
+        "err": "銷售發票已改由平台開立給消費者，廠商不需要上傳發票",
+    }, status=status.HTTP_410_GONE)
 
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@hide_platform_finance
 def vendor_coupon_get_usage_list(request):
     sync_expired_promoting_missions()
 
@@ -4199,6 +3950,7 @@ def _vendor_koc_performance(vendor_id):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@hide_platform_finance
 def vendor_analytics_overview(request):
     vendor_id = request.GET.get("vendor_id")
 
@@ -4277,6 +4029,7 @@ def vendor_analytics_overview(request):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@hide_platform_finance
 def vendor_product_performance(request):
     vendor_id = request.GET.get("vendor_id")
     campaign_id = request.GET.get("campaign_id")
@@ -5015,6 +4768,28 @@ def get_vendor_receivable_overview(request):
     }, status=status.HTTP_200_OK)
 
 
+def _vendor_receivable_items(receivable):
+    """
+    一筆貨款的計算明細：這張訂單裡屬於該廠商的每個品項 件數 × 成本價。
+    廠商用來核對每月撥款；成本價是訂單完成當下的快照（OrderItem.unit_cost）。
+    """
+    rows = []
+    for item in receivable.order.items.all():
+        if not item.product or item.product.vendor_id != receivable.vendor_id:
+            continue
+        refunded = _refunded_quantity(item)
+        quantity = max(0, (item.quantity or 0) - refunded)
+        unit_cost = item.unit_cost
+        rows.append({
+            "product_name": item.product.product_name,
+            "quantity": item.quantity or 0,
+            "refunded_quantity": refunded,
+            "unit_cost": float(unit_cost) if unit_cost is not None else None,
+            "line_amount": float(unit_cost * quantity) if unit_cost is not None else None,
+        })
+    return rows
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def get_vendor_receivables(request):
@@ -5046,7 +4821,8 @@ def get_vendor_receivables(request):
         VendorPayoutBatch.objects
         .filter(vendor=vendor)
         .prefetch_related(
-            'receivables__order'
+            'receivables__order__items__product',
+            'receivables__order__items__return_requests',
         )
         .order_by(
             '-period_start',
@@ -5089,6 +4865,7 @@ def get_vendor_receivables(request):
                 "status": (
                     receivable.status
                 ),
+                "items": _vendor_receivable_items(receivable),
             })
 
         batch_rows.append({
@@ -5149,6 +4926,8 @@ def get_vendor_receivables(request):
             ),
             "created_at": batch.created_at,
             "receivables": detail_rows,
+            # 這期扣了哪些（退貨扣回貨款、退貨運費、金流手續費）與手續費發票
+            **{key.lower(): value for key, value in payout_batch_deductions(batch).items()},
         })
 
     # 尚未納入月結的逐訂單貨款
@@ -5159,7 +4938,11 @@ def get_vendor_receivables(request):
             payout_batch__isnull=True,
         )
         .select_related('order')
-        .prefetch_related('payouts')
+        .prefetch_related(
+            'payouts',
+            'order__items__product',
+            'order__items__return_requests',
+        )
         .order_by('-created_at')
     )
 
@@ -5215,7 +4998,19 @@ def get_vendor_receivables(request):
             "created_at": (
                 receivable.created_at
             ),
+            "items": _vendor_receivable_items(receivable),
         })
+
+    # 還沒扣的調整項：會在下一張月結單扣除
+    pending_adjustments = [
+        serialize_adjustment(adjustment)
+        for adjustment in (
+            VendorPayoutAdjustment.objects
+            .filter(vendor=vendor, applied_batch__isnull=True)
+            .select_related('return_request')
+            .order_by('created_at')
+        )
+    ]
 
     return Response({
         "success": True,
@@ -5223,6 +5018,7 @@ def get_vendor_receivables(request):
         "monthly_payout_enabled": True,
         "batches": batch_rows,
         "receivables": receivable_rows,
+        "pending_adjustments": pending_adjustments,
     }, status=status.HTTP_200_OK)
 
 

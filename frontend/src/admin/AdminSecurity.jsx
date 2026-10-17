@@ -8,6 +8,7 @@ const ROLE_LABELS = {
   finance: "財務管理",
   reviewer: "審核員",
   catalog: "上架人員",
+  support: "平台客服",
 };
 
 function parseUserAgent(ua) {

@@ -127,11 +127,8 @@ export default function AdminLogs() {
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-4 md:mb-8 gap-4">
         <div>
           <p className="font-mono text-brand font-medium text-[10px] md:text-xs tracking-[0.25em] mb-2 md:mb-2.5 uppercase">SYSTEM LOGS</p>
-          <h1 className="text-2xl md:text-[28px] font-display font-bold text-ink flex items-center gap-3">
+          <h1 className="text-2xl md:text-[28px] font-display font-bold text-ink">
             系統操作紀錄
-            <span className="text-[10px] md:text-xs font-bold bg-mist text-muted px-2.5 py-1 rounded-md tracking-wider font-sans border border-edge">
-              System Logs
-            </span>
           </h1>
           <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">追蹤所有管理員的審核、停權與狀態變更紀錄，以確保系統安全。</p>
         </div>

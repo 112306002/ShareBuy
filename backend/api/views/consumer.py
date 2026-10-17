@@ -1596,6 +1596,9 @@ def view_order(request):
             'order_status': order.order_status,
             'payment_status': order.payment_status,
             'shipping_status': order.shipping_status,
+            # 平台開立的電子發票（綠界載具）；null 代表還沒開好
+            'invoice_number': order.invoice_number,
+            'invoice_status': order.invoice_status,
             'cancel_rejected': bool(order.cancel_rejected_at),
             'cancel_reason': order.cancel_reason,
             'Address_id': order.address_id,
@@ -2208,82 +2211,54 @@ def create_return_request(request):
         status='requested',
     )
 
-    # 自動退貨流程：商品本身可退貨（is_returnable=True）且訂單是 7-ELEVEN 取貨時，
-    # 不需要廠商審核，申請當下直接核准並呼叫綠界逆物流 API 產生退貨編號，
-    # 讓消費者拿去超商 ibon 操作寄件。其餘情況（家宅宅配、商品不可退貨）
-    # 維持現有的廠商人工審核流程，不受影響。
-    auto_return_info = None
-    is_eligible_for_auto_return = True
+    # 平台處理退貨：能走到這裡代表已經通過鑑賞期與「商品可退貨」的檢查，直接核准，
+    # 並依原訂單的運送方式建立逆物流（宅配寄回廠商倉庫、7-ELEVEN 交貨便寄到廠商的退貨門市）。
+    # 逆物流建立失敗不影響退貨申請成立，錯誤會記下來，平台客服可以重試。
+    from api.platform_returns import return_vendor, start_return_logistics
 
-    if order_item_obj:
-        is_eligible_for_auto_return = bool(
-            order_item_obj.product and order_item_obj.product.is_returnable
-        )
-    else:
-        # 整張訂單退貨：所有品項都要可退貨才能走自動流程
-        # （不可退貨商品早已在前面的檢查中被擋下，理論上不會進到這裡，
-        # 這裡是防禦性判斷，避免未來邏輯調整時遺漏）
-        is_eligible_for_auto_return = not OrderItem.objects.filter(
-            order=order, product__is_returnable=False
-        ).exists()
+    return_request.status = 'approved'
+    return_request.approved_at = timezone.now()
+    return_request.save(update_fields=['status', 'approved_at'])
+    start_return_logistics(return_request)
+    return_request.refresh_from_db()
 
-    if is_eligible_for_auto_return:
-        from api.views.shipping import create_ecpay_return_logistics_order
+    auto_return_info = {
+        'return_method': return_request.return_method,
+        'ecpay_return_trade_no': return_request.ecpay_return_trade_no,
+        'ecpay_return_order_no': return_request.ecpay_return_order_no,
+        'return_cvs_validation_no': return_request.return_cvs_validation_no,
+        'return_ship_deadline': return_request.return_ship_deadline,
+        'logistics_error': return_request.return_logistics_error,
+    }
 
-        try:
-            shipment = ShipmentInfo.objects.filter(order=order).first()
-            if shipment and shipment.logistics_type == 'CVS' and shipment.logistics_sub_type == 'UNIMARTC2C':
-                logistics_result = create_ecpay_return_logistics_order(return_request)
-                return_request.status = 'approved'
-                return_request.approved_at = timezone.now()
-                return_request.save(update_fields=['status', 'approved_at'])
-                auto_return_info = {
-                    'ecpay_return_trade_no': logistics_result['ecpay_return_trade_no'],
-                    'ecpay_return_order_no': logistics_result['ecpay_return_order_no'],
-                    'return_ship_deadline': logistics_result['return_ship_deadline'],
-                }
-        except Exception as e:
-            # 自動退貨流程失敗（例如綠界 API 掛掉、資料不齊全）不影響退貨申請本身
-            # 已經成功建立這件事，只是退回人工審核，廠商還是能在後台看到並手動處理。
-            print(f"自動退貨物流建立失敗（return_id={return_request.return_id}）: {e}")
-
-    # 通知廠商有新的退貨申請；通知寫入失敗不影響退貨申請本身成功與否。
-    # 通知內容依是否已自動核准而有不同措辭，讓廠商一看就知道要不要處理。
+    # 通知廠商：退貨會直接回到廠商手上（宅配寄到倉庫、7-ELEVEN 寄到廠商選的退貨門市），
+    # 收到後要確認商品狀況。通知失敗不影響退貨申請。
     try:
         from api.notifications import create_notification
-
-        notify_vendor_id = None
-        if order_item_obj and order_item_obj.product:
-            notify_vendor_id = order_item_obj.product.vendor_id
-        else:
-            first_item = OrderItem.objects.filter(order=order).select_related('product').first()
-            if first_item and first_item.product:
-                notify_vendor_id = first_item.product.vendor_id
-
-        vendor_obj = Vendor.objects.filter(vendor_id=notify_vendor_id).first() if notify_vendor_id else None
+        vendor_obj = return_vendor(return_request)
         if vendor_obj:
-            if auto_return_info:
-                notify_title = '有新的退貨申請（已自動核准）'
+            if return_request.return_method == 'home':
                 notify_body = (
-                    f'訂單 {order.order_id} 提出了退貨申請，原因：{valid_reasons.get(reason, reason)}。'
-                    f'商品符合自動退貨資格，系統已自動核准並產生退貨編號，無需您手動審核。'
+                    f'訂單 {order.order_id} 申請退貨（原因：{valid_reasons.get(reason, reason)}），'
+                    f'黑貓會把商品直接寄回貴公司倉庫，收到後請到「訂單管理」確認收貨並回報商品狀況。'
                 )
             else:
-                notify_title = '有新的退貨申請'
                 notify_body = (
-                    f'訂單 {order.order_id} 提出了退貨申請，原因：{valid_reasons.get(reason, reason)}。'
+                    f'訂單 {order.order_id} 申請退貨（原因：{valid_reasons.get(reason, reason)}），'
+                    f'消費者會用 7-ELEVEN 交貨便寄到貴公司設定的退貨門市'
+                    f'（{vendor_obj.return_store_name or "退貨門市"}），到店後請在期限內取件，'
+                    f'並到「訂單管理」確認收貨、回報商品狀況。'
                 )
             create_notification(
                 vendor=vendor_obj,
                 category='return',
-                title=notify_title,
+                title='有新的退貨（已自動核准）',
                 body=notify_body,
                 reference_type='vendor_return',
                 reference_id=str(return_request.return_id),
             )
     except Exception:
         pass
-
     return Response({
         'success': True,
         'err': '',
@@ -2387,6 +2362,16 @@ def get_return_requests(request):
             'refunded_amount': str(r.refunded_amount) if r.refunded_amount is not None else None,
             'vendor_note': r.vendor_note,
             'admin_note': r.admin_note,
+            # 平台處理退貨：寄回方式（home 黑貓到府收件寄回廠商、cvs 7-ELEVEN 交貨便寄到廠商門市）與物流資訊
+            'return_method': r.return_method,
+            'ecpay_return_trade_no': r.ecpay_return_trade_no,
+            'ecpay_return_order_no': r.ecpay_return_order_no,
+            'return_cvs_validation_no': r.return_cvs_validation_no,
+            'return_ship_deadline': r.return_ship_deadline,
+            'return_logistics_error': r.return_logistics_error,
+            'received_condition': r.received_condition,
+            'refund_method': r.refund_method,
+            'invoice_allowance_no': r.invoice_allowance_no,
             'requested_at': r.requested_at,
             'approved_at': r.approved_at,
             'rejected_at': r.rejected_at,
@@ -2400,52 +2385,12 @@ def get_return_requests(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def dispute_return_request(request):
-    """
-    廠商拒絕退貨後，消費者不服，提出爭議，交給 Admin 判定
-    （見 platform.py 的 admin_list_return_disputes / admin_resolve_return_dispute）。
-    只有 status='rejected' 的申請能提爭議——已經同意、已經在退款中、
-    或已經是爭議中的，都不能重複觸發。
-    """
-    return_id = request.data.get('Return_id')
-    user_id = request.data.get('User_id')
-    guest_id = request.data.get('Guest_id')
-    description = request.data.get('description', '')
-
-    if not return_id:
-        return Response(
-            {'success': False, 'err': 'Return_id 為必填'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    try:
-        return_request = ReturnRequest.objects.select_related('order').get(return_id=return_id)
-    except ReturnRequest.DoesNotExist:
-        return Response(
-            {'success': False, 'err': '找不到此退貨申請'},
-            status=status.HTTP_404_NOT_FOUND
-        )
-
-    ownership_err = _check_order_ownership(return_request.order, user_id, guest_id)
-    if ownership_err:
-        return ownership_err
-
-    if return_request.status != 'rejected':
-        return Response(
-            {'success': False, 'err': f'此退貨申請目前狀態是「{return_request.status}」，只有被拒絕的申請能提出爭議'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    return_request.status = 'disputed'
-    if description:
-        return_request.description = (return_request.description or '') + f"\n[消費者爭議補充] {description}"
-    return_request.save(update_fields=['status', 'description'])
-
-    return Response({
-        'success': True,
-        'err': '',
-        'return_id': str(return_request.return_id),
-        'status': return_request.status,
-    }, status=status.HTTP_200_OK)
+    """舊流程（廠商拒絕退貨 → 消費者提爭議）已停用，保留 URL 回 410。"""
+    # 平台處理退貨後，消費者不會再遇到「廠商拒絕退貨」；對退貨結果有疑問請透過客服聊天室聯繫平台客服。
+    return Response(
+        {'success': False, 'err': '退貨已改由平台處理，對結果有疑問請透過客服聊天室聯繫平台客服'},
+        status=status.HTTP_410_GONE,
+    )
 
 
 @api_view(['POST'])

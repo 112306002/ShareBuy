@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, Store, UserCheck,
   ClipboardList, CreditCard, LogOut, History,
   ShieldAlert, Headset, FileText, Menu, X,
-  ChevronLeft, ChevronRight, ShieldCheck, Package, Megaphone, ClipboardCheck
+  ChevronLeft, ChevronRight, ShieldCheck, Package, Megaphone, ClipboardCheck, RotateCcw
 } from 'lucide-react';
 
 import LogoIcon from './assets/logo.jpg';
@@ -22,6 +22,7 @@ import AdminVendorDetail from './admin/AdminVendorDetail';
 import AdminProducts from './admin/AdminProducts';
 import AdminCampaigns from './admin/AdminCampaigns';
 import AdminApplications from './admin/AdminApplications';
+import AdminReturns from './admin/AdminReturns';
 import AdminMissions from './admin/AdminMissions';
 import AdminFinance from './admin/AdminFinance';
 import AdminLogs from './admin/AdminLogs';
@@ -117,7 +118,7 @@ export default function AdminApp() {
 
   // 根據角色定義左側選單與允許的路由
   const allMenuItems = [
-    { id: 'overview', label: '平台總覽', icon: <LayoutDashboard size={20} />, path: '/admin', roles: ['super_admin', 'finance', 'reviewer', 'catalog'] },
+    { id: 'overview', label: '平台總覽', icon: <LayoutDashboard size={20} />, path: '/admin', roles: ['super_admin', 'finance', 'reviewer', 'catalog', 'support'] },
     { id: 'vendors', label: '廠商管理', icon: <Store size={20} />, path: '/admin/vendors', roles: ['super_admin', 'reviewer'] },
     { id: 'products', label: '商品管理', icon: <Package size={20} />, path: '/admin/products', roles: ['super_admin', 'catalog'] },
     { id: 'campaigns', label: '活動管理', icon: <Megaphone size={20} />, path: '/admin/campaigns', roles: ['super_admin', 'catalog'] },
@@ -127,9 +128,10 @@ export default function AdminApp() {
     { id: 'missions', label: '任務與活動追蹤', icon: <ClipboardList size={20} />, path: '/admin/missions', roles: ['super_admin', 'reviewer'] },
     { id: 'finance', label: '訂單與財務', icon: <CreditCard size={20} />, path: '/admin/finance', roles: ['super_admin', 'finance'] },
     { id: 'taxForms', label: '勞報單審核', icon: <FileText size={20} />, path: '/admin/tax-forms', roles: ['super_admin', 'finance'] },
-    { id: 'support', label: '客服聊天室', icon: <Headset size={20} />, path: '/admin/support', roles: ['super_admin', 'reviewer'] },
-    { id: 'logs', label: '操作紀錄', icon: <History size={20} />, path: '/admin/logs', roles: ['super_admin', 'reviewer', 'finance', 'catalog'] },
-    { id: 'security', label: '登入與安全性', icon: <ShieldCheck size={20} />, path: '/admin/security', roles: ['super_admin', 'reviewer', 'finance', 'catalog'] },
+    { id: 'returns', label: '退貨處理', icon: <RotateCcw size={20} />, path: '/admin/returns', roles: ['super_admin', 'support'] },
+    { id: 'support', label: '客服聊天室', icon: <Headset size={20} />, path: '/admin/support', roles: ['super_admin', 'support'] },
+    { id: 'logs', label: '操作紀錄', icon: <History size={20} />, path: '/admin/logs', roles: ['super_admin', 'reviewer', 'finance', 'catalog', 'support'] },
+    { id: 'security', label: '登入與安全性', icon: <ShieldCheck size={20} />, path: '/admin/security', roles: ['super_admin', 'reviewer', 'finance', 'catalog', 'support'] },
   ];
 
   const allowedMenuItems = allMenuItems.filter(item => item.roles.includes(adminRole));
@@ -280,7 +282,7 @@ export default function AdminApp() {
           <ConfirmProvider>
           <Routes>
             <Route path="/" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'finance', 'reviewer', 'catalog']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'finance', 'reviewer', 'catalog', 'support']} adminRole={adminRole}>
                 <AdminOverview currentRole={adminRole} />
               </ProtectedRoute>
             } />
@@ -360,20 +362,26 @@ export default function AdminApp() {
               </ProtectedRoute>
             } />
 
+            <Route path="/returns" element={
+              <ProtectedRoute allowedRoles={['super_admin', 'support']} adminRole={adminRole}>
+                <AdminReturns />
+              </ProtectedRoute>
+            } />
+
             <Route path="/support" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'support']} adminRole={adminRole}>
                 <AdminSupport />
               </ProtectedRoute>
             } />
 
             <Route path="/logs" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance', 'catalog']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance', 'catalog', 'support']} adminRole={adminRole}>
                 <AdminLogs />
               </ProtectedRoute>
             } />
 
             <Route path="/security" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance', 'catalog']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance', 'catalog', 'support']} adminRole={adminRole}>
                 <AdminSecurity onLogout={handleLogout} />
               </ProtectedRoute>
             } />

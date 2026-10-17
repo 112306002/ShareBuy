@@ -901,10 +901,10 @@ class SupportChatTests(TestCase):
             role="consumer", name="測試消費者", email="support-user@example.com",
             password="x", phone="0900000000",
         )
-        # 平台客服端 API 需要帶審核員（或 super_admin）的 Admin_id
+        # 平台客服端 API 需要帶平台客服（或 super_admin）的 Admin_id
         self.support_admin = Admins.objects.create(
             name="客服", email="support-admin@example.com", password="x",
-            role="reviewer", status="active",
+            role="support", status="active",
         )
 
     # ── 廠商端 ──

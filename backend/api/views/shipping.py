@@ -4,7 +4,7 @@ import time
 import re
 from datetime import datetime, timedelta
 from django.utils import timezone
-from urllib.parse import urlencode, parse_qs, quote_plus
+from urllib.parse import urlencode, parse_qs, parse_qsl, quote_plus
 from urllib.request import Request, urlopen
 
 from api.error_messages import internal_error_message
@@ -85,8 +85,8 @@ def ecpay_store_map(request):
     產生綠界 Stage 超商選店表單。
     """
 
-    callback_url = (
-        "https://g15-backend.onrender.com"
+    # 用目前這台後端的網址，部署到哪個網域都能收到綠界回傳
+    callback_url = request.build_absolute_uri(
         "/api/shipping/ecpay/map/callback/"
     )
 
@@ -209,9 +209,9 @@ def ecpay_store_map_callback(request):
 
     query_string = urlencode(store_data)
 
-    # React 開發環境
+    # 導回前端（FRONTEND_BASE_URL），結果頁再把門市傳回開啟選店的那一頁（結帳頁／廠商設定頁）
     frontend_url = (
-        f"https://g15-frontend.onrender.com/ecpay-store-result"
+        f"{settings.FRONTEND_BASE_URL.rstrip('/')}/ecpay-store-result"
         f"?{query_string}"
     )
 
@@ -852,126 +852,232 @@ def query_ecpay_logistics_order(shipment):
     }
 
 
-def create_ecpay_return_logistics_order(return_request):
+def create_ecpay_return_c2c_order(return_request):
     """
-    建立綠界 7-ELEVEN B2C 逆物流（退貨）訂單，取得退貨編號讓消費者拿去超商 ibon
-    操作寄件。目前只支援商品原訂單是 7-ELEVEN 取貨（CVS/UNIMARTC2C）的情況；
-    家宅宅配的退貨流程還沒有實作，呼叫端要先自行判斷再決定要不要呼叫這個函式。
+    7-ELEVEN 退貨：建一張新的交貨便（C2C）訂單，寄件人是消費者、收件門市是廠商在設定頁
+    選的退貨門市（Vendor.return_store_*）。消費者拿寄貨編號＋驗證碼到任一間 7-ELEVEN 的
+    ibon 寄出，廠商到自己選的門市取件，平台不經手商品。運費由平台的綠界帳號月結，
+    之後從廠商貨款扣除（platform_returns.apply_return_fees）。
 
-    成功時把 ecpay_return_trade_no / ecpay_return_order_no / return_ship_deadline
-    寫回 return_request 並回傳 dict；失敗時拋出 ValueError，呼叫端自行決定
-    要不要讓整個退貨申請流程失敗，或退回人工審核。
+    注意：包裹到店後廠商約有 7 天可以取件，逾期綠界會退回寄件人（消費者）。
+    成功時把綠界訂單編號、物流編號、寄貨編號、驗證碼寫回 return_request；失敗拋出 ValueError。
     """
     order = return_request.order
+    shipment = ShipmentInfo.objects.filter(order=order).first()
+    if not shipment or shipment.logistics_type != "CVS" or shipment.logistics_sub_type != "UNIMARTC2C":
+        raise ValueError("目前僅支援 7-ELEVEN 取貨訂單的超商退貨")
+    if not settings.ECPAY_LOGISTICS_RETURN_REPLY_URL:
+        raise ValueError("退貨物流設定不完整（ECPAY_LOGISTICS_RETURN_REPLY_URL），請聯絡平台管理員")
 
-    try:
-        shipment = ShipmentInfo.objects.get(order=order)
-    except ShipmentInfo.DoesNotExist:
-        raise ValueError("此訂單沒有物流資訊，無法建立退貨編號")
-
-    if shipment.logistics_type != "CVS" or shipment.logistics_sub_type != "UNIMARTC2C":
-        raise ValueError("目前僅支援 7-ELEVEN 取貨訂單的自動退貨流程")
-
-    if not settings.ECPAY_LOGISTICS_REPLY_URL:
-        # 平台端環境變數 ECPAY_LOGISTICS_REPLY_URL 沒設定
-        raise ValueError("退貨物流設定不完整，請聯絡平台管理員")
-
-    # 退貨品項：單品項退貨只算那一項，整張訂單退貨則列出所有品項
     if return_request.order_item:
         order_items = [return_request.order_item]
     else:
         order_items = list(OrderItem.objects.filter(order=order).select_related("product"))
+    vendor_ids = {item.product.vendor_id for item in order_items if item.product}
+    if len(vendor_ids) != 1:
+        raise ValueError("退貨商品必須屬於同一個廠商，才能寄到廠商的退貨門市")
+    vendor = Vendor.objects.filter(vendor_id=next(iter(vendor_ids))).first()
+    if not vendor:
+        raise ValueError("找不到商品所屬廠商")
 
-    goods_names = [
-        sanitize_ecpay_goods_name(item.product.product_name)
-        for item in order_items
-    ]
-    goods_names = [name for name in goods_names if name]
+    receiver_name = (vendor.return_receiver_name or "").strip()
+    receiver_phone = (vendor.return_receiver_phone or "").strip()
+    if not vendor.return_store_id or not receiver_name or not receiver_phone:
+        raise ValueError("廠商尚未設定 7-ELEVEN 退貨門市與取件人，請廠商到設定頁補齊")
+    if not is_valid_ecpay_cvs_receiver_name(receiver_name):
+        raise ValueError("廠商退貨取件人姓名格式不符合規定：中文需 2～5 個字，英文需 4～10 個半形英文字母")
+    if len(receiver_phone) != 10 or not receiver_phone.startswith("09") or not receiver_phone.isdigit():
+        raise ValueError("廠商退貨取件人手機必須為 09 開頭的 10 碼手機號碼")
 
-    if not goods_names:
-        raise ValueError("商品名稱清理後為空，無法建立退貨編號")
+    # 寄件人是消費者（原訂單的收件人）
+    sender_name = ((order.address.recipient_name if order.address else "") or "").strip()
+    sender_phone = ((order.address.phone if order.address else "") or "").strip()
+    if not sender_name or not is_valid_ecpay_cvs_receiver_name(sender_name):
+        raise ValueError("寄件人姓名格式不符合規定：中文需 2～5 個字，英文需 4～10 個半形英文字母")
+    if len(sender_phone) != 10 or not sender_phone.startswith("09") or not sender_phone.isdigit():
+        raise ValueError("寄件人手機必須為 09 開頭的 10 碼手機號碼")
 
-    goods_name = truncate_ecpay_goods_name(",".join(goods_names), 50)
+    goods_names = [sanitize_ecpay_goods_name(item.product.product_name) for item in order_items]
+    goods_name = truncate_ecpay_goods_name(",".join(name for name in goods_names if name), 50) or "退貨商品"
+    goods_amount = int(return_request.requested_amount)
+    if goods_amount <= 0 or goods_amount > 20000:
+        raise ValueError("退貨金額超出綠界交貨便可接受範圍（1~20000）")
 
+    merchant_trade_no = (
+        "RTN" + datetime.now().strftime("%y%m%d%H%M%S") + str(return_request.return_id).replace("-", "")
+    )[:20]
+    params = {
+        "MerchantID": settings.ECPAY_LOGISTICS_MERCHANT_ID,
+        "MerchantTradeNo": merchant_trade_no,
+        "MerchantTradeDate": datetime.now().strftime("%Y/%m/%d %H:%M:%S"),
+        "LogisticsType": "CVS",
+        "LogisticsSubType": "UNIMARTC2C",
+        "GoodsAmount": goods_amount,
+        "CollectionAmount": 0,
+        "IsCollection": "N",
+        "GoodsName": goods_name,
+        "SenderName": sender_name,
+        "SenderCellPhone": sender_phone,
+        "ReceiverName": receiver_name,
+        "ReceiverCellPhone": receiver_phone,
+        "ReceiverStoreID": vendor.return_store_id,
+        "ServerReplyURL": settings.ECPAY_LOGISTICS_RETURN_REPLY_URL,
+        "Remark": f"退貨申請 {return_request.return_id}"[:200],
+    }
+    params["CheckMacValue"] = generate_ecpay_check_mac_value(params)
+
+    request = Request(
+        settings.ECPAY_LOGISTICS_CREATE_URL,
+        data=urlencode(params).encode("utf-8"),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=30) as response:
+            raw_response = response.read().decode("utf-8").strip()
+    except Exception:
+        raise ValueError(internal_error_message("無法連線綠界物流"))
+
+    # 回應格式跟出貨建單一樣："1|AllPayLogisticsID=...&CVSPaymentNo=...&CVSValidationNo=..."
+    if not raw_response.startswith("1|"):
+        raise ValueError(f"綠界建立退貨交貨便失敗：{raw_response}")
+    result = dict(parse_qsl(raw_response.split("|", 1)[1]))
+    logistics_id = result.get("AllPayLogisticsID") or ""
+    payment_no = result.get("CVSPaymentNo") or ""
+    if not logistics_id or not payment_no:
+        raise ValueError(f"綠界退貨交貨便沒有回傳寄貨編號：{raw_response}")
+
+    return_request.ecpay_return_trade_no = merchant_trade_no
+    return_request.ecpay_return_order_no = payment_no
+    return_request.return_logistics_id = logistics_id
+    return_request.return_cvs_validation_no = result.get("CVSValidationNo") or ""
+    return_request.return_ship_deadline = timezone.now() + timedelta(days=7)
+    return_request.return_ship_expired = False
+    return_request.save(update_fields=[
+        "ecpay_return_trade_no", "ecpay_return_order_no", "return_logistics_id",
+        "return_cvs_validation_no", "return_ship_deadline", "return_ship_expired",
+    ])
+    return {
+        "success": True,
+        "ecpay_return_trade_no": merchant_trade_no,
+        "ecpay_return_order_no": payment_no,
+        "return_cvs_validation_no": return_request.return_cvs_validation_no,
+        "return_store_name": vendor.return_store_name,
+        "return_ship_deadline": return_request.return_ship_deadline,
+    }
+
+
+# ==============================================================================
+# 黑貓宅配逆物流：退貨直接寄回廠商倉庫（平台不經手商品）
+#
+# Source: web_fetch https://developers.ecpay.com.tw/22512/ 2026-10-18（宅配逆物流 ReturnHome）
+# - 帶原訂單的 AllPayLogisticsID，綠界會自動把原本的寄件／收件人反過來；
+#   我們再把收件人改成廠商倉庫（Vendor.sender_*），貨就會直接送到廠商。
+# - 成功回應是純文字 "1|OK"，其他回應都視為失敗；不會回傳新的物流編號。
+# - 只支援黑貓（TCAT），中華郵政沒有逆物流。
+# 測試環境可以呼叫，但上線前仍要用正式帳號實際建一張確認。
+# ==============================================================================
+
+def create_ecpay_return_home_order(return_request):
+    order = return_request.order
+    shipment = ShipmentInfo.objects.filter(order=order).first()
+    if not shipment or shipment.logistics_type != "HOME":
+        raise ValueError("此訂單不是宅配訂單，無法建立宅配退貨")
+    if not shipment.ecpay_logistics_id:
+        raise ValueError("原訂單沒有綠界物流編號（可能還沒出貨），無法建立宅配退貨")
+    if not settings.ECPAY_LOGISTICS_RETURN_REPLY_URL:
+        raise ValueError("退貨物流設定不完整（ECPAY_LOGISTICS_RETURN_REPLY_URL），請聯絡平台管理員")
+
+    if return_request.order_item:
+        order_items = [return_request.order_item]
+    else:
+        order_items = list(OrderItem.objects.filter(order=order).select_related("product"))
+    vendor_ids = {item.product.vendor_id for item in order_items if item.product}
+    if len(vendor_ids) != 1:
+        raise ValueError("退貨商品必須屬於同一個廠商，才能寄回廠商倉庫")
+    vendor = Vendor.objects.filter(vendor_id=next(iter(vendor_ids))).first()
+    if not vendor:
+        raise ValueError("找不到商品所屬廠商")
+
+    warehouse_address = f"{vendor.sender_city or ''}{vendor.sender_district or ''}{vendor.sender_address or ''}"
+    receiver_name = (vendor.sender_name or vendor.contact_name or "")[:10]
+    receiver_phone = vendor.sender_phone or ""
+    if not (receiver_name and receiver_phone and vendor.sender_postal_code and 6 < len(warehouse_address) < 60):
+        raise ValueError("廠商尚未設定完整的退貨倉庫（寄件人姓名、電話、郵遞區號與地址），請廠商到設定頁補齊")
+
+    goods_names = [sanitize_ecpay_goods_name(item.product.product_name) for item in order_items]
+    goods_name = truncate_ecpay_goods_name(",".join(name for name in goods_names if name), 50) or "退貨商品"
     goods_amount = int(return_request.requested_amount)
     if goods_amount <= 0 or goods_amount > 20000:
         raise ValueError("退貨金額超出綠界逆物流可接受範圍（1~20000）")
 
-    merchant_trade_no = (
-        "RTN" + datetime.now().strftime("%y%m%d%H%M%S") + str(return_request.return_id)[:8]
-    )[:20]
-
-    # 逆物流的「寄件人」是原本的收件人（消費者本人要去超商寄退貨包裹），
-    # 「收件人」則是廠商——但綠界這支 API 不需要收件人資訊，貨物流向由
-    # 廠商後台在綠界系統上設定的退貨門市決定，這裡只需要消費者的寄件資訊。
-    sender_name = (order.address.recipient_name if order.address else "") or ""
-    sender_phone = (order.address.phone if order.address else "") or ""
-
-    if not sender_name or not is_valid_ecpay_cvs_receiver_name(sender_name):
-        raise ValueError(
-            "寄件人姓名格式不符合規定：中文需 2～5 個字，英文需 4～10 個半形英文字母"
-        )
-
-    if not sender_phone or not sender_phone.startswith("09") or not sender_phone.isdigit():
-        raise ValueError("寄件人手機必須為 09 開頭的 10 碼手機號碼")
-
     params = {
         "MerchantID": settings.ECPAY_LOGISTICS_MERCHANT_ID,
-        "MerchantTradeNo": merchant_trade_no,
-        "ServerReplyURL": settings.ECPAY_LOGISTICS_REPLY_URL,
-        "GoodsName": goods_name,
+        "AllPayLogisticsID": shipment.ecpay_logistics_id,
+        "LogisticsSubType": "TCAT",
+        "ServerReplyURL": settings.ECPAY_LOGISTICS_RETURN_REPLY_URL,
+        "ReceiverName": receiver_name,
+        "ReceiverPhone": receiver_phone,
+        "ReceiverZipCode": vendor.sender_postal_code,
+        "ReceiverAddress": warehouse_address,
+        "ReceiverEmail": vendor.email,
         "GoodsAmount": goods_amount,
-        "CollectionAmount": 0,
-        "ServiceType": "4",
-        "SenderName": sender_name,
-        "SenderPhone": sender_phone,
+        "GoodsName": goods_name,
+        "Temperature": "0001",
+        "Specification": "0001",
+        "ScheduledPickupTime": "4",
+        "ScheduledDeliveryTime": "4",
         "Remark": f"退貨申請 {return_request.return_id}",
         "PlatformID": "",
     }
-
     params["CheckMacValue"] = generate_ecpay_check_mac_value(params)
 
-    encoded_data = urlencode(params).encode("utf-8")
-
     request = Request(
-        settings.ECPAY_LOGISTICS_RETURN_CREATE_URL,
-        data=encoded_data,
+        settings.ECPAY_LOGISTICS_RETURN_HOME_URL,
+        data=urlencode(params).encode("utf-8"),
         headers={"Content-Type": "application/x-www-form-urlencoded"},
         method="POST",
     )
-
     try:
         with urlopen(request, timeout=30) as response:
-            raw_response = response.read().decode("utf-8")
+            raw_response = response.read().decode("utf-8").strip()
     except Exception:
-        raise ValueError(internal_error_message("無法連線綠界逆物流"))
+        raise ValueError(internal_error_message("無法連線綠界宅配逆物流"))
 
-    # 逆物流回應格式（不是 1| 開頭）：
-    # 成功：RtnMerchantTradeNo|RtnOrderNo（第一段有值）
-    # 失敗：|ErrorMessage（第一段是空字串，第二段是錯誤訊息）
-    parts = raw_response.split("|")
-    if len(parts) < 2 or not parts[0]:
-        error_message = parts[1] if len(parts) >= 2 else raw_response
-        raise ValueError(f"綠界建立退貨編號失敗：{error_message}")
+    if not raw_response.startswith("1|"):
+        raise ValueError(f"綠界建立宅配退貨失敗：{raw_response}")
 
-    return_trade_no = parts[0]
-    return_order_no = parts[1]
-
-    now = timezone.now()
-    return_request.ecpay_return_trade_no = return_trade_no
-    return_request.ecpay_return_order_no = return_order_no
-    return_request.return_ship_deadline = now + timedelta(days=7)
+    return_request.return_ship_deadline = timezone.now() + timedelta(days=7)
     return_request.return_ship_expired = False
-    return_request.save(update_fields=[
-        "ecpay_return_trade_no",
-        "ecpay_return_order_no",
-        "return_ship_deadline",
-        "return_ship_expired",
-    ])
+    return_request.save(update_fields=["return_ship_deadline", "return_ship_expired"])
+    return {"success": True, "message": "已預約黑貓到府收件，退貨會直接寄回廠商"}
 
-    return {
-        "success": True,
-        "ecpay_return_trade_no": return_trade_no,
-        "ecpay_return_order_no": return_order_no,
-        "return_ship_deadline": return_request.return_ship_deadline,
-    }
+
+@csrf_exempt
+def ecpay_return_logistics_status_callback(request):
+    """
+    退貨（逆物流）狀態通知。跟出貨的 ecpay_logistics_status_callback 分開，避免退貨通知
+    （可能帶著原訂單的物流編號）把原訂單的出貨狀態改掉。
+    收到通知代表消費者已經寄出，把還在「已同意」的退貨改成「商品退回中」。
+    """
+    if request.method != "POST":
+        return HttpResponse("Method not allowed", status=405)
+    received = request.POST.dict()
+    received_check_mac = received.pop("CheckMacValue", "")
+    if not received_check_mac or received_check_mac.upper() != generate_ecpay_check_mac_value(received).upper():
+        return HttpResponse("0|CheckMacValue Error", status=400)
+
+    # 7-ELEVEN 退貨是新開的交貨便，用它自己的物流編號對應；
+    # 宅配逆物流沿用原訂單的物流編號，用原訂單對應
+    logistics_id = received.get("AllPayLogisticsID")
+    trade_no = received.get("MerchantTradeNo") or received.get("RtnMerchantTradeNo")
+    returns = ReturnRequest.objects.filter(status="approved")
+    if logistics_id and returns.filter(return_logistics_id=logistics_id).exists():
+        returns = returns.filter(return_logistics_id=logistics_id)
+    elif trade_no and returns.filter(ecpay_return_trade_no=trade_no).exists():
+        returns = returns.filter(ecpay_return_trade_no=trade_no)
+    else:
+        shipment = ShipmentInfo.objects.filter(ecpay_logistics_id=logistics_id).first() if logistics_id else None
+        returns = returns.filter(order=shipment.order, return_method="home") if shipment else returns.none()
+    returns.update(status="returning")
+    return HttpResponse("1|OK")
