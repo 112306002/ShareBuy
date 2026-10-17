@@ -76,12 +76,19 @@ class ReviewerReadApiRoleTest(TestCase):
     def test_review_only_apis(self):
         v = self.views
         for view in (v.admin_vendor_detail, v.koc_get_pending_list, v.koc_get_list, v.koc_get_detail,
-                     v.get_consumers, v.get_consumer_orders, v.get_all_missions, v.get_earnings_tracking,
-                     self.support.admin_support_get_rooms):
+                     v.get_consumers, v.get_consumer_orders, v.get_all_missions, v.get_earnings_tracking):
             for admin in (self.finance, self.catalog):
                 self.assertEqual(self._get(view, admin).status_code, 403, view.__name__)
             self.assertEqual(self._get(view).status_code, 400, view.__name__)  # 沒帶 Admin_id
             self.assertNotEqual(self._get(view, self.reviewer).status_code, 403, view.__name__)
+
+    def test_support_chat_is_for_support_role(self):
+        support_admin = Admins.objects.create(
+            name='客服', email='support@roles.test', password='x', role='support', status='active')
+        for admin in (self.reviewer, self.finance, self.catalog):
+            self.assertEqual(self._get(self.support.admin_support_get_rooms, admin).status_code, 403)
+        res = self._get(self.support.admin_support_get_rooms, support_admin, participant_type='vendor')
+        self.assertEqual(res.status_code, 200)
 
     def test_vendor_list_allows_catalog(self):
         self.assertEqual(self._get(self.views.admin_vendor_list, self.catalog).status_code, 200)
@@ -140,7 +147,6 @@ class ReviewDashboardTest(TestCase):
             'pending_kocs': 1,
             'pending_applications': 1,
             'overdue_missions': 1,
-            'unread_support': 1,
         })
         self.assertEqual(res.data['pending_vendors'][0]['name'], '待審廠商')
         self.assertEqual(res.data['pending_applications'][0]['vendor_id'], 'V00010')

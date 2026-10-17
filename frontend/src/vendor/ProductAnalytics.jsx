@@ -18,7 +18,6 @@ import {
   ShoppingBag,
   Package,
   Ticket,
-  Wallet,
   Search,
   Loader2,
   RefreshCw,
@@ -343,13 +342,7 @@ export default function ProductAnalytics() {
 
             couponOrders,
 
-            couponRate,
-
-            totalCommission:
-              Number(
-                product.total_commission ||
-                0
-              )
+            couponRate
           }
         })
       )
@@ -409,17 +402,12 @@ export default function ProductAnalytics() {
 
           couponOrders:
             result.couponOrders +
-            product.couponOrders,
-
-          totalCommission:
-            result.totalCommission +
-            product.totalCommission
+            product.couponOrders
         }),
         {
           totalSales: 0,
           quantitySold: 0,
-          couponOrders: 0,
-          totalCommission: 0
+          couponOrders: 0
         }
       )
     }, [filteredProducts])
@@ -651,7 +639,7 @@ export default function ProductAnalytics() {
 
 
       {/* KPI */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
         <StatCard
           label="淨銷售額"
           value={formatCurrency(
@@ -675,15 +663,6 @@ export default function ProductAnalytics() {
           sub="使用推廣碼的商品訂單"
           icon={Ticket}
           onDetail={() => setFunnelOpen(true)}
-        />
-
-        <StatCard
-          label="累積分潤"
-          value={formatCurrency(
-            totals.totalCommission
-          )}
-          sub="這段期間優惠碼訂單的 KOC 分潤"
-          icon={Wallet}
         />
       </div>
 
@@ -836,8 +815,7 @@ export default function ProductAnalytics() {
                   '訂單數',
                   '淨銷售額',
                   '優惠碼訂單',
-                  '優惠碼占比',
-                  '累積分潤'
+                  '優惠碼占比'
                 ].map(header => (
                   <th
                     key={header}
@@ -854,7 +832,7 @@ export default function ProductAnalytics() {
               {loading ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={6}
                     className="py-20 text-center"
                   >
                     <Loader2
@@ -871,7 +849,7 @@ export default function ProductAnalytics() {
                 0 ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={6}
                     className="py-20 text-center text-[11px] sm:text-sm font-bold text-muted"
                   >
                     目前沒有符合條件的商品成效資料
@@ -938,12 +916,6 @@ export default function ProductAnalytics() {
                             product.couponRate
                           }
                         />
-                      </td>
-
-                      <td className="p-4 sm:p-5 text-xs sm:text-sm font-black text-ink whitespace-nowrap">
-                        {formatCurrency(
-                          product.totalCommission
-                        )}
                       </td>
                     </tr>
                   ))

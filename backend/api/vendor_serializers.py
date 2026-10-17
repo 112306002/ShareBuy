@@ -53,10 +53,30 @@ class VendorProfileUpdateSerializer(serializers.ModelSerializer):
             "sender_district",
             "sender_address",
 
+            # 7-ELEVEN 退貨收件門市與取件人
+            "return_store_id",
+            "return_store_name",
+            "return_store_address",
+            "return_receiver_name",
+            "return_receiver_phone",
+
             "bank_code",
             "bank_account",
             "bank_account_name",
         ]
+
+    def validate_return_receiver_name(self, value):
+        from .views.shipping import is_valid_ecpay_cvs_receiver_name
+        value = (value or "").strip()
+        if value and not is_valid_ecpay_cvs_receiver_name(value):
+            raise serializers.ValidationError("退貨取件人姓名：中文需 2～5 個字，英文需 4～10 個半形英文字母")
+        return value
+
+    def validate_return_receiver_phone(self, value):
+        value = (value or "").strip()
+        if value and not (len(value) == 10 and value.startswith("09") and value.isdigit()):
+            raise serializers.ValidationError("退貨取件人手機必須為 09 開頭的 10 碼手機號碼")
+        return value
 
     def update(self, instance, validated_data):
         validated_data.pop("vendor_id", None)

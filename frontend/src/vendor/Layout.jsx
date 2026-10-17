@@ -6,7 +6,7 @@ import { ConfirmProvider } from './components/ui/ConfirmDialog';
 
 const titles = {
   '/vendor': { en: 'Overview', title: '總覽', sub: '歡迎回來，查看您的 KOC 行銷成效' },
-  '/vendor/finance': { en: 'Finance', title: '金流管理', sub: '查看金流明細與申請撥款' },
+  '/vendor/finance': { en: 'Finance', title: '金流管理', sub: '查看每月貨款月結與成本價明細' },
   '/vendor/campaigns': { en: 'Campaigns', title: '合作活動管理', sub: '建立與管理 KOC 行銷活動' },
   '/vendor/products': { en: 'Products', title: '商品管理', sub: '管理上架商品、設定 KOC 優惠及庫存' },
   '/vendor/koc': { en: 'KOC Partners', title: 'KOC 合作管理', sub: '追蹤 KOC 推廣成效與優惠碼使用情況' },

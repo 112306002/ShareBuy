@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  AlarmClock, ArrowRight, ClipboardCheck, Headset, Loader2, RefreshCw, Store, UserCheck,
+  AlarmClock, ArrowRight, ClipboardCheck, Loader2, RefreshCw, Store, UserCheck,
 } from 'lucide-react'
 import { getReviewDashboard } from '../api/platform'
 import { getErrorMessage } from '../errorMessage'
@@ -111,14 +111,6 @@ export default function ReviewDesk() {
         path: '/admin/missions',
       })),
     },
-    {
-      key: 'unread_support',
-      title: '客服未讀訊息',
-      hint: '廠商與消費者傳來、還沒讀的訊息',
-      icon: Headset,
-      path: '/admin/support',
-      rows: [],
-    },
   ]
 
   const totalPending = sections.reduce((sum, section) => sum + (counts[section.key] || 0), 0)
@@ -150,7 +142,7 @@ export default function ReviewDesk() {
       {error ? (
         <p className="py-8 text-center text-xs font-bold text-red-600">{error}</p>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 sm:gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
           {sections.map(section => {
             const Icon = section.icon
             const count = counts[section.key] || 0

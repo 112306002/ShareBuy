@@ -10,7 +10,6 @@ import {
   Ticket,
   Users,
   ShoppingBag,
-  Wallet,
   Loader2,
   Power,
   PowerOff
@@ -319,20 +318,6 @@ function CouponDetailModal({
               label="使用次數"
               value={coupon.usageCount}
             />
-
-            <SummaryCard
-              compact
-              icon={Wallet}
-              label="KOC 分潤方式"
-              value={coupon.commissionLabel || `${coupon.kocCommissionRate}%`}
-            />
-
-            <SummaryCard
-              compact
-              icon={Wallet}
-              label="累積分潤"
-              value={formatCurrency(coupon.totalCommission)}
-            />
           </div>
 
           <div className="bg-mist border border-edge rounded-xl px-4 py-3 text-[10px] sm:text-xs font-bold text-muted leading-relaxed">
@@ -426,11 +411,8 @@ export default function KocManagement() {
             promotionCode: coupon.promotion_code,
             discountType: coupon.discount_type || 'percentage',
             discountValue: Number(coupon.discount_value || 0),
-            kocCommissionRate: Number(coupon.koc_commission_rate || 0),
-            commissionLabel: coupon.commission_label || '',
             status: coupon.status,
             usageCount: Number(coupon.usage_count || 0),
-            totalCommission: Number(coupon.total_commission || 0),
             kocMissionId: coupon.kocmission_id,
             kocId: coupon.koc_id,
             stage: coupon.stage,
@@ -468,14 +450,12 @@ export default function KocManagement() {
           name: kocId,
           coupons: [],
           totalUsage: 0,
-          totalCommission: 0,
           activeCouponCount: 0
         }
       }
 
       groupMap[kocId].coupons.push(coupon)
       groupMap[kocId].totalUsage += coupon.usageCount
-      groupMap[kocId].totalCommission += coupon.totalCommission
 
       if (coupon.status === 'active') {
         groupMap[kocId].activeCouponCount += 1
@@ -503,11 +483,7 @@ export default function KocManagement() {
     () => ({
       kocs: groupedKocs.length,
       coupons: coupons.length,
-      usage: coupons.reduce((sum, coupon) => sum + coupon.usageCount, 0),
-      commission: coupons.reduce(
-        (sum, coupon) => sum + coupon.totalCommission,
-        0
-      )
+      usage: coupons.reduce((sum, coupon) => sum + coupon.usageCount, 0)
     }),
     [coupons, groupedKocs]
   )
@@ -604,15 +580,10 @@ export default function KocManagement() {
     <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-300 p-4 sm:p-0">
       
       {/* 頂部數據卡片 */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
         <SummaryCard icon={Users} label="KOC 數量" value={totals.kocs} />
         <SummaryCard icon={Ticket} label="優惠碼數量" value={totals.coupons} />
         <SummaryCard icon={ShoppingBag} label="使用次數" value={totals.usage} />
-        <SummaryCard
-          icon={Wallet}
-          label="累積分潤"
-          value={formatCurrency(totals.commission)}
-        />
       </div>
 
       {/* 搜尋與過濾列 */}
@@ -668,7 +639,6 @@ export default function KocManagement() {
                   '參與任務',
                   '優惠碼',
                   '總使用次數',
-                  '累積分潤',
                   '推廣狀態',
                   ''
                 ].map(header => (
@@ -725,10 +695,6 @@ export default function KocManagement() {
 
                         <td className="p-4 sm:p-5 text-sm font-black text-ink">
                           {koc.totalUsage}
-                        </td>
-
-                        <td className="p-4 sm:p-5 text-sm font-black text-brand">
-                          {formatCurrency(koc.totalCommission)}
                         </td>
 
                         <td className="p-4 sm:p-5">
@@ -796,10 +762,6 @@ export default function KocManagement() {
                               {coupon.usageCount}
                             </td>
 
-                            <td className="p-3 sm:p-4 text-xs sm:text-sm font-black text-brand">
-                              {formatCurrency(coupon.totalCommission)}
-                            </td>
-
                             <td className="p-3 sm:p-4">
                               <CouponBadge status={coupon.status} />
                             </td>
@@ -821,7 +783,7 @@ export default function KocManagement() {
               ) : (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={6}
                     className="py-20 text-center text-xs sm:text-sm font-bold text-muted"
                   >
                     目前沒有符合條件的 KOC 或優惠碼資料

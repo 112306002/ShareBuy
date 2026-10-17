@@ -174,6 +174,6 @@ def _summarize(stats):
 
 
 def vendor_view(row):
-    """廠商端只看銷售成效：拿掉平台的成本、毛利與 ROAS。"""
-    hidden = {"cost", "cost_complete", "gross_profit", "roas", "vendor_id", "vendor_name"}
+    """廠商端只看銷售成效：拿掉 KOC 分潤與平台的成本、毛利、ROAS。"""
+    hidden = {"commission", "cost", "cost_complete", "gross_profit", "roas", "vendor_id", "vendor_name"}
     return {key: value for key, value in row.items() if key not in hidden}

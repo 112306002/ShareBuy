@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { getVendorProfile, updateVendorProfile } from '../api/vendor'
+import { API_BASE_URL } from '../config'
 import { useNavigate } from 'react-router-dom'
 import {
   LogOut,
@@ -9,6 +10,7 @@ import {
   Landmark,
   AlertCircle,
   CheckCircle2,
+  Store,
 } from 'lucide-react'
 import { cn } from './lib/utils'
 import SecuritySettings from './SecuritySettings'
@@ -113,10 +115,17 @@ export default function Settings() {
     sender_district: '',
     sender_address: '',
 
+    return_store_id: '',
+    return_store_name: '',
+    return_store_address: '',
+    return_receiver_name: '',
+    return_receiver_phone: '',
+
     bank_code: '',
     bank_account: '',
     bank_account_name: '',
   })
+  const storeWindowRef = useRef(null)
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -167,6 +176,12 @@ export default function Settings() {
           sender_district: senderDistrict,
           sender_address: vendor.sender_address || '',
 
+          return_store_id: vendor.return_store_id || '',
+          return_store_name: vendor.return_store_name || '',
+          return_store_address: vendor.return_store_address || '',
+          return_receiver_name: vendor.return_receiver_name || '',
+          return_receiver_phone: vendor.return_receiver_phone || '',
+
           bank_code: vendor.bank_code || '',
           bank_account: vendor.bank_account || '',
           bank_account_name:
@@ -185,6 +200,70 @@ export default function Settings() {
 
     loadProfile()
   }, [vendorId])
+
+
+  // 綠界選店結果：跟結帳頁一樣由 /ecpay-store-result 透過 postMessage／localStorage 傳回來
+  useEffect(() => {
+    const applyStore = store => {
+      if (!store?.store_id) return
+      setProfile(previous => ({
+        ...previous,
+        return_store_id: store.store_id,
+        return_store_name: store.store_name || '',
+        return_store_address: store.store_address || '',
+      }))
+      storeWindowRef.current = null
+    }
+    const readSelectedStore = () => {
+      if (!storeWindowRef.current) return
+      try {
+        const raw = localStorage.getItem('ecpaySelectedStore')
+        if (raw) applyStore(JSON.parse(raw))
+      } catch {
+        // ignore
+      }
+    }
+    const handleMessage = event => {
+      if (event.origin !== window.location.origin) return
+      if (event.data?.type !== 'ECPAY_STORE_SELECTED') return
+      if (storeWindowRef.current) applyStore(event.data.store)
+    }
+    const handleStorage = event => {
+      if (event.key === 'ecpaySelectedStoreUpdatedAt') readSelectedStore()
+    }
+    window.addEventListener('message', handleMessage)
+    window.addEventListener('storage', handleStorage)
+    window.addEventListener('focus', readSelectedStore)
+    return () => {
+      window.removeEventListener('message', handleMessage)
+      window.removeEventListener('storage', handleStorage)
+      window.removeEventListener('focus', readSelectedStore)
+    }
+  }, [])
+
+
+  const handleSelectReturnStore = () => {
+    try {
+      localStorage.removeItem('ecpaySelectedStore')
+      localStorage.removeItem('ecpaySelectedStoreUpdatedAt')
+    } catch {
+      // ignore
+    }
+    const width = 700
+    const height = 700
+    const left = window.screenX + (window.outerWidth - width) / 2
+    const top = window.screenY + (window.outerHeight - height) / 2
+    const popup = window.open(
+      `${API_BASE_URL}/api/shipping/ecpay/map/`,
+      'ecpayStoreMap',
+      `width=${width},height=${height},left=${left},top=${top},scrollbars=yes,resizable=yes`
+    )
+    if (!popup) {
+      alert('瀏覽器阻擋了彈出視窗，請允許彈出視窗後再試一次。')
+      return
+    }
+    storeWindowRef.current = popup
+  }
 
 
   const handleLogout = () => {
@@ -255,6 +334,22 @@ export default function Settings() {
         return
       }
 
+      const returnReceiverPhone =
+        profile.return_receiver_phone.replace(/\D/g, '')
+
+      if (
+        returnReceiverPhone &&
+        (
+          returnReceiverPhone.length !== 10 ||
+          !returnReceiverPhone.startsWith('09')
+        )
+      ) {
+        setError(
+          '退貨取件人手機需為 09 開頭的 10 碼手機號碼'
+        )
+        return
+      }
+
       if (
         profile.bank_account &&
         !profile.bank_code
@@ -303,6 +398,13 @@ export default function Settings() {
 
         sender_address:
           profile.sender_address.trim(),
+
+        return_store_id: profile.return_store_id,
+        return_store_name: profile.return_store_name,
+        return_store_address: profile.return_store_address,
+        return_receiver_name:
+          profile.return_receiver_name.trim(),
+        return_receiver_phone: returnReceiverPhone,
 
         bank_code:
           profile.bank_code.trim(),
@@ -606,6 +708,111 @@ export default function Settings() {
                 </Button>
               </div>
 
+            </>
+          )}
+
+        </Card>
+
+
+        {/* ======================================================
+            7-ELEVEN 退貨收件門市
+        ====================================================== */}
+
+        <Card className="space-y-6 sm:space-y-8">
+
+          <div className="flex flex-col gap-1 border-b border-edge/60 pb-3 sm:pb-4">
+            <h2 className="text-base sm:text-lg font-bold text-ink flex items-center gap-2">
+              <Store
+                size={18}
+                className="sm:w-5 sm:h-5 text-[#2F8F4E]"
+              />
+              7-ELEVEN 退貨收件門市
+            </h2>
+
+            <p className="text-[10px] sm:text-xs font-bold text-muted ml-6 sm:ml-7">
+              7-ELEVEN 取貨的訂單退貨時，消費者會用交貨便直接寄到這間門市，由您到店取件
+            </p>
+          </div>
+
+          {loading ? (
+            <div className="py-8 flex justify-center">
+              <div className="w-6 h-6 border-2 border-[#2F8F4E] border-t-transparent rounded-full animate-spin" />
+            </div>
+          ) : (
+            <>
+              <div className="rounded-2xl border border-edge bg-mist p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+                <div className="flex-1 min-w-0">
+                  {profile.return_store_id ? (
+                    <>
+                      <p className="text-sm font-bold text-ink">
+                        {profile.return_store_name || '7-ELEVEN'}
+                        <span className="ml-2 text-xs font-medium text-muted">
+                          門市代號 {profile.return_store_id}
+                        </span>
+                      </p>
+                      <p className="mt-1 text-xs text-muted break-words">
+                        {profile.return_store_address}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-sm font-bold text-muted">
+                      尚未選擇退貨門市
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSelectReturnStore}
+                  className="shrink-0 rounded-xl border border-edge bg-white px-4 py-2.5 text-xs sm:text-sm font-bold text-ink hover:border-brand hover:text-brand transition-colors"
+                >
+                  {profile.return_store_id ? '更換門市' : '選擇門市'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+                <Input
+                  label="取件人姓名"
+                  name="return_receiver_name"
+                  value={profile.return_receiver_name}
+                  onChange={handleProfileChange}
+                  placeholder="中文 2～5 字或英文 4～10 字母"
+                />
+
+                <Input
+                  label="取件人手機"
+                  name="return_receiver_phone"
+                  value={profile.return_receiver_phone}
+                  onChange={event =>
+                    setProfile(previous => ({
+                      ...previous,
+                      return_receiver_phone:
+                        event.target.value
+                          .replace(/\D/g, '')
+                          .slice(0, 10),
+                    }))
+                  }
+                  inputMode="numeric"
+                  placeholder="09xxxxxxxx"
+                />
+              </div>
+
+              <div className="rounded-xl sm:rounded-2xl bg-cream px-4 sm:px-5 py-3 sm:py-4 text-[11px] sm:text-xs font-medium text-muted leading-relaxed">
+                取件時要出示和取件人姓名相同的證件。包裹到店後約 7 天內要取件，逾期會退回給消費者。
+                退貨運費由平台先付，之後從貨款扣除。
+              </div>
+
+              <div className="pt-2 sm:pt-4 flex justify-end">
+                <Button
+                  variant="brand"
+                  onClick={handleSaveProfile}
+                  disabled={saving}
+                  className="w-full sm:w-auto"
+                >
+                  {saving
+                    ? '儲存中...'
+                    : '儲存退貨門市'}
+                </Button>
+              </div>
             </>
           )}
 

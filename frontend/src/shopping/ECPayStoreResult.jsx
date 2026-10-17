@@ -87,7 +87,7 @@ export default function ECPayStoreResult() {
         </h2>
 
         <p className="text-sm text-muted">
-          正在返回結帳頁...
+          正在返回原頁面...
         </p>
       </div>
     </div>

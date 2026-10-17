@@ -231,20 +231,10 @@ export const getVendorReturns = (
   })
 }
 
-export const reviewVendorReturn = (data) => {
-  return api.post('/vendor/return/review', data)
-}
-
+// 退貨由平台處理：廠商只要確認收到宅配寄回的退貨並回報商品狀況
+// data: { vendor_id, return_id, condition: 'ok' | 'problem', note }
 export const confirmVendorReturnReceived = (data) => {
   return api.post('/vendor/return/confirmReceived', data)
-}
-
-export const processVendorReturnRefund = (data) => {
-  return api.post('/vendor/return/processRefund', data)
-}
-
-export const raiseVendorReturnDispute = (data) => {
-  return api.post('/vendor/return/raiseDispute', data)
 }
 
 export const uploadVendorImage = (formData) => {
@@ -256,12 +246,8 @@ export const uploadVendorImage = (formData) => {
 }
 
 // ======================================================
-// 發票 / 優惠碼
+// 優惠碼
 // ======================================================
-
-export const uploadVendorInvoice = (data) => {
-  return api.post('/vendor/order/uploadInvoice', data)
-}
 
 export const getVendorCouponUsage = (
   vendorId,

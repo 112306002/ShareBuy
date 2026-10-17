@@ -390,7 +390,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         return Math.floor(product.stock / quantity)
       }))
 
-  // 新建立的商品／組合要一併填收貨成本價（平台端才有，廠商端看不到）
+  // 新建立的商品／組合要一併填收貨成本價（由平台設定；廠商端只能看、不能改）
   const newProductCostError = (() => {
     if (form.prodCostPrice === '') return '請填寫收貨成本價'
     const cost = Number(form.prodCostPrice)

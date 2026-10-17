@@ -219,11 +219,6 @@ export default function Overview() {
             data.total_coupon_usage || 0
           ),
 
-        totalCommission:
-          Number(
-            data.total_commission || 0
-          ),
-
         // KOC 合作成效
         kocGmv:
           Number(
@@ -238,11 +233,6 @@ export default function Overview() {
         kocOrderCount:
           Number(
             data.koc_performance?.order_count || 0
-          ),
-
-        kocCommission:
-          Number(
-            data.koc_performance?.commission || 0
           ),
 
         campaignBreakdown:
@@ -395,8 +385,8 @@ export default function Overview() {
 
         <div className="col-span-2 lg:col-span-1">
           <StatCard
-            label="KOC 分潤（平台負擔）"
-            value={formatCurrency(analytics?.kocCommission || 0)}
+            label="KOC 帶來訂單數"
+            value={(analytics?.kocOrderCount || 0).toLocaleString()}
             icon={TrendingUp}
           />
         </div>
@@ -411,7 +401,7 @@ export default function Overview() {
           </h2>
 
           <p className="text-[10px] sm:text-xs text-muted mt-1">
-            各活動透過 KOC 優惠碼帶來的銷售；KOC 分潤全部由平台負擔
+            各活動透過 KOC 優惠碼帶來的銷售
           </p>
         </div>
 
@@ -426,8 +416,7 @@ export default function Overview() {
                 <tr className="text-left text-[10px] sm:text-xs font-bold text-muted bg-brand-softer">
                   <th className="py-2.5 px-4 sm:px-2 rounded-l-lg">活動</th>
                   <th className="py-2.5 px-2 text-right">GMV</th>
-                  <th className="py-2.5 px-2 text-right">淨營業額</th>
-                  <th className="py-2.5 px-4 sm:px-2 text-right rounded-r-lg">KOC 分潤</th>
+                  <th className="py-2.5 px-4 sm:px-2 text-right rounded-r-lg">淨營業額</th>
                 </tr>
               </thead>
 
@@ -446,11 +435,8 @@ export default function Overview() {
                     <td className="py-3 px-2 text-right text-ink">
                       {formatCurrency(row.gmv)}
                     </td>
-                    <td className="py-3 px-2 text-right font-bold text-ink">
+                    <td className="py-3 px-4 sm:px-2 text-right font-bold text-ink">
                       {formatCurrency(row.net_sales)}
-                    </td>
-                    <td className="py-3 px-4 sm:px-2 text-right font-bold text-gold">
-                      {formatCurrency(row.commission)}
                     </td>
                   </tr>
                 ))}
@@ -573,17 +559,17 @@ export default function Overview() {
               </div>
 
               <div className="text-[11px] sm:text-xs text-muted mt-1">
-                加總所有 KOC 優惠碼的累計使用次數（訂單完成並產生分潤時才計入）
+                加總所有 KOC 優惠碼的累計使用次數（訂單完成時才計入）
               </div>
             </div>
 
             <div className="bg-mist border border-edge rounded-xl p-3 sm:p-4">
               <div className="font-bold text-ink">
-                KOC 分潤（平台負擔）
+                KOC 帶來訂單數
               </div>
 
               <div className="text-[11px] sm:text-xs text-muted mt-1">
-                平台付給 KOC 的分潤合計，已排除退貨後被收回的部分；這筆費用由平台負擔，您不用另外支付。
+                透過 KOC 優惠碼成立、且已付款的訂單數（含之後退貨的訂單）
               </div>
             </div>
           </div>
