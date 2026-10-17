@@ -117,26 +117,41 @@ export default function AdminApp() {
   // 舊的登入沒有存 admin_name，退回用信箱 @ 前面那段
   const displayName = adminName || adminEmail.split('@')[0];
 
-  // 根據角色定義左側選單與允許的路由
+  // 根據角色定義左側選單與允許的路由。
+  // group 是側邊欄的分組：看得到三組以上功能的人（實際上只有 super_admin）才顯示組名，
+  // 其他角色選單本來就短（財務會跨訂單客服、財務兩組，但只有幾項），不加組名；
+  // 'system' 是每個角色都有的操作紀錄、安全性，用分隔線放在最下面；沒有 group 的放最上面。
   const allMenuItems = [
     { id: 'overview', label: '平台總覽', icon: <LayoutDashboard size={20} />, path: '/admin', roles: ['super_admin', 'finance', 'reviewer', 'catalog', 'support'] },
-    { id: 'vendors', label: '廠商管理', icon: <Store size={20} />, path: '/admin/vendors', roles: ['super_admin', 'reviewer'] },
-    { id: 'products', label: '商品管理', icon: <Package size={20} />, path: '/admin/products', roles: ['super_admin', 'catalog'] },
-    { id: 'campaigns', label: '活動管理', icon: <Megaphone size={20} />, path: '/admin/campaigns', roles: ['super_admin', 'catalog'] },
-    { id: 'applications', label: 'KOC 接案申請', icon: <ClipboardCheck size={20} />, path: '/admin/applications', roles: ['super_admin', 'reviewer'] },
-    { id: 'koc', label: 'KOC 管理', icon: <UserCheck size={20} />, path: '/admin/koc', roles: ['super_admin', 'reviewer'] },
-    { id: 'consumers', label: '一般使用者', icon: <Users size={20} />, path: '/admin/consumers', roles: ['super_admin', 'reviewer'] },
-    { id: 'missions', label: '任務與活動追蹤', icon: <ClipboardList size={20} />, path: '/admin/missions', roles: ['super_admin', 'reviewer'] },
-    { id: 'orders', label: '訂單管理', icon: <ShoppingBag size={20} />, path: '/admin/orders', roles: ['super_admin', 'support', 'finance'] },
-    { id: 'finance', label: '財務與撥款', icon: <CreditCard size={20} />, path: '/admin/finance', roles: ['super_admin', 'finance'] },
-    { id: 'taxForms', label: '勞報單審核', icon: <FileText size={20} />, path: '/admin/tax-forms', roles: ['super_admin', 'finance'] },
-    { id: 'returns', label: '退貨處理', icon: <RotateCcw size={20} />, path: '/admin/returns', roles: ['super_admin', 'support'] },
-    { id: 'support', label: '客服聊天室', icon: <Headset size={20} />, path: '/admin/support', roles: ['super_admin', 'support'] },
-    { id: 'logs', label: '操作紀錄', icon: <History size={20} />, path: '/admin/logs', roles: ['super_admin', 'reviewer', 'finance', 'catalog', 'support'] },
-    { id: 'security', label: '登入與安全性', icon: <ShieldCheck size={20} />, path: '/admin/security', roles: ['super_admin', 'reviewer', 'finance', 'catalog', 'support'] },
+    { id: 'vendors', group: '營運審核', label: '廠商管理', icon: <Store size={20} />, path: '/admin/vendors', roles: ['super_admin', 'reviewer'] },
+    { id: 'applications', group: '營運審核', label: 'KOC 接案申請', icon: <ClipboardCheck size={20} />, path: '/admin/applications', roles: ['super_admin', 'reviewer'] },
+    { id: 'koc', group: '營運審核', label: 'KOC 管理', icon: <UserCheck size={20} />, path: '/admin/koc', roles: ['super_admin', 'reviewer'] },
+    { id: 'consumers', group: '營運審核', label: '一般使用者', icon: <Users size={20} />, path: '/admin/consumers', roles: ['super_admin', 'reviewer'] },
+    { id: 'missions', group: '營運審核', label: '任務與活動追蹤', icon: <ClipboardList size={20} />, path: '/admin/missions', roles: ['super_admin', 'reviewer'] },
+    { id: 'products', group: '商品上架', label: '商品管理', icon: <Package size={20} />, path: '/admin/products', roles: ['super_admin', 'catalog'] },
+    { id: 'campaigns', group: '商品上架', label: '活動管理', icon: <Megaphone size={20} />, path: '/admin/campaigns', roles: ['super_admin', 'catalog'] },
+    { id: 'support', group: '訂單客服', label: '客服聊天室', icon: <Headset size={20} />, path: '/admin/support', roles: ['super_admin', 'support'] },
+    { id: 'orders', group: '訂單客服', label: '訂單管理', icon: <ShoppingBag size={20} />, path: '/admin/orders', roles: ['super_admin', 'support', 'finance'] },
+    { id: 'returns', group: '訂單客服', label: '退貨處理', icon: <RotateCcw size={20} />, path: '/admin/returns', roles: ['super_admin', 'support'] },
+    { id: 'finance', group: '財務', label: '財務與撥款', icon: <CreditCard size={20} />, path: '/admin/finance', roles: ['super_admin', 'finance'] },
+    { id: 'taxForms', group: '財務', label: '勞報單審核', icon: <FileText size={20} />, path: '/admin/tax-forms', roles: ['super_admin', 'finance'] },
+    { id: 'logs', group: 'system', label: '操作紀錄', icon: <History size={20} />, path: '/admin/logs', roles: ['super_admin', 'reviewer', 'finance', 'catalog', 'support'] },
+    { id: 'security', group: 'system', label: '登入與安全性', icon: <ShieldCheck size={20} />, path: '/admin/security', roles: ['super_admin', 'reviewer', 'finance', 'catalog', 'support'] },
   ];
 
   const allowedMenuItems = allMenuItems.filter(item => item.roles.includes(adminRole));
+
+  // 依 group 切成區塊（選單本身已照分組排好）
+  const menuSections = allowedMenuItems.reduce((sections, item) => {
+    const group = item.group || null;
+    const last = sections[sections.length - 1];
+    if (last && last.group === group) last.items.push(item);
+    else sections.push({ group, items: [item] });
+    return sections;
+  }, []);
+  const showGroupHeadings = new Set(
+    allowedMenuItems.map(item => item.group).filter(group => group && group !== 'system')
+  ).size >= 3;
 
   return (
     <div className="min-h-screen bg-cream flex font-sans text-ink overflow-x-hidden">
@@ -181,23 +196,44 @@ export default function AdminApp() {
 
         </div>
 
-        <nav className="flex-1 overflow-y-auto py-6 px-4 space-y-1">
-          {allowedMenuItems.map((item) => {
-            const isActive = location.pathname.startsWith(item.path) && (item.path !== '/admin' || location.pathname === '/admin' || location.pathname === '/admin/');
+        <nav className="flex-1 overflow-y-auto py-6 px-4">
+          {menuSections.map((section, index) => {
+            const isSystem = section.group === 'system';
+            const heading = showGroupHeadings && section.group && !isSystem ? section.group : null;
 
             return (
-              <button
-                key={item.id}
-                onClick={() => navigate(item.path)}
-                title={isSidebarCollapsed ? item.label : undefined}
-                className={`w-full flex items-center gap-3 ${isSidebarCollapsed ? 'md:justify-center' : ''} px-4 py-3 md:py-3.5 rounded-full font-bold text-sm transition-all ${isActive
-                    ? 'bg-brand-soft text-brand'
-                    : 'text-muted hover:bg-cream hover:text-ink'
-                  }`}
-              >
-                <span className={isActive ? 'text-brand' : ''}>{item.icon}</span>
-                {!isSidebarCollapsed && item.label}
-              </button>
+              <div key={section.group || 'top'} className={index > 0 && (heading || isSystem) ? 'mt-4' : ''}>
+                {/* 桌面版收合時只剩圖示，組名改成一條細線 */}
+                {heading && isSidebarCollapsed && (
+                  <div className="hidden md:block mx-3 mb-2 border-t border-edge" />
+                )}
+                {heading && (
+                  <div className={`px-4 pb-1.5 text-[11px] font-bold tracking-wider text-muted/70 ${isSidebarCollapsed ? 'md:hidden' : ''}`}>
+                    {heading}
+                  </div>
+                )}
+                {isSystem && showGroupHeadings && <div className="mx-3 mb-3 border-t border-edge" />}
+                <div className="space-y-1">
+                  {section.items.map((item) => {
+                    const isActive = location.pathname.startsWith(item.path) && (item.path !== '/admin' || location.pathname === '/admin' || location.pathname === '/admin/');
+
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => navigate(item.path)}
+                        title={isSidebarCollapsed ? item.label : undefined}
+                        className={`w-full flex items-center gap-3 ${isSidebarCollapsed ? 'md:justify-center' : ''} px-4 py-3 md:py-3.5 rounded-full font-bold text-sm transition-all ${isActive
+                            ? 'bg-brand-soft text-brand'
+                            : 'text-muted hover:bg-cream hover:text-ink'
+                          }`}
+                      >
+                        <span className={isActive ? 'text-brand' : ''}>{item.icon}</span>
+                        {!isSidebarCollapsed && item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             );
           })}
         </nav>
