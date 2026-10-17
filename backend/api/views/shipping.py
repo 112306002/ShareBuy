@@ -8,7 +8,7 @@ from urllib.parse import urlencode, parse_qs, parse_qsl, quote_plus
 from urllib.request import Request, urlopen
 
 from api.error_messages import internal_error_message
-from api.models import ShipmentInfo, OrderItem, Vendor, ReturnRequest
+from api.models import Order, ShipmentInfo, OrderItem, Vendor, ReturnRequest
 
 from django.conf import settings
 from django.http import HttpResponse
@@ -1079,5 +1079,8 @@ def ecpay_return_logistics_status_callback(request):
     else:
         shipment = ShipmentInfo.objects.filter(ecpay_logistics_id=logistics_id).first() if logistics_id else None
         returns = returns.filter(order=shipment.order, return_method="home") if shipment else returns.none()
+    order_ids = list(returns.values_list("order_id", flat=True))
     returns.update(status="returning")
+    # update() 不會觸發 signal，手動更新訂單的 updated_at（廠商 ERP 增量同步用）
+    Order.objects.filter(order_id__in=order_ids).update(updated_at=timezone.now())
     return HttpResponse("1|OK")

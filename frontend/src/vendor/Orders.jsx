@@ -5,7 +5,6 @@ import {
   CreditCard,
   Truck,
   User,
-  Ticket,
   Loader2,
   ChevronRight,
   AlertTriangle,
@@ -34,6 +33,10 @@ import {
 } from '../api/vendor'
 
 import { formatCurrency, cn } from './lib/utils'
+
+// 成本價／貨款：後端給字串或 null（平台還沒設定成本價）
+const toCost = value => (value === null || value === undefined || value === '' ? null : Number(value))
+const formatCost = value => (value === null || value === undefined ? '成本價待設定' : formatCurrency(value))
 import { useToast } from './components/ui/Toast'
 import { useConfirm } from './components/ui/ConfirmDialog'
 import { getErrorMessage } from '../errorMessage'
@@ -374,6 +377,7 @@ function OrderDetailModal({
                       </div>
                       <div className="text-[10px] sm:text-xs text-muted mt-1">
                         商品編號：{item.productId}
+                        {item.vendorSku && <span className="ml-2">料號：{item.vendorSku}</span>}
                       </div>
                       {item.isBundle && item.bundleItems?.length > 0 && (
                         <div className="mt-2 rounded-lg border border-dashed border-edge bg-mist px-3 py-2">
@@ -396,8 +400,8 @@ function OrderDetailModal({
                     </div>
 
                     <div className="text-xs sm:text-sm text-muted flex justify-between sm:block mt-1 sm:mt-0">
-                      <span className="sm:hidden font-bold">單價</span>
-                      {formatCurrency(item.unitPrice)}
+                      <span className="sm:hidden font-bold">成本價</span>
+                      {formatCost(item.unitCost)}
                     </div>
 
                     <div className="text-xs sm:text-sm font-bold text-ink flex justify-between sm:block">
@@ -406,57 +410,33 @@ function OrderDetailModal({
                     </div>
 
                     <div className="text-sm sm:text-base font-black text-brand flex justify-between sm:block border-t sm:border-0 border-edge pt-2 sm:pt-0 mt-1 sm:mt-0">
-                      <span className="sm:hidden text-xs font-bold text-muted">小計</span>
-                      {formatCurrency(item.subtotal)}
+                      <span className="sm:hidden text-xs font-bold text-muted">貨款</span>
+                      {formatCost(item.costAmount)}
                     </div>
                   </div>
                 ))}
               </div>
             </Card>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
-              <Card className="p-5 sm:p-6">
-                <div className="flex items-center gap-2 text-[11px] sm:text-xs font-bold text-muted uppercase tracking-wider mb-4">
-                  <Ticket size={15} />
-                  優惠碼
-                </div>
+            <Card className="p-5 sm:p-6">
+              <div className="text-[11px] sm:text-xs font-bold text-muted uppercase tracking-wider mb-4">
+                貨款摘要
+              </div>
 
-                {order.promotionCode ? (
-                  <div>
-                    <div className="inline-flex px-3 py-2 rounded-xl bg-brand-soft text-brand font-mono font-bold text-xs sm:text-sm">
-                      {order.promotionCode}
-                    </div>
-                    <div className="text-[10px] sm:text-xs text-muted mt-3">
-                      此訂單透過 KOC 或活動優惠碼完成
-                    </div>
-                  </div>
-                ) : (
-                  <div className="text-xs sm:text-sm font-bold text-muted">
-                    未使用優惠碼
-                  </div>
-                )}
-              </Card>
+              <div className="flex items-end justify-between">
+                <span className="text-xs sm:text-sm font-bold text-muted">
+                  本單貨款（成本價 × 件數）
+                </span>
+                <span className="text-xl sm:text-2xl font-black text-brand">
+                  {formatCost(order.vendorCostAmount)}
+                </span>
+              </div>
 
-              <Card className="p-5 sm:p-6">
-                <div className="text-[11px] sm:text-xs font-bold text-muted uppercase tracking-wider mb-4">
-                  金額摘要
-                </div>
-
-                <div className="flex items-end justify-between">
-                  <span className="text-xs sm:text-sm font-bold text-muted">
-                    本店商品小計
-                  </span>
-                  <span className="text-xl sm:text-2xl font-black text-brand">
-                    {formatCurrency(order.vendorAmount)}
-                  </span>
-                </div>
-
-                <div className="text-[10px] sm:text-xs text-muted mt-2">
-                  只計算您的商品，不含運費
-                  {order.isMultiVendor ? '與同一張訂單中其他賣家的商品' : ''}
-                </div>
-              </Card>
-            </div>
+              <div className="text-[10px] sm:text-xs text-muted mt-2">
+                ShareBuy 依成本價每月撥款給您
+                {order.isMultiVendor ? '；只計算您的商品，不含同一張訂單中其他賣家的商品' : ''}
+              </div>
+            </Card>
 
             {order.payment && (
               <Card className="p-5 sm:p-6">
@@ -746,21 +726,6 @@ function OrderDetailModal({
                       </Button>
                     </div>
                   )}
-              </div>
-            </Card>
-
-            <Card className="p-5 sm:p-6">
-              <div className="text-sm font-bold text-ink mb-2">
-                銷售發票
-              </div>
-              <p className="text-[10px] sm:text-xs text-muted mb-3">
-                消費者付款後由平台開立電子發票，您不需要另外開立或上傳。
-              </p>
-              <div className="text-[10px] sm:text-xs font-bold text-muted mb-1">
-                發票號碼
-              </div>
-              <div className="font-bold text-ink text-xs sm:text-sm">
-                {order.invoiceNumber || '平台開立中'}
               </div>
             </Card>
 
@@ -1193,16 +1158,13 @@ export default function Orders() {
             orderId: order.order_id,
             userId: order.user_id,
             guestId: order.guest_id,
-            promotionCode: order.promotion_code || '',
-            totalAmount: Number(order.total_amount || 0),
-            // 廠商端顯示與加總一律用自家商品小計（舊後端沒有這個欄位時退回 total_amount）
-            vendorAmount: Number(order.vendor_amount ?? order.total_amount ?? 0),
+            // 平台買進再賣：廠商端只看成本價算的貨款（null 代表有品項平台還沒設定成本價）
+            vendorCostAmount: toCost(order.vendor_cost_amount),
             isMultiVendor: Boolean(order.is_multi_vendor),
             orderStatus: order.order_status,
             cancelReason: order.cancel_reason,
             paymentStatus: order.payment_status,
             shippingStatus: order.shipping_status,
-            invoiceNumber: order.invoice_number || '',
             shippingCarrier: order.shipping_carrier || '',
             trackingNumber: order.tracking_number || '',
             shippedAt: order.shipped_at || null,
@@ -1225,8 +1187,9 @@ export default function Orders() {
                 quantity: Number(component.quantity || 0)
               })),
               quantity: Number(item.quantity || 0),
-              unitPrice: Number(item.unit_price || 0),
-              subtotal: Number(item.subtotal || 0),
+              vendorSku: item.vendor_sku || '',
+              unitCost: toCost(item.unit_cost),
+              costAmount: toCost(item.cost_amount),
               applyStatus: item.apply_status
             }))
           }))
@@ -1271,7 +1234,7 @@ export default function Orders() {
   const totalAmount = useMemo(
     () =>
       filteredOrders.reduce(
-        (sum, order) => sum + Number(order.vendorAmount || 0),
+        (sum, order) => sum + Number(order.vendorCostAmount || 0),
         0
       ),
     [filteredOrders]
@@ -1351,15 +1314,12 @@ export default function Orders() {
         orderId: detail.order_id,
         userId: detail.user_id,
         guestId: detail.guest_id,
-        promotionCode: detail.promotion_code || '',
-        totalAmount: Number(detail.total_amount || 0),
-        vendorAmount: Number(detail.vendor_amount ?? detail.total_amount ?? 0),
+        vendorCostAmount: toCost(detail.vendor_cost_amount),
         isMultiVendor: Boolean(detail.is_multi_vendor),
         orderStatus: detail.order_status,
         cancelReason: detail.cancel_reason,
         paymentStatus: detail.payment_status,
         shippingStatus: detail.shipping_status,
-        invoiceNumber: detail.invoice_number || '',
         shippingCarrier: detail.shipping_carrier || '',
         trackingNumber: detail.tracking_number || '',
         shippedAt: detail.shipped_at || null,
@@ -1409,17 +1369,15 @@ export default function Orders() {
             quantity: Number(component.quantity || 0)
           })),
           quantity: Number(item.quantity || 0),
-          unitPrice: Number(item.unit_price || 0),
-          subtotal: Number(item.subtotal || 0),
+          vendorSku: item.vendor_sku || '',
+          unitCost: toCost(item.unit_cost),
+          costAmount: toCost(item.cost_amount),
           applyStatus: item.apply_status
         })),
         payment: detail.payment
           ? {
-              paymentId: detail.payment.payment_id,
               paymentMethod: detail.payment.payment_method,
-              paymentStatus: detail.payment.payment_status,
-              transactionId: detail.payment.transaction_id,
-              promotionCode: detail.payment.promotion_code
+              paymentStatus: detail.payment.payment_status
             }
           : null
       })
@@ -1907,7 +1865,7 @@ export default function Orders() {
         <div className="bg-white border border-edge px-4 sm:px-6 py-2 sm:py-2.5 rounded-full shadow-sm text-xs sm:text-sm font-bold text-muted flex items-center justify-center gap-2 w-full sm:w-auto">
           共 <span className="text-ink">{filteredOrders.length}</span> 筆訂單
           <span className="w-1 h-1 bg-edge rounded-full mx-1 sm:mx-2" />
-          本店商品{' '}
+          貨款合計{' '}
           <span className="text-brand text-base sm:text-lg tracking-tight ml-1">
             {formatCurrency(totalAmount)}
           </span>
@@ -2037,9 +1995,8 @@ export default function Orders() {
                 {[
                   '訂單編號',
                   '顧客',
-                  '優惠碼',
                   '商品',
-                  '本店金額',
+                  '貨款',
                   '付款狀態',
                   '出貨狀態',
                   '日期',
@@ -2106,18 +2063,6 @@ export default function Orders() {
                         )}
                       </td>
 
-                      <td className="p-4 sm:p-5">
-                        {order.promotionCode ? (
-                          <span className="text-[11px] sm:text-xs font-mono font-bold text-brand bg-brand-soft px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg whitespace-nowrap">
-                            {order.promotionCode}
-                          </span>
-                        ) : (
-                          <span className="text-[11px] sm:text-xs font-medium text-muted">
-                            無
-                          </span>
-                        )}
-                      </td>
-
                       <td className="p-4 sm:p-5 text-xs sm:text-sm font-medium text-muted max-w-[200px] sm:max-w-[220px]">
                         <div className="line-clamp-2">
                           {productSummary || '—'}
@@ -2130,7 +2075,7 @@ export default function Orders() {
                       </td>
 
                       <td className="p-4 sm:p-5 text-xs sm:text-sm font-black text-ink whitespace-nowrap">
-                        {formatCurrency(order.vendorAmount)}
+                        {formatCost(order.vendorCostAmount)}
                         {order.isMultiVendor && (
                           <div
                             className="text-[10px] font-bold text-muted mt-1"
@@ -2250,7 +2195,7 @@ export default function Orders() {
               ) : (
                 <tr>
                   <td
-                    colSpan={10}
+                    colSpan={9}
                     className="py-20 text-center text-xs sm:text-sm font-bold text-muted"
                   >
                     目前沒有符合狀態的訂單記錄
@@ -2284,7 +2229,7 @@ export default function Orders() {
         orderId={chatOrder?.orderId}
         vendorId={vendorId}
         items={chatOrder?.items}
-        totalAmount={chatOrder?.vendorAmount}
+        totalAmount={chatOrder?.vendorCostAmount}
         onClose={() => {
           setChatOrder(null)
           refreshChatUnread()

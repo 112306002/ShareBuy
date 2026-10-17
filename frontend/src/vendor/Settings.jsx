@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { cn } from './lib/utils'
 import SecuritySettings from './SecuritySettings'
+import ErpApiKeys from './ErpApiKeys'
 import {
   TAIWAN_CITIES,
   getDistrictsByCity,
@@ -817,6 +818,13 @@ export default function Settings() {
           )}
 
         </Card>
+
+
+        {/* ======================================================
+            ERP 串接金鑰
+        ====================================================== */}
+
+        <ErpApiKeys vendorId={vendorId} />
 
 
         {/* ======================================================

@@ -2504,7 +2504,7 @@ ORDER_SHIPPING_LABELS = {
     'unshipped': '待出貨', 'preparing': '備貨中', 'shipped': '已出貨', 'delivered': '已送達', 'cancelled': '已取消',
 }
 _PAID = ['paid', 'completed']
-_OPEN_RETURN_STATUSES = ['pending', 'approved', 'returning', 'received', 'refunding', 'disputed']
+_OPEN_RETURN_STATUSES = ['requested', 'approved', 'returning', 'received', 'refunding', 'disputed']
 
 
 def _order_tab_filters():

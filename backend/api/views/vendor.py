@@ -38,6 +38,7 @@ from api.emails import (
     send_vendor_password_reset_email,
 )
 from api.notifications import create_notification
+from api.erp_api import item_cost_amount, item_unit_cost
 from payments.services import get_order_payment_status, is_payment_effectively_failed, pick_relevant_payment, mark_payment_refund_pending
 from .platform import (
     reverse_earning_and_vendor_income_for_return,
@@ -936,6 +937,7 @@ def _vendor_product_getlist_impl(request):
             "is_bundle": product.is_bundle,
             # 跟平台談好的收貨成本價（唯讀，由平台設定）；null 代表平台還沒設定
             "cost_price": float(product.cost_price) if product.cost_price is not None else None,
+            "vendor_sku": product.vendor_sku,
             "category": product.category,
             "status": product.status,
         })
@@ -1113,6 +1115,7 @@ def _order_item_bundle_contents(order_item, bundle_map):
     return [
         {
             "product_id": component.product_id,
+            "vendor_sku": component.vendor_sku,
             "product_name": component.product_name,
             "quantity_per_bundle": per_bundle,
             "quantity": per_bundle * order_item.quantity,
@@ -2906,17 +2909,15 @@ def vendor_order_getlist(request):
                 "order_id": str(order.order_id),
                 "user_id": order.user_id,
                 "guest_id": order.guest_id,
-                "promotion_code": order.promotion_code,
-                # total_amount 是消費者整張訂單付的金額（含運費、含其他廠商商品），
-                # 廠商端畫面請用 vendor_amount（只算自家商品小計，下面逐項累加）
-                "total_amount": str(order.total_amount),
-                "vendor_amount": Decimal("0.00"),
+                # 平台買進再賣：廠商端只看成本價計算的貨款，不顯示消費者付的售價、運費、
+                # 優惠碼與平台開給消費者的發票（跟 ERP API 同一套原則，見 api/erp_api.py）。
+                # vendor_cost_amount 是這張訂單裡自家商品的「成本價 × 件數」，有品項還沒設定成本價時是 None
+                "vendor_cost_amount": Decimal("0.00"),
                 "is_multi_vendor": order.order_id in multi_vendor_order_ids,
                 "order_status": order.order_status,
                 "payment_status": order.payment_status,
                 "shipping_status": order.shipping_status,
                 "cancel_reason": order.cancel_reason,
-                "invoice_number": order.invoice_number,
                 "shipping_carrier": (
                     shipment.carrier
                     if shipment
@@ -2975,15 +2976,21 @@ def vendor_order_getlist(request):
                 "items": []
             }
 
-        order_map[order.order_id]["vendor_amount"] += Decimal(str(item.subtotal or 0))
+        cost_amount = item_cost_amount(item)
+        if cost_amount is None or order_map[order.order_id]["vendor_cost_amount"] is None:
+            order_map[order.order_id]["vendor_cost_amount"] = None
+        else:
+            order_map[order.order_id]["vendor_cost_amount"] += cost_amount
 
+        unit_cost = item_unit_cost(item)
         order_map[order.order_id]["items"].append({
             "order_item_id": str(item.order_item_id),
             "product_id": item.product.product_id,
+            "vendor_sku": item.product.vendor_sku,
             "product_name": item.product.product_name,
             "quantity": item.quantity,
-            "unit_price": str(item.unit_price),
-            "subtotal": str(item.subtotal),
+            "unit_cost": str(unit_cost) if unit_cost is not None else None,
+            "cost_amount": str(cost_amount) if cost_amount is not None else None,
             "apply_status": item.apply_status,
             "is_bundle": item.product.is_bundle,
             "bundle_items": _order_item_bundle_contents(item, bundle_map),
@@ -2991,7 +2998,8 @@ def vendor_order_getlist(request):
 
     orders = list(order_map.values())
     for order_data in orders:
-        order_data["vendor_amount"] = str(order_data["vendor_amount"])
+        if order_data["vendor_cost_amount"] is not None:
+            order_data["vendor_cost_amount"] = str(order_data["vendor_cost_amount"])
 
     return Response({
         "success": True,
@@ -3335,17 +3343,23 @@ def vendor_order_get_detail(request):
     )
 
     items = []
-    vendor_amount = Decimal("0.00")
+    vendor_cost_amount = Decimal("0.00")
 
     for item in order_items:
-        vendor_amount += Decimal(str(item.subtotal or 0))
+        unit_cost = item_unit_cost(item)
+        cost_amount = item_cost_amount(item)
+        if cost_amount is None or vendor_cost_amount is None:
+            vendor_cost_amount = None
+        else:
+            vendor_cost_amount += cost_amount
         items.append({
             "order_item_id": str(item.order_item_id),
             "product_id": item.product.product_id,
+            "vendor_sku": item.product.vendor_sku,
             "product_name": item.product.product_name,
             "quantity": item.quantity,
-            "unit_price": str(item.unit_price),
-            "subtotal": str(item.subtotal),
+            "unit_cost": str(unit_cost) if unit_cost is not None else None,
+            "cost_amount": str(cost_amount) if cost_amount is not None else None,
             "apply_status": item.apply_status,
             "is_bundle": item.product.is_bundle,
             "bundle_items": _order_item_bundle_contents(item, bundle_map),
@@ -3357,22 +3371,11 @@ def vendor_order_get_detail(request):
     # 退回顯示 Order.payment_status，付款方式留空由前端顯示「—」。
     # 注意：轉帳/貨到付款曾經記錄在 Payment.payment_method 的方式名稱（"轉帳"/"貨到付款"）
     # 目前沒有其他地方存了，這裡拿不到、也顯示不出來。
-    if payment_tx:
-        payment_data = {
-            "payment_id": payment_tx.payment_transaction_id,
-            "payment_method": "信用卡",
-            "payment_status": payment_tx.status,
-            "transaction_id": payment_tx.ecpay_trade_no,
-            "promotion_code": order.promotion_code,
-        }
-    else:
-        payment_data = {
-            "payment_id": None,
-            "payment_method": None,
-            "payment_status": order.payment_status,
-            "transaction_id": None,
-            "promotion_code": order.promotion_code,
-        }
+    # 廠商只需要知道付款狀態（決定能不能出貨），交易編號、優惠碼屬於平台的銷售資訊，不給廠商
+    payment_data = {
+        "payment_method": "信用卡" if payment_tx else None,
+        "payment_status": payment_tx.status if payment_tx else order.payment_status,
+    }
 
     return Response({
         "success": True,
@@ -3381,17 +3384,14 @@ def vendor_order_get_detail(request):
             "order_id": str(order.order_id),
             "user_id": order.user_id,
             "guest_id": order.guest_id,
-            "promotion_code": order.promotion_code,
-            "total_amount": str(order.total_amount),
-            # 只算這個廠商自己的商品小計（不含運費、不含其他廠商商品）
-            "vendor_amount": str(vendor_amount),
+            # 這張訂單自家商品的貨款（成本價 × 件數）；有品項還沒設定成本價時是 None
+            "vendor_cost_amount": str(vendor_cost_amount) if vendor_cost_amount is not None else None,
             "is_multi_vendor": is_multi_vendor,
             "order_status": order.order_status,
             "payment_status": order.payment_status,
             "shipping_status": order.shipping_status,
             "cancel_reason": order.cancel_reason,
             "address_id": order.address_id,
-            "invoice_number": order.invoice_number,
             "shipping_carrier": (
                 shipment.carrier
                 if shipment
