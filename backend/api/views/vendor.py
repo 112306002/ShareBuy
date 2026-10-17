@@ -1046,6 +1046,16 @@ def _bound_campaigns_by_product(vendor_id):
 # 組成內容記在 ProductBundleItem；庫存規則見 constants.py「庫存（含組合商品）」。
 
 
+def _activate_product_if_needed(product):
+    """
+    商品被綁進活動、或被選為組合商品的組成品時，自動把它改成上架（active）。
+    廠商／平台之後仍可以手動把它下架，這裡只是省去「先手動上架才能綁活動」這一步。
+    """
+    if product.status != "active":
+        product.status = "active"
+        product.save(update_fields=["status"])
+
+
 def _apply_product_description(product, data):
     """活動精靈裡改了既有商品 / 組合的商品簡介時，寫回 Product.description（商城商品頁同一份）"""
     description = data.get("product_description")
@@ -1300,6 +1310,10 @@ def _vendor_bundle_create_impl(request):
                 for item in data["items"]
             ])
 
+            # 組成品沒上架的話，組合商品算出來的可售組數永遠是 0，所以組成品一併自動上架
+            for component in components.values():
+                _activate_product_if_needed(component)
+
             resync_bundle_stock(bundle_ids=[bundle.product_id])
 
     except Exception:
@@ -1396,6 +1410,10 @@ def vendor_bundle_update(request):
                     )
                     for item in data["items"]
                 ])
+
+            # 組成品沒上架的話，組合商品算出來的可售組數永遠是 0，所以組成品一併自動上架
+            for component in components.values():
+                _activate_product_if_needed(component)
 
             resync_bundle_stock(bundle_ids=[bundle.product_id])
 
@@ -1590,6 +1608,7 @@ def _vendor_campaign_create_impl(request):
                     }, status=status.HTTP_400_BAD_REQUEST)
 
                 _apply_product_description(product, data)
+                _activate_product_if_needed(product)
 
             # 新商品現在才寫入資料庫
             else:
@@ -1829,6 +1848,7 @@ def _vendor_campaign_update_impl(request):
                         }, status=status.HTTP_400_BAD_REQUEST)
 
                 _apply_product_description(product, data)
+                _activate_product_if_needed(product)
             else:
                 product = Product.objects.create(
                     vendor_id=vendor_id,

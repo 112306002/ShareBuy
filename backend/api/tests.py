@@ -794,7 +794,7 @@ class VendorEmailVerificationTests(TestCase):
 
         second_resp = self.register(email="vendor-tax-b@example.com", tax_id=tax_id)
         self.assertEqual(second_resp.status_code, 400)
-        self.assertIn("Tax ID", second_resp.json()["err"])
+        self.assertIn("統一編號", second_resp.json()["err"])
 
 
 class _MockResponse:
