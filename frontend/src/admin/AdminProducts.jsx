@@ -497,7 +497,7 @@ export default function AdminProducts() {
       price: Number(form.price), discounted_price: form.discountedPrice === '' ? null : Number(form.discountedPrice),
       stock: Number(form.stock), category: form.category || '', ad_category: form.adCategory || 'other',
       is_returnable: form.isReturnable, non_returnable_reason: form.isReturnable ? null : (form.nonReturnableReason || null),
-      image_url: form.imageUrl.trim(), status: editingProduct?.apiStatus || 'inactive'
+      image_url: form.imageUrl.trim(), status: editingProduct?.apiStatus || 'active'
     }
     if (editingProduct) {
       await updateAdminProduct({ ...payload, product_id: editingProduct.id })
@@ -516,7 +516,7 @@ export default function AdminProducts() {
       category: form.category || '未分類', adCategory: form.adCategory || 'other',
       price: Number(form.price), discountedPrice: form.discountedPrice === '' ? null : Number(form.discountedPrice),
       stock: Number(form.stock), sold: 0, totalSales: 0, thumbnail: form.imageUrl || '📦', imageUrl: form.imageUrl,
-      description: form.description, apiStatus: 'inactive', isPromoting: false, status: 'delisted'
+      description: form.description, apiStatus: 'active', isPromoting: false, status: Number(form.stock) === 0 ? 'empty' : 'idle'
     }
     setProds(previous => [newProduct, ...previous])
   }
