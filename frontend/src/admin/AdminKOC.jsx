@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, ClipboardCheck, ChevronRight, Users } from 'lucide-react';
-import { getKOCList } from '../api/platform';
+import { getKOCList, getKOCPendingList } from '../api/platform';
 import { formatApiError } from '../errorMessage';
 
 export default function AdminKOC() {
@@ -11,6 +11,16 @@ export default function AdminKOC() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [keyword, setKeyword] = useState('');
+  // 待審核申請數，只用來在按鈕旁顯示數字；載入失敗就不顯示，不影響列表
+  const [pendingCount, setPendingCount] = useState(null);
+
+  useEffect(() => {
+    getKOCPendingList()
+      .then((res) => {
+        if (res.data.success) setPendingCount((res.data.pending_list || []).length);
+      })
+      .catch((err) => console.error('載入待審核數量失敗', err));
+  }, []);
 
   useEffect(() => {
     const fetchList = async () => {
@@ -70,87 +80,93 @@ export default function AdminKOC() {
       {/* 頂部標題與工具列 (自適應排列) */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-4 md:mb-8 gap-4">
         <div>
-          <h1 className="text-2xl md:text-3xl font-serif font-black text-[#1A1A18] tracking-tight flex items-center gap-3">
+          <p className="font-mono text-brand font-medium text-[10px] md:text-xs tracking-[0.25em] mb-2 md:mb-2.5 uppercase">KOC ACCOUNTS</p>
+          <h1 className="text-2xl md:text-[28px] font-display font-bold text-ink flex items-center gap-3">
             KOC 帳號管理
-            <span className="text-[10px] md:text-xs font-bold bg-[#F5F0E8] text-[#8C8880] px-2.5 py-1 rounded-md tracking-wider font-sans border border-[#E2DDD4]">
+            <span className="text-[10px] md:text-xs font-bold bg-cream text-muted px-2.5 py-1 rounded-md tracking-wider font-sans border border-edge">
               共 {filteredKOCs.length} 筆
             </span>
           </h1>
-          <p className="text-[#8C8880] mt-1.5 md:mt-2 text-xs md:text-sm font-medium">檢視平台所有已通過審核的 KOC 資料與社群狀態。</p>
+          <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">檢視平台所有已通過審核的 KOC 資料與社群狀態。</p>
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 w-full md:w-auto">
           {/* 搜尋框 */}
           <div className="relative flex-1 sm:w-64">
-            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8C8880]" />
+            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
             <input
               type="text"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               placeholder="搜尋姓名或社群帳號..."
-              className="w-full pl-10 pr-4 py-2.5 bg-white border border-[#E2DDD4] rounded-xl text-xs md:text-sm outline-none focus:border-[#C8522A] focus:ring-2 focus:ring-[#C8522A]/10 transition-all shadow-sm"
+              className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-xl text-xs md:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all shadow-sm"
             />
           </div>
           <button
             // 修正路徑以對應 AdminApp.jsx 中的設定
             onClick={() => navigate('/admin/koc/pending')}
-            className="flex items-center justify-center gap-2 bg-[#1A1A18] text-[#F5F0E8] px-5 py-2.5 rounded-xl text-xs md:text-sm font-bold hover:bg-[#C8522A] transition-all shadow-sm shrink-0"
+            className="flex items-center justify-center gap-2 bg-brand text-white px-5 py-2.5 rounded-xl text-xs md:text-sm font-bold hover:bg-brand-dark transition-all shadow-sm shrink-0"
           >
             <ClipboardCheck size={16} /> 待審核申請
+            {pendingCount > 0 && (
+              <span className="ml-0.5 min-w-[1.375rem] h-[1.375rem] px-1.5 rounded-full bg-white text-brand text-[11px] md:text-xs font-black flex items-center justify-center" aria-label={`${pendingCount} 筆待審核`}>
+                {pendingCount > 99 ? '99+' : pendingCount}
+              </span>
+            )}
           </button>
         </div>
       </div>
 
       {/* 列表內容區塊 */}
-      <div className="bg-white rounded-[1.5rem] md:rounded-[2rem] shadow-sm border border-[#E2DDD4] overflow-hidden">
+      <div className="bg-white rounded-[1.5rem] md:rounded-[2rem] shadow-sm border border-edge overflow-hidden">
         
         {/* === 手機版視圖 (卡片式) === */}
-        <div className="md:hidden flex flex-col divide-y divide-[#E2DDD4]">
-          {loading && <div className="p-10 text-center text-sm font-bold text-[#8C8880]">載入中...</div>}
+        <div className="md:hidden flex flex-col divide-y divide-edge">
+          {loading && <div className="p-10 text-center text-sm font-bold text-muted">載入中...</div>}
           {!loading && error && <div className="p-10 text-center text-sm font-bold text-red-500">{error}</div>}
           {!loading && !error && filteredKOCs.length === 0 && (
-            <div className="p-10 text-center text-sm font-bold text-[#8C8880] flex flex-col items-center gap-3">
-              <Users size={28} className="text-[#E2DDD4]" />
+            <div className="p-10 text-center text-sm font-bold text-muted flex flex-col items-center gap-3">
+              <Users size={28} className="text-edge" />
               <span>目前沒有已通過審核的 KOC</span>
             </div>
           )}
 
           {!loading && !error && filteredKOCs.map((koc) => (
-            <div key={koc.koc_id} className="p-5 sm:p-6 hover:bg-[#FDF0ED]/30 transition-colors">
+            <div key={koc.koc_id} className="p-5 sm:p-6 hover:bg-brand-soft/30 transition-colors">
               <div className="flex justify-between items-start mb-4">
                 <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-full bg-[#1A1A18] text-[#F5F0E8] flex items-center justify-center font-serif font-black text-xl shrink-0 shadow-sm">
+                  <div className="w-12 h-12 rounded-full bg-brand text-white flex items-center justify-center font-display font-black text-xl shrink-0 shadow-sm">
                     {koc.name?.charAt(0) || '?'}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="font-bold text-[#1A1A18] text-sm truncate">{koc.name}</div>
-                    <div className="text-[11px] font-medium text-[#8C8880] truncate mt-0.5">ID: {koc.koc_id}</div>
+                    <div className="font-bold text-ink text-sm truncate">{koc.name}</div>
+                    <div className="text-[11px] font-medium text-muted truncate mt-0.5">ID: {koc.koc_id}</div>
                   </div>
                 </div>
                 {renderStatusBadge(koc.status)}
               </div>
 
-              <div className="bg-[#F8F9FA] rounded-xl p-3.5 mb-4 flex flex-col gap-2 border border-[#E2DDD4]/50">
-                <span className="text-[10px] font-bold text-[#8C8880]">綁定社群</span>
+              <div className="bg-mist rounded-xl p-3.5 mb-4 flex flex-col gap-2 border border-edge/50">
+                <span className="text-[10px] font-bold text-muted">綁定社群</span>
                 <div className="flex flex-wrap gap-1.5">
                   {koc.ig_account && (
-                    <span className="text-[11px] font-bold text-[#8C8880] bg-white border border-[#E2DDD4] px-2 py-1 rounded-md shadow-sm">IG @{koc.ig_account}</span>
+                    <span className="text-[11px] font-bold text-muted bg-white border border-edge px-2 py-1 rounded-md shadow-sm">IG @{koc.ig_account}</span>
                   )}
                   {koc.fb_account && (
-                    <span className="text-[11px] font-bold text-[#8C8880] bg-white border border-[#E2DDD4] px-2 py-1 rounded-md shadow-sm">FB {koc.fb_account}</span>
+                    <span className="text-[11px] font-bold text-muted bg-white border border-edge px-2 py-1 rounded-md shadow-sm">FB {koc.fb_account}</span>
                   )}
                   {koc.threads_account && (
-                    <span className="text-[11px] font-bold text-[#8C8880] bg-white border border-[#E2DDD4] px-2 py-1 rounded-md shadow-sm">Threads @{koc.threads_account}</span>
+                    <span className="text-[11px] font-bold text-muted bg-white border border-edge px-2 py-1 rounded-md shadow-sm">Threads @{koc.threads_account}</span>
                   )}
                   {!koc.ig_account && !koc.fb_account && !koc.threads_account && (
-                    <span className="text-[11px] font-medium text-[#8C8880]">未綁定</span>
+                    <span className="text-[11px] font-medium text-muted">未綁定</span>
                   )}
                 </div>
               </div>
 
               <button
                 onClick={() => handleViewDetail(koc)}
-                className="w-full flex justify-center items-center gap-1 bg-white border border-[#E2DDD4] text-[#1A1A18] px-4 py-2.5 rounded-xl text-xs font-bold hover:border-[#1A1A18] hover:bg-[#F5F0E8] transition-all shadow-sm"
+                className="w-full flex justify-center items-center gap-1 bg-white border border-edge text-ink px-4 py-2.5 rounded-xl text-xs font-bold hover:border-brand hover:bg-cream transition-all shadow-sm"
               >
                 查看數據 <ChevronRight size={14} />
               </button>
@@ -162,17 +178,17 @@ export default function AdminKOC() {
         <div className="hidden md:block overflow-x-auto custom-scrollbar">
           <table className="w-full text-left border-collapse whitespace-nowrap">
             <thead>
-              <tr className="bg-[#F8F9FA] border-b border-[#E2DDD4]">
-                <th className="px-6 py-4 text-xs font-bold text-[#8C8880] uppercase tracking-wider">KOC 用戶</th>
-                <th className="px-6 py-4 text-xs font-bold text-[#8C8880] uppercase tracking-wider">社群帳號</th>
-                <th className="px-6 py-4 text-xs font-bold text-[#8C8880] uppercase tracking-wider">狀態</th>
-                <th className="px-6 py-4 text-xs font-bold text-[#8C8880] uppercase tracking-wider text-center">操作</th>
+              <tr className="bg-mist border-b border-edge">
+                <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">KOC 用戶</th>
+                <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">社群帳號</th>
+                <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">狀態</th>
+                <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider text-center">操作</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E2DDD4]">
+            <tbody className="divide-y divide-edge">
               {loading && (
                 <tr>
-                  <td colSpan="4" className="px-6 py-16 text-center text-sm font-bold text-[#8C8880]">載入中...</td>
+                  <td colSpan="4" className="px-6 py-16 text-center text-sm font-bold text-muted">載入中...</td>
                 </tr>
               )}
 
@@ -184,36 +200,36 @@ export default function AdminKOC() {
 
               {!loading && !error && filteredKOCs.length === 0 && (
                 <tr>
-                  <td colSpan="4" className="px-6 py-16 text-center text-sm font-bold text-[#8C8880]">目前沒有已通過審核的 KOC</td>
+                  <td colSpan="4" className="px-6 py-16 text-center text-sm font-bold text-muted">目前沒有已通過審核的 KOC</td>
                 </tr>
               )}
 
               {!loading && !error && filteredKOCs.map((koc) => (
-                <tr key={koc.koc_id} className="hover:bg-[#FDF0ED]/30 transition-colors group">
+                <tr key={koc.koc_id} className="hover:bg-brand-soft/30 transition-colors group">
                   <td className="px-6 py-4">
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-[#1A1A18] text-[#F5F0E8] flex items-center justify-center font-serif font-black text-lg shadow-sm">
+                      <div className="w-10 h-10 rounded-full bg-brand text-white flex items-center justify-center font-display font-black text-lg shadow-sm">
                         {koc.name?.charAt(0) || '?'}
                       </div>
                       <div>
-                        <div className="font-bold text-[#1A1A18]">{koc.name}</div>
-                        <div className="text-xs font-medium text-[#8C8880]">ID: {koc.koc_id}</div>
+                        <div className="font-bold text-ink">{koc.name}</div>
+                        <div className="text-xs font-medium text-muted">ID: {koc.koc_id}</div>
                       </div>
                     </div>
                   </td>
                   <td className="px-6 py-4">
                     <div className="flex flex-wrap gap-1.5 max-w-[300px]">
                       {koc.ig_account && (
-                        <span className="inline-block whitespace-nowrap text-xs font-bold text-[#8C8880] bg-[#F8F9FA] border border-[#E2DDD4] px-2 py-0.5 rounded-md">IG @{koc.ig_account}</span>
+                        <span className="inline-block whitespace-nowrap text-xs font-bold text-muted bg-mist border border-edge px-2 py-0.5 rounded-md">IG @{koc.ig_account}</span>
                       )}
                       {koc.fb_account && (
-                        <span className="inline-block whitespace-nowrap text-xs font-bold text-[#8C8880] bg-[#F8F9FA] border border-[#E2DDD4] px-2 py-0.5 rounded-md">FB {koc.fb_account}</span>
+                        <span className="inline-block whitespace-nowrap text-xs font-bold text-muted bg-mist border border-edge px-2 py-0.5 rounded-md">FB {koc.fb_account}</span>
                       )}
                       {koc.threads_account && (
-                        <span className="inline-block whitespace-nowrap text-xs font-bold text-[#8C8880] bg-[#F8F9FA] border border-[#E2DDD4] px-2 py-0.5 rounded-md">Threads @{koc.threads_account}</span>
+                        <span className="inline-block whitespace-nowrap text-xs font-bold text-muted bg-mist border border-edge px-2 py-0.5 rounded-md">Threads @{koc.threads_account}</span>
                       )}
                       {!koc.ig_account && !koc.fb_account && !koc.threads_account && (
-                        <span className="text-xs font-medium text-[#8C8880]">未綁定</span>
+                        <span className="text-xs font-medium text-muted">未綁定</span>
                       )}
                     </div>
                   </td>
@@ -223,7 +239,7 @@ export default function AdminKOC() {
                   <td className="px-6 py-4 text-center">
                     <button
                       onClick={() => handleViewDetail(koc)}
-                      className="inline-flex items-center gap-1 bg-white border border-[#E2DDD4] text-[#1A1A18] px-4 py-2 rounded-lg text-xs font-bold hover:border-[#1A1A18] hover:shadow-sm transition-all"
+                      className="inline-flex items-center gap-1 bg-white border border-edge text-ink px-4 py-2 rounded-lg text-xs font-bold hover:border-brand hover:shadow-sm transition-all"
                     >
                       查看數據 <ChevronRight size={14} />
                     </button>

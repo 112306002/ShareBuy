@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from api.models import SupportChatRoom, SupportMessage, Vendor, User
+from api.views.platform import REVIEW_ADMIN_ROLES, admin_role_required
 
 
 def _serialize_message(message):
@@ -310,6 +311,7 @@ def user_support_unread_count(request):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@admin_role_required(REVIEW_ADMIN_ROLES)
 def admin_support_get_rooms(request):
     """
     客服聊天室列表，依 participant_type 分成廠商端／消費者端兩側。
@@ -365,6 +367,7 @@ def admin_support_get_rooms(request):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@admin_role_required(REVIEW_ADMIN_ROLES)
 def admin_support_get_messages(request):
     """
     取得指定客服聊天室的訊息（不會自動標記已讀，客服端開房間跟讀訊息是分開兩個動作，
@@ -406,6 +409,7 @@ def admin_support_get_messages(request):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@admin_role_required(REVIEW_ADMIN_ROLES)
 def admin_support_send_message(request):
     """
     客服在聊天室發送訊息。
@@ -457,6 +461,7 @@ def admin_support_send_message(request):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@admin_role_required(REVIEW_ADMIN_ROLES)
 def admin_support_mark_read(request):
     """
     客服開啟聊天室後，將廠商/消費者發的訊息標記為已讀。

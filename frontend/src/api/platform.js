@@ -1,5 +1,29 @@
 // frontend/src/api/platform.js
-import api from './index'
+import baseApi from './index'
+
+// 平台端的請求一律帶上目前登入的管理員 ID（Admin_id），後端靠它檢查角色權限；
+// 呼叫端自己有帶 Admin_id 時以呼叫端為準。
+const currentAdminId = () => localStorage.getItem('admin_id') || undefined
+
+const withAdminData = (data) => {
+  const adminId = currentAdminId()
+  if (!adminId) return data
+  if (data instanceof FormData) {
+    if (!data.has('Admin_id')) data.append('Admin_id', adminId)
+    return data
+  }
+  return { Admin_id: adminId, ...(data || {}) }
+}
+
+const api = {
+  get: (url, config = {}) =>
+    baseApi.get(url, {
+      ...config,
+      params: { Admin_id: currentAdminId(), ...(config.params || {}) },
+    }),
+  post: (url, data, config) => baseApi.post(url, withAdminData(data), config),
+  patch: (url, data, config) => baseApi.patch(url, withAdminData(data), config),
+}
 
 // ======================================================
 // KOC 管理
@@ -192,6 +216,11 @@ export const getAdminOverview = () => {
   return api.get('/platform/overview')
 }
 
+// 審核工作台：各類待處理事項的數量與等最久的前幾筆（審核員／super_admin）
+export const getReviewDashboard = () => {
+  return api.get('/platform/review/dashboard')
+}
+
 // 取得管理員操作紀錄
 export const getAdminAuditLogs = (params = {}) => {
   return api.get('/platform/audit/logs', { params })
@@ -250,38 +279,22 @@ export const confirmVendorPayoutBatch = (data) => {
 }
 
 // ======================================================
-// Vendor 服務費月結：Vendor → ShareBuy
+// 商品收貨成本價：貨款依「件數 × 成本價」月結撥給廠商
 // ======================================================
 
-// 指定月份可產生 15% 服務費月結單的 Vendor
-export const getSettleableVendors = (params = {}) => {
-  return api.get('/platform/vendors/settleable', { params })
+// KOC 合作成效（平台角度：ROAS、平台毛利）；params: { Admin_id, vendor_id? }
+export const getKocPerformance = (params = {}) => {
+  return api.get('/platform/koc/performance', { params })
 }
 
-// 產生 Vendor 服務費月結單
-export const generateVendorSettlement = (data) => {
-  return api.post('/platform/vendor/settlement/generate', data)
+// 商品成本價列表；params: { Admin_id, vendor_id?, missing_only? }
+export const getProductCosts = (params = {}) => {
+  return api.get('/platform/products/costs', { params })
 }
 
-// 取得 Vendor 服務費月結單
-export const getVendorSettlements = (params = {}) => {
-  return api.get('/platform/vendor/settlements', { params })
-}
-
-// Admin 確認收到 Vendor 服務費
-export const confirmVendorSettlementPayment = (data) => {
-  return api.post('/platform/vendor/settlement/confirm', data)
-}
-
-// Admin 確認／退回 Vendor 回報的服務費匯款
-// data: { Admin_id, payment_id, action: 'confirm' | 'reject', Action_reason? }
-export const confirmVendorSettlementRemittance = (data) => {
-  return api.post('/platform/vendor/settlement/payment/confirm', data)
-}
-
-// 平台開給 Vendor 的服務費發票
-export const getVendorSettlementInvoices = (params = {}) => {
-  return api.get('/platform/vendor/invoices', { params })
+// 設定單一商品成本價；data: { Admin_id, product_id, cost_price }
+export const updateProductCost = (data) => {
+  return api.post('/platform/products/cost', data)
 }
 
 // ======================================================

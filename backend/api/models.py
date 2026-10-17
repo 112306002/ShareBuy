@@ -146,7 +146,8 @@ class Campaigns(models.Model):
     # 商品簡介則沿用 Product.description，跟商城商品頁同一份。
     promo_copy = models.TextField(blank=True, default='', db_column='promo_copy')
 
-    # KOC 分潤方式（計算邏輯見 api/koc_commission.py）：
+    # KOC 分潤方式（計算邏輯見 api/koc_commission.py）。廠商不能自訂：新活動建立時
+    # 一律寫入平台累進制（progressive，3%／5%／7%），下面其他選項只為相容先前的活動。
     #   platform_tier 舊活動：平台統一級距，整月套用同一個分潤率（constants.KOC_COMMISSION_TIERS）
     #   fixed         廠商自訂：固定一個分潤率
     #   progressive   廠商自訂：階層式累進，每一段件數各用各的分潤率
@@ -283,6 +284,10 @@ class OrderItem(models.Model):
     unit_price = models.DecimalField(max_digits=10, decimal_places=2)
     subtotal = models.DecimalField(max_digits=10, decimal_places=2)
     apply_status = models.IntegerField(default=0)
+    # 訂單完成、建立廠商貨款（VendorReceivable）當下的商品成本價快照（單件）。
+    # 之後平台調整 Product.cost_price 不會影響已經賣出的訂單；
+    # null 代表當時商品還沒設定成本價，貨款會停在「待設定成本價」。
+    unit_cost = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, db_column='unit_cost')
 
     class Meta:
         db_table = 'OrderItem'
@@ -636,6 +641,10 @@ class Product(models.Model):
     price = models.IntegerField()
     discounted_price = models.IntegerField(blank=True, null=True)
     stock = models.IntegerField(default=0)
+    # 平台跟廠商談好的收貨成本價（單件，元）。ShareBuy 代收消費者貨款後，
+    # 依「成本價 × 件數」月結撥款給廠商；由平台端「商品成本價」設定，
+    # 還沒設定（null）的商品賣出後，貨款會停在「待設定成本價」不進月結。
+    cost_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, db_column='cost_price')
     category = models.CharField(max_length=100, blank=True, null=True)
     image_url = models.CharField(max_length=500, blank=True, null=True)
     status = models.CharField(max_length=50)
@@ -932,6 +941,9 @@ class Vendor(models.Model):
 
 class VendorInvoice(models.Model):
     """
+    【已停用】服務費制度已取消（改為平台依成本價月結撥款給廠商），
+    這張表只保留舊紀錄，程式不再寫入或讀取。
+
     平台開給廠商的 B2B 電子發票紀錄（平台服務費/抽成）。
     每次廠商結算完成後，依 platform_fee_rate 計算服務費金額，
     呼叫綠界 B2B 電子發票 API 開立，並把結果存下來。
@@ -995,13 +1007,14 @@ class VendorReceivable(models.Model):
     平台代收後，應撥付給 Vendor 的貨款。
 
     一張 Order 若有多個 Vendor，會依 Vendor 各建立一筆。
-    貨款與 15% 平台服務費分開記帳，不在此直接扣除服務費。
+    goods_amount = Σ 品項件數 × 成本價（OrderItem.unit_cost），不是消費者付的售價。
 
     amount_due = goods_amount + shipping_amount + adjustment_amount
     """
 
     STATUS_CHOICES = [
         ('pending', '等待撥款資格'),
+        ('cost_missing', '待設定成本價'),
         ('eligible', '可納入月結'),
         ('included', '已納入月結'),
         ('payout_pending', '月結撥款處理中'),
@@ -1040,8 +1053,7 @@ class VendorReceivable(models.Model):
         blank=True
     )
 
-    # 此 Vendor 在這張訂單中的商品成交額。
-    # 後續會依實際折扣歸屬計算；平台服務費不在此扣除。
+    # 此 Vendor 在這張訂單中的商品成本價合計（件數 × 成本價）。
     goods_amount = models.DecimalField(
         max_digits=14,
         decimal_places=2,
@@ -1067,7 +1079,6 @@ class VendorReceivable(models.Model):
     )
 
     # 平台實際應撥付金額。
-    # 不扣 15% 平台服務費；服務費由 VendorSettlement 另行收取。
     amount_due = models.DecimalField(
         max_digits=14,
         decimal_places=2,
@@ -1310,9 +1321,8 @@ class VendorPayoutBatch(models.Model):
     不另外建立 Payment 子表，讓畢專流程保持簡單。
 
     注意：
-    - 這裡是 ShareBuy -> Vendor 的貨款。
-    - Vendor -> ShareBuy 的 15% 平台服務費仍由 VendorSettlement 處理。
-    - 兩筆金流不互相抵銷。
+    - 這裡是 ShareBuy -> Vendor 的貨款，金額是本期各訂單的成本價合計。
+    - 舊制 Vendor -> ShareBuy 的 15% 服務費（VendorSettlement）已停用，資料表僅保留舊紀錄。
     """
 
     STATUS_CHOICES = [
@@ -1520,6 +1530,9 @@ class VendorPayoutBatch(models.Model):
 
 class VendorSettlement(models.Model):
     """
+    【已停用】服務費制度已取消（改為平台依成本價月結撥款給廠商），
+    這張表只保留舊紀錄，程式不再寫入或讀取。
+
     廠商週期結算單。
 
     一張結算單代表某 Vendor 在一段期間內應支付給 ShareBuy 的平台服務費。
@@ -1703,6 +1716,9 @@ class VendorSettlement(models.Model):
 
 class VendorSettlementItem(models.Model):
     """
+    【已停用】服務費制度已取消（改為平台依成本價月結撥款給廠商），
+    這張表只保留舊紀錄，程式不再寫入或讀取。
+
     Vendor 結算明細。
 
     一張 Order 如果涉及多個 Vendor，
@@ -1845,6 +1861,9 @@ class VendorSettlementItem(models.Model):
 
 class VendorSettlementPayment(models.Model):
     """
+    【已停用】服務費制度已取消（改為平台依成本價月結撥款給廠商），
+    這張表只保留舊紀錄，程式不再寫入或讀取。
+
     Vendor 實際付款給 ShareBuy 的紀錄。
 
     新制度不是平台撥款給 Vendor，而是 Vendor 需要繳平台結算款。

@@ -20,17 +20,17 @@ const isValidUuid = value => {
 }
 
 function Card({ children, className = "", hoverable, onClick }) {
-  return <div onClick={onClick} className={cn(`bg-white rounded-[1.5rem] border border-[#E2DDD4] shadow-sm ${hoverable ? 'hover:border-[#B89B6A] hover:shadow-[0_8px_28px_rgba(26,26,24,0.06)] transition-all cursor-pointer' : ''}`, className)}>{children}</div>
+  return <div onClick={onClick} className={cn(`bg-white rounded-[1.5rem] border border-edge shadow-sm ${hoverable ? 'hover:border-gold hover:shadow-[0_8px_28px_rgba(26,26,24,0.06)] transition-all cursor-pointer' : ''}`, className)}>{children}</div>
 }
 
 function Badge({ status }) {
   const cfg = {
-    active: { label: '招募中', cls: 'bg-[#FDF0ED] text-[#C8522A]', dot: 'bg-[#C8522A]' },
-    scheduled: { label: '排程中', cls: 'bg-[#F8F9FA] border border-[#E2DDD4] text-[#1A1A18]', dot: 'bg-[#B89B6A]' },
-    promo:  { label: '推廣中', cls: 'bg-[#F5F0E8] text-[#1A1A18]', dot: 'bg-[#1A1A18]' },
-    closed: { label: '已結案 (已失效)', cls: 'bg-white border border-[#E2DDD4] text-[#8C8880]', dot: 'bg-[#E2DDD4]' },
-    draft:  { label: '草稿', cls: 'bg-white border border-[#E2DDD4] text-[#8C8880]', dot: 'bg-[#8C8880]' },
-  }[status] || { label: status, cls: 'bg-gray-100 text-gray-500', dot: 'bg-gray-500' }
+    active: { label: '招募中', cls: 'bg-brand-soft text-brand', dot: 'bg-brand' },
+    scheduled: { label: '排程中', cls: 'bg-mist border border-edge text-ink', dot: 'bg-gold' },
+    promo:  { label: '推廣中', cls: 'bg-cream text-ink', dot: 'bg-brand' },
+    closed: { label: '已結案 (已失效)', cls: 'bg-white border border-edge text-muted', dot: 'bg-edge' },
+    draft:  { label: '草稿', cls: 'bg-white border border-edge text-muted', dot: 'bg-muted' },
+  }[status] || { label: status, cls: 'bg-mist text-muted', dot: 'bg-muted/50' }
   
   return (
     <span className={cn('inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider whitespace-nowrap', cfg.cls)}>
@@ -41,10 +41,10 @@ function Badge({ status }) {
 
 function Button({ variant = 'default', className, disabled, children, ...props }) {
   const variants = {
-    brand: 'bg-[#1A1A18] text-[#F5F0E8] hover:bg-[#C8522A] shadow-sm',
-    outline: 'border border-[#E2DDD4] bg-white text-[#1A1A18] hover:bg-[#F8F9FA]',
-    ghost: 'text-[#8C8880] hover:text-[#1A1A18] hover:bg-[#F8F9FA]',
-    default: 'bg-[#F5F0E8] text-[#1A1A18] hover:bg-[#E2DDD4]'
+    brand: 'bg-brand text-white hover:bg-brand-dark shadow-sm',
+    outline: 'border border-edge bg-white text-ink hover:bg-mist',
+    ghost: 'text-muted hover:text-ink hover:bg-mist',
+    default: 'bg-cream text-ink hover:bg-edge'
   }
   return (
     <button disabled={disabled} className={cn('inline-flex items-center justify-center px-4 py-2 rounded-full text-sm font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap', variants[variant], className)} {...props}>
@@ -56,8 +56,8 @@ function Button({ variant = 'default', className, disabled, children, ...props }
 function Input({ label, ...props }) {
   return (
     <div className="flex flex-col gap-1.5 w-full">
-      <label className="text-xs font-bold text-[#8C8880] uppercase tracking-wider">{label}</label>
-      <input className="w-full bg-[#F8F9FA] border border-[#E2DDD4] rounded-xl px-4 py-3 text-sm text-[#1A1A18] outline-none focus:border-[#C8522A] focus:ring-4 focus:ring-[#C8522A]/10 transition-all placeholder:text-[#8C8880]/50 disabled:opacity-60 disabled:cursor-not-allowed" {...props} />
+      <label className="text-xs font-bold text-muted uppercase tracking-wider">{label}</label>
+      <input className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all placeholder:text-muted/50 disabled:opacity-60 disabled:cursor-not-allowed" {...props} />
     </div>
   )
 }
@@ -74,7 +74,7 @@ function Thumb({ emoji, size = 'md' }) {
     typeof emoji === 'string' && /^https?:\/\//.test(emoji)
 
   return (
-    <div className={cn('bg-[#F5F0E8] border border-[#E2DDD4] flex items-center justify-center shrink-0 overflow-hidden', box)}>
+    <div className={cn('bg-cream border border-edge flex items-center justify-center shrink-0 overflow-hidden', box)}>
       {isImageUrl ? (
         <img
           src={emoji}
@@ -93,8 +93,8 @@ function Thumb({ emoji, size = 'md' }) {
 
 function ProgressBar({ value }) {
   return (
-    <div className="h-1.5 bg-[#F5F0E8] rounded-full overflow-hidden w-full">
-      <div className="h-full bg-[#C8522A] rounded-full transition-all duration-1000" style={{ width: `${value}%` }} />
+    <div className="h-1.5 bg-cream rounded-full overflow-hidden w-full">
+      <div className="h-full bg-brand rounded-full transition-all duration-1000" style={{ width: `${value}%` }} />
     </div>
   )
 }
@@ -103,12 +103,12 @@ function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }) {
   if (!open) return null
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200">
-      <div className="absolute inset-0 bg-[#1A1A18]/60 backdrop-blur-sm" onClick={onClose} />
-      <div className={cn("relative w-full bg-white rounded-[1.5rem] sm:rounded-[2rem] shadow-2xl overflow-hidden border border-[#E2DDD4] animate-in zoom-in-95 duration-300 flex flex-col max-h-[95vh] sm:max-h-[90vh]", maxWidth)}>
+      <div className="absolute inset-0 bg-ink/60 backdrop-blur-sm" onClick={onClose} />
+      <div className={cn("relative w-full bg-white rounded-[1.5rem] sm:rounded-[2rem] shadow-2xl overflow-hidden border border-edge animate-in zoom-in-95 duration-300 flex flex-col max-h-[95vh] sm:max-h-[90vh]", maxWidth)}>
         {title && (
-          <div className="px-4 sm:px-8 pt-5 sm:pt-8 pb-4 sm:pb-5 border-b border-[#E2DDD4] bg-[#F8F9FA] flex justify-between items-center shrink-0">
-            <h2 className="font-serif text-lg sm:text-2xl font-bold text-[#1A1A18]">{title}</h2>
-            <button onClick={onClose} className="p-2 rounded-full text-[#8C8880] hover:bg-[#E2DDD4] hover:text-[#1A1A18] transition-colors"><X size={18}/></button>
+          <div className="px-4 sm:px-8 pt-5 sm:pt-8 pb-4 sm:pb-5 border-b border-edge bg-mist flex justify-between items-center shrink-0">
+            <h2 className="font-display text-lg sm:text-2xl font-bold text-ink">{title}</h2>
+            <button onClick={onClose} className="p-2 rounded-full text-muted hover:bg-edge hover:text-ink transition-colors"><X size={18}/></button>
           </div>
         )}
         {children}
@@ -127,84 +127,20 @@ const newBundleRow = () => ({
   quantity: '1'
 })
 
-// ── KOC 分潤設定（廠商自己選固定或階層式）──
-// 後端沒回傳限制時用的預設值；實際以後端 commission_limits 為準
-const DEFAULT_COMMISSION_LIMITS = { min_rate: 3, max_rate: 15, max_tiers: 3, platform_base_rate: 3, service_fee_rate: 15 }
-
-// 階層式的預設三層：第 1–10 件、第 11–50 件、第 51 件以上（最後一層沒有上限，upTo 留空）
-const defaultCommissionTiers = () => [
-  { upTo: '10', rate: '3' },
-  { upTo: '50', rate: '5' },
-  { upTo: '', rate: '10' },
-]
-
-// 後端的 commission → 表單欄位。舊活動（平台統一級距）打開編輯時，先帶入固定分潤的預設值
-function commissionFormFromApi(commission) {
-  if (commission?.mode === 'progressive' && commission.tiers?.length) {
-    return {
-      commissionMode: 'progressive',
-      commissionRate: String(commission.base_rate ?? DEFAULT_COMMISSION_LIMITS.min_rate),
-      commissionTiers: commission.tiers.map(tier => ({
-        upTo: tier.max_quantity == null ? '' : String(tier.max_quantity),
-        rate: String(tier.rate),
-      })),
-    }
-  }
-  return {
-    commissionMode: 'fixed',
-    commissionRate: String(commission?.base_rate ?? DEFAULT_COMMISSION_LIMITS.min_rate),
-    commissionTiers: defaultCommissionTiers(),
-  }
+// ── KOC 分潤：平台統一的累進制，廠商不能自訂 ──
+// 後端沒回傳時用的預設顯示；實際以後端 platform_commission 為準
+const DEFAULT_PLATFORM_COMMISSION = {
+  mode: 'progressive',
+  label: '累進制 3%–7%',
+  base_rate: '3',
+  tiers: [
+    { name: '第 1 層', min_quantity: 1, max_quantity: 10, rate: '3' },
+    { name: '第 2 層', min_quantity: 11, max_quantity: 50, rate: '5' },
+    { name: '第 3 層', min_quantity: 51, max_quantity: null, rate: '7' },
+  ],
 }
 
-const isValidRate = (value, limits) => {
-  if (value === '' || value === null || value === undefined) return false
-  const rate = Number(value)
-  return Number.isFinite(rate) && rate >= limits.min_rate && rate <= limits.max_rate
-}
-
-// 檢查表單上的分潤設定，回傳要顯示的錯誤訊息（沒問題回傳空字串）。規則跟後端一致
-function commissionFormError(form, limits) {
-  const range = `${limits.min_rate}% 到 ${limits.max_rate}%`
-  // 固定制一律是平台基本分潤率，沒有可以填錯的欄位
-  if (form.commissionMode !== 'progressive') return ''
-  const tiers = form.commissionTiers || []
-  if (tiers.length < 2) return '階層式分潤至少要設定兩層'
-  let previousUpTo = 0
-  let previousRate = null
-  for (let index = 0; index < tiers.length; index += 1) {
-    const tier = tiers[index]
-    const label = `第 ${index + 1} 層`
-    if (!isValidRate(tier.rate, limits)) return `${label}的分潤比例需介於 ${range} 之間`
-    if (previousRate !== null && Number(tier.rate) < previousRate) return `${label}的分潤比例不能比前一層低`
-    previousRate = Number(tier.rate)
-    if (index < tiers.length - 1) {
-      const upTo = Number(tier.upTo)
-      if (tier.upTo === '' || !Number.isInteger(upTo) || upTo < 1) return `${label}請填到第幾件（整數）`
-      if (upTo <= previousUpTo) return `${label}的件數要比前一層大`
-      previousUpTo = upTo
-    }
-  }
-  return ''
-}
-
-// 表單 → 送給後端的欄位
-function commissionPayload(form) {
-  if (form.commissionMode === 'progressive') {
-    const tiers = form.commissionTiers || []
-    return {
-      commission_mode: 'progressive',
-      commission_tiers: tiers.map((tier, index) => [
-        index === tiers.length - 1 ? null : Number(tier.upTo),
-        Number(tier.rate),
-      ]),
-    }
-  }
-  // 固定制的分潤率由後端決定（平台基本分潤率），不用送
-  return { commission_mode: 'fixed' }
-}
-
-function CampaignWizard({ open, onClose, onComplete, initialData, existingProducts, existingBundles = [], onBundleCreated, commissionLimits = DEFAULT_COMMISSION_LIMITS }) {
+function CampaignWizard({ open, onClose, onComplete, initialData, existingProducts, existingBundles = [], onBundleCreated, platformCommission = DEFAULT_PLATFORM_COMMISSION }) {
   const { toast } = useToast()
   const [step, setStep] = useState(0)
   const [prodMode, setProdMode] = useState('existing')
@@ -236,10 +172,8 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     discountType: 'percentage',
     discountValue: '',
     kocCommissionRate: '',
-    // 分潤方式：fixed 固定、progressive 階層式累進
-    ...commissionFormFromApi(null),
+    // 既有活動的分潤設定（後端的 commission）；新活動用平台設定
     commission: null,
-    commissionLocked: false,
 
     status: 'draft',
     couponUsed: false,
@@ -356,49 +290,11 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
   // 就以優惠價為基準去算折扣後金額，而不是用原價。
   const originalPrice = channelDiscountedPrice ?? listPrice
   const discountValue = Number(form.discountValue) || 0
-  // 已有 KOC 接案的活動，分潤設定鎖定不能改
-  const commissionLocked = Boolean(form.commissionLocked)
-  const commissionError = commissionLocked ? '' : commissionFormError(form, commissionLimits)
-  // 預估每件分潤用的比例：固定就是那個比例；階層式是第一層到最後一層的範圍
-  const commissionRates = commissionLocked && form.commission?.tiers?.length
-    ? form.commission.tiers.map(tier => Number(tier.rate))
-    : form.commissionMode === 'progressive'
-      ? (form.commissionTiers || []).map(tier => Number(tier.rate) || 0)
-      // 固定制一律是平台基本分潤率
-      : [Number(commissionLimits.platform_base_rate ?? 3)]
+  // KOC 分潤由平台統一決定：既有活動顯示它建立時存的設定，新活動顯示目前的平台設定
+  const shownCommission = form.commission || platformCommission
+  const commissionRates = (shownCommission.tiers || []).map(tier => Number(tier.rate) || 0)
   const commissionRate = commissionRates[0] || 0
   const maxCommissionRate = commissionRates[commissionRates.length - 1] || 0
-
-  const setCommissionTier = (index, key) => event => {
-    const value = event.target.value
-    setForm(previous => ({
-      ...previous,
-      commissionTiers: previous.commissionTiers.map((tier, i) => (i === index ? { ...tier, [key]: value } : tier)),
-    }))
-  }
-
-  // 新增一層：加在最後面（新的最後一層沒有上限），原本的最後一層要補上件數
-  const addCommissionTier = () => {
-    setForm(previous => {
-      const tiers = previous.commissionTiers
-      const last = tiers[tiers.length - 1]
-      return {
-        ...previous,
-        commissionTiers: [...tiers.slice(0, -1), { ...last, upTo: '' }, { upTo: '', rate: last.rate }],
-      }
-    })
-  }
-
-  // 移除最後一層：前一層變成沒有上限
-  const removeCommissionTier = () => {
-    setForm(previous => {
-      const tiers = previous.commissionTiers.slice(0, -1)
-      return {
-        ...previous,
-        commissionTiers: tiers.map((tier, i) => (i === tiers.length - 1 ? { ...tier, upTo: '' } : tier)),
-      }
-    })
-  }
 
   const estimatedPrice =
     form.discountType === 'percentage'
@@ -412,17 +308,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
   const maxEstimatedCommission =
     safeEstimatedPrice * (maxCommissionRate / 100)
 
-  // 誰出這筆分潤：平台從 15% 服務費裡負擔基本額度，超過的部分是廠商加碼、併入月結單。
-  // 舊活動（平台統一級距）全部由平台負擔，沒有加碼。
-  const platformBaseRate = Number(commissionLimits.platform_base_rate ?? 3)
-  const serviceFeeRate = Number(commissionLimits.service_fee_rate ?? 15)
-  const hasVendorBonus = !(commissionLocked && form.commission?.mode === 'platform_tier')
-  const bonusRateOf = rate => (hasVendorBonus ? Math.max(0, rate - platformBaseRate) : 0)
-  const minBonusRate = bonusRateOf(commissionRate)
-  const maxBonusRate = bonusRateOf(maxCommissionRate)
-  // 12 → '12'、12.5 → '12.5'
-  const percentText = value => String(Math.round(value * 100) / 100)
-  const rangeText = (low, high, format) => (high > low ? `${format(low)} ~ ${format(high)}` : format(low))
 
   // ── 同一商品同一時間只能綁一個活動 ──
   // 編輯中的活動本身不算佔用；日期都是 YYYY-MM-DD 字串，可以直接用字串比大小。
@@ -707,7 +592,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       discount_type: form.discountType,
       discount_value: Number(form.discountValue),
       // 分潤方式由廠商決定；已有 KOC 接案時設定已鎖定，不送，後端會維持原本的設定
-      ...(commissionLocked ? {} : commissionPayload(form)),
 
       promo_days: Number(form.promoDays),
       start_date: form.startDate,
@@ -747,26 +631,26 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
   if (!open) return null
   return (
     <Modal open={open} onClose={onClose} maxWidth="max-w-xl">
-      <div className="px-4 sm:px-8 pt-6 sm:pt-8 pb-4 sm:pb-5 border-b border-[#E2DDD4] bg-[#F8F9FA] shrink-0">
+      <div className="px-4 sm:px-8 pt-6 sm:pt-8 pb-4 sm:pb-5 border-b border-edge bg-mist shrink-0">
         <div className="flex items-center justify-between mb-4 sm:mb-6">
-          <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#1A1A18]">
+          <h2 className="font-display text-xl sm:text-2xl font-bold text-ink">
             {initialData && initialData.status === 'draft'
               ? '編輯任務草稿'
               : initialData
                 ? '編輯任務'
                 : '發佈 KOC 專屬任務'}
           </h2>
-          <button onClick={onClose} className="p-2 rounded-full text-[#8C8880] hover:bg-[#E2DDD4] hover:text-[#1A1A18] transition-colors"><X size={18}/></button>
+          <button onClick={onClose} className="p-2 rounded-full text-muted hover:bg-edge hover:text-ink transition-colors"><X size={18}/></button>
         </div>
         <div className="flex items-center gap-1 overflow-x-auto pb-2 scrollbar-hide">
           {STEPS.map((s, i) => (
             <div key={s} className="flex items-center flex-1 last:flex-none min-w-max">
               <div className={cn('w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 transition-all',
-                i < step ? 'bg-[#C8522A] text-white' : i === step ? 'bg-[#1A1A18] text-white' : 'bg-[#E2DDD4] text-[#8C8880]')}>
+                i < step ? 'bg-brand text-white' : i === step ? 'bg-brand-dark text-white' : 'bg-edge text-muted')}>
                 {i < step ? <Check size={12}/> : i+1}
               </div>
-              <span className={cn('text-[11px] font-bold ml-2 tracking-wider whitespace-nowrap', i <= step ? 'text-[#1A1A18]' : 'text-[#8C8880]')}>{s}</span>
-              {i < STEPS.length-1 && <div className={cn('flex-1 w-4 sm:w-auto h-0.5 mx-2 sm:mx-3 rounded-full', i < step ? 'bg-[#C8522A]' : 'bg-[#E2DDD4]')}/>}
+              <span className={cn('text-[11px] font-bold ml-2 tracking-wider whitespace-nowrap', i <= step ? 'text-ink' : 'text-muted')}>{s}</span>
+              {i < STEPS.length-1 && <div className={cn('flex-1 w-4 sm:w-auto h-0.5 mx-2 sm:mx-3 rounded-full', i < step ? 'bg-brand' : 'bg-edge')}/>}
             </div>
           ))}
         </div>
@@ -797,24 +681,24 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
           </div>
 
           <div className="flex flex-col gap-1.5 pt-2">
-            <label className="text-xs font-bold text-[#8C8880] uppercase tracking-wider">優惠碼有效天數 (接案截止後) *</label>
+            <label className="text-xs font-bold text-muted uppercase tracking-wider">優惠碼有效天數 (接案截止後) *</label>
             <select 
               value={form.promoDays} 
               onChange={set('promoDays')} 
-              className="w-full bg-[#F8F9FA] border border-[#E2DDD4] rounded-xl px-4 py-3 text-sm text-[#1A1A18] outline-none focus:border-[#C8522A] focus:ring-4 focus:ring-[#C8522A]/10 transition-all appearance-none"
+              className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all appearance-none"
             >
               {[1, 2, 3, 4, 5, 6, 7].map(d => (
                 <option key={d} value={d}>{d} 天 (到期自動失效)</option>
               ))}
             </select>
-            <p className="text-[10px] text-[#8C8880] mt-0.5 ml-1">接案任務截止後，消費者仍可使用該折扣碼下單的天數</p>
+            <p className="text-[10px] text-muted mt-0.5 ml-1">接案任務截止後，消費者仍可使用該折扣碼下單的天數</p>
           </div>
           {selectedBoundCampaigns.length > 0 && (
             <div className={cn(
               'rounded-xl border p-4 text-xs font-bold',
               hasScheduleConflict
-                ? 'bg-[#FDF0ED] border-[#C8522A]/30 text-[#C8522A]'
-                : 'bg-[#F8F9FA] border-[#E2DDD4] text-[#8C8880]'
+                ? 'bg-brand-soft border-brand/30 text-brand'
+                : 'bg-mist border-edge text-muted'
             )}>
               <div className="mb-1.5">
                 已選商品「{form.prodName}」在以下期間已被其他活動綁定，本活動日期不能與其重疊：
@@ -833,23 +717,23 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
         {step === 1 && <>
           {locked && (
-            <div className="flex items-start gap-2 bg-[#F8F9FA] border border-[#E2DDD4] rounded-xl p-4 text-xs font-bold text-[#8C8880]">
+            <div className="flex items-start gap-2 bg-mist border border-edge rounded-xl p-4 text-xs font-bold text-muted">
               <Lock size={14} className="shrink-0 mt-0.5" />
               此活動已有優惠碼被使用，綁定商品無法再變更
             </div>
           )}
-          <div className="flex flex-col sm:flex-row bg-[#F8F9FA] border border-[#E2DDD4] rounded-xl p-1 mb-4 gap-1 sm:gap-0">
-            <button disabled={locked} onClick={() => switchProdMode('existing')} className={cn("flex-1 py-2 text-xs font-bold rounded-lg transition-all disabled:opacity-50", prodMode === 'existing' ? "bg-white text-[#1A1A18] shadow-sm" : "text-[#8C8880]")}>選擇庫存商品</button>
-            <button disabled={locked} onClick={() => switchProdMode('bundle')} className={cn("flex-1 py-2 text-xs font-bold rounded-lg transition-all disabled:opacity-50", prodMode === 'bundle' ? "bg-white text-[#1A1A18] shadow-sm" : "text-[#8C8880]")}>選擇組合商品</button>
-            <button disabled={locked} onClick={() => switchProdMode('new')} className={cn("flex-1 py-2 text-xs font-bold rounded-lg transition-all disabled:opacity-50", prodMode === 'new' ? "bg-white text-[#1A1A18] shadow-sm" : "text-[#8C8880]")}>建立新商品</button>
+          <div className="flex flex-col sm:flex-row bg-mist border border-edge rounded-xl p-1 mb-4 gap-1 sm:gap-0">
+            <button disabled={locked} onClick={() => switchProdMode('existing')} className={cn("flex-1 py-2 text-xs font-bold rounded-lg transition-all disabled:opacity-50", prodMode === 'existing' ? "bg-white text-ink shadow-sm" : "text-muted")}>選擇庫存商品</button>
+            <button disabled={locked} onClick={() => switchProdMode('bundle')} className={cn("flex-1 py-2 text-xs font-bold rounded-lg transition-all disabled:opacity-50", prodMode === 'bundle' ? "bg-white text-ink shadow-sm" : "text-muted")}>選擇組合商品</button>
+            <button disabled={locked} onClick={() => switchProdMode('new')} className={cn("flex-1 py-2 text-xs font-bold rounded-lg transition-all disabled:opacity-50", prodMode === 'new' ? "bg-white text-ink shadow-sm" : "text-muted")}>建立新商品</button>
           </div>
 
           {prodMode !== 'new' ? (
             <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-bold text-[#8C8880] uppercase tracking-wider">
+              <label className="text-xs font-bold text-muted uppercase tracking-wider">
                 {prodMode === 'bundle' ? '選擇組合商品 *' : '從商品庫選擇 *'}
               </label>
-              <select disabled={locked} value={form.prodId} onChange={handleSelectProduct} className="w-full bg-[#F8F9FA] border border-[#E2DDD4] rounded-xl px-4 py-3 text-sm text-[#1A1A18] outline-none focus:border-[#C8522A] focus:ring-4 focus:ring-[#C8522A]/10 transition-all appearance-none disabled:opacity-60">
+              <select disabled={locked} value={form.prodId} onChange={handleSelectProduct} className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all appearance-none disabled:opacity-60">
                 <option value="">
                   {prodMode === 'bundle' ? '＋ 搭配新組合' : '請選擇要推廣的商品...'}
                 </option>
@@ -878,7 +762,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
               </select>
 
               {hasScheduleConflict && (
-                <div className="mt-2 flex flex-col sm:flex-row sm:items-center gap-2 rounded-xl border border-[#C8522A]/30 bg-[#FDF0ED] p-3 text-[11px] font-bold text-[#C8522A]">
+                <div className="mt-2 flex flex-col sm:flex-row sm:items-center gap-2 rounded-xl border border-brand/30 bg-brand-soft p-3 text-[11px] font-bold text-brand">
                   <span className="flex-1">
                     此商品在 {conflictingCampaigns.map(bound => `「${bound.name}」${bound.start_date} ~ ${bound.occupied_until}`).join('、')} 已被綁定，
                     與本活動日期（{form.startDate} ~ {form.recruitEndDate}）重疊。請回上一步調整排程日期，或改選其他商品。
@@ -886,7 +770,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                   <button
                     type="button"
                     onClick={() => setStep(0)}
-                    className="shrink-0 rounded-full border border-[#C8522A] px-3 py-1 hover:bg-white transition-colors"
+                    className="shrink-0 rounded-full border border-brand px-3 py-1 hover:bg-white transition-colors"
                   >
                     回上一步改日期
                   </button>
@@ -894,8 +778,8 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
               )}
               
               {isNewBundle && (
-                <div className="mt-3 flex flex-col gap-3 p-4 border border-[#E2DDD4] rounded-xl bg-white">
-                  <div className="flex items-center gap-4 p-3 bg-[#F8F9FA] border border-dashed border-[#E2DDD4] rounded-xl">
+                <div className="mt-3 flex flex-col gap-3 p-4 border border-edge rounded-xl bg-white">
+                  <div className="flex items-center gap-4 p-3 bg-mist border border-dashed border-edge rounded-xl">
                     <Thumb emoji={bundleImageUrl || '📦'} size="md" />
                     <div className="flex-1 min-w-0">
                       <input
@@ -910,7 +794,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                           type="button"
                           disabled={locked || uploading}
                           onClick={() => fileInputRef.current?.click()}
-                          className="inline-flex items-center gap-2 text-xs font-bold text-[#1A1A18] bg-white border border-[#E2DDD4] hover:border-[#1A1A18] px-4 py-2 rounded-full transition-all disabled:opacity-50"
+                          className="inline-flex items-center gap-2 text-xs font-bold text-ink bg-white border border-edge hover:border-brand px-4 py-2 rounded-full transition-all disabled:opacity-50"
                         >
                           <Upload size={14} />{uploading ? '上傳中...' : form.prodImageUrl ? '更換組合圖片' : '上傳組合圖片'}
                         </button>
@@ -919,13 +803,13 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                             type="button"
                             disabled={locked || uploading}
                             onClick={() => setForm(previous => ({ ...previous, prodImageUrl: '', thumbnail: '📦' }))}
-                            className="text-xs font-bold text-[#8C8880] hover:text-[#C8522A] px-2 py-1 disabled:opacity-50"
+                            className="text-xs font-bold text-muted hover:text-brand px-2 py-1 disabled:opacity-50"
                           >
                             移除
                           </button>
                         )}
                       </div>
-                      <p className="text-[10px] text-[#8C8880] mt-1.5">
+                      <p className="text-[10px] text-muted mt-1.5">
                         {form.prodImageUrl
                           ? '使用上傳的組合圖片'
                           : bundleFallbackImage
@@ -935,7 +819,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                     </div>
                   </div>
 
-                  <div className="text-xs font-bold text-[#8C8880] uppercase tracking-wider">組合內容 *</div>
+                  <div className="text-xs font-bold text-muted uppercase tracking-wider">組合內容 *</div>
 
                   {bundleRows.map(row => {
                     const chosenElsewhere = new Set(
@@ -949,7 +833,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                           disabled={locked}
                           value={row.productId}
                           onChange={e => updateBundleRow(row.key, { productId: e.target.value })}
-                          className="flex-1 min-w-0 bg-[#F8F9FA] border border-[#E2DDD4] rounded-xl px-3 py-2.5 text-sm text-[#1A1A18] outline-none focus:border-[#C8522A] appearance-none disabled:opacity-60"
+                          className="flex-1 min-w-0 bg-mist border border-edge rounded-xl px-3 py-2.5 text-sm text-ink outline-none focus:border-brand appearance-none disabled:opacity-60"
                         >
                           <option value="">選擇商品...</option>
                           {existingProducts.map(option => (
@@ -962,7 +846,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                             </option>
                           ))}
                         </select>
-                        <span className="text-xs font-bold text-[#8C8880]">x</span>
+                        <span className="text-xs font-bold text-muted">x</span>
                         <input
                           type="number"
                           min="1"
@@ -970,16 +854,16 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                           disabled={locked}
                           value={row.quantity}
                           onChange={e => updateBundleRow(row.key, { quantity: e.target.value })}
-                          className="w-14 bg-[#F8F9FA] border border-[#E2DDD4] rounded-xl px-2 py-2.5 text-sm text-center outline-none focus:border-[#C8522A] disabled:opacity-60"
+                          className="w-14 bg-mist border border-edge rounded-xl px-2 py-2.5 text-sm text-center outline-none focus:border-brand disabled:opacity-60"
                         />
-                        <span className="w-16 text-right text-[11px] font-mono text-[#8C8880] hidden sm:block">
+                        <span className="w-16 text-right text-[11px] font-mono text-muted hidden sm:block">
                           {product ? formatCurrency(product.price * (Number(row.quantity) || 0)) : '—'}
                         </span>
                         <button
                           type="button"
                           disabled={locked || bundleRows.length <= 1}
                           onClick={() => setBundleRows(rows => rows.filter(other => other.key !== row.key))}
-                          className="p-1.5 rounded-full text-[#8C8880] hover:text-[#C8522A] hover:bg-[#FDF0ED] transition-colors disabled:opacity-30"
+                          className="p-1.5 rounded-full text-muted hover:text-brand hover:bg-brand-soft transition-colors disabled:opacity-30"
                           title="移除這一列"
                         >
                           <X size={14} />
@@ -992,7 +876,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                     type="button"
                     disabled={locked || bundleRows.length >= existingProducts.length}
                     onClick={() => setBundleRows(rows => [...rows, newBundleRow()])}
-                    className="self-start inline-flex items-center gap-1.5 text-xs font-bold text-[#C8522A] px-3 py-1 rounded-full hover:bg-[#FDF0ED] transition-colors disabled:opacity-40"
+                    className="self-start inline-flex items-center gap-1.5 text-xs font-bold text-brand px-3 py-1 rounded-full hover:bg-brand-soft transition-colors disabled:opacity-40"
                   >
                     <Plus size={13} />再加一個商品
                   </button>
@@ -1016,40 +900,40 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                     />
                   </div>
 
-                  <div className="text-[11px] font-bold text-[#8C8880] flex flex-wrap gap-x-4 gap-y-1">
+                  <div className="text-[11px] font-bold text-muted flex flex-wrap gap-x-4 gap-y-1">
                     <span>單品原價加總 {formatCurrency(bundleItemsTotal)}</span>
                     {Number(form.prodPrice) > 0 && bundleItemsTotal > Number(form.prodPrice) && (
-                      <span className="text-[#C8522A]">消費者省 {formatCurrency(bundleItemsTotal - Number(form.prodPrice))}</span>
+                      <span className="text-brand">消費者省 {formatCurrency(bundleItemsTotal - Number(form.prodPrice))}</span>
                     )}
                     <span>目前可售 {bundleAvailableSets} 組</span>
                   </div>
-                  <p className="text-[10px] text-[#8C8880] -mt-1">
+                  <p className="text-[10px] text-muted -mt-1">
                     組合不另外記庫存，消費者下單時直接扣各商品庫存。組合會在儲存草稿或發佈任務時一起建立。
                   </p>
 
                   {bundleError && filledBundleRows.length > 0 && (
-                    <p className="text-[11px] font-bold text-[#C8522A]">{bundleError}</p>
+                    <p className="text-[11px] font-bold text-brand">{bundleError}</p>
                   )}
                 </div>
               )}
 
               {form.prodName && !isNewBundle && (
-                <div className="mt-4 flex items-center gap-4 p-4 border border-[#E2DDD4] rounded-xl bg-white">
+                <div className="mt-4 flex items-center gap-4 p-4 border border-edge rounded-xl bg-white">
                    <Thumb emoji={form.thumbnail} size="sm" />
                    <div>
-                     <div className="font-bold text-sm text-[#1A1A18]">{form.prodName}</div>
-                     <div className="text-xs text-[#8C8880] font-mono mt-0.5 flex flex-wrap gap-2">
+                     <div className="font-bold text-sm text-ink">{form.prodName}</div>
+                     <div className="text-xs text-muted font-mono mt-0.5 flex flex-wrap gap-2">
                        {channelDiscountedPrice ? (
                          <>
                            <span className="line-through">售價: {formatCurrency(form.prodPrice)}</span>
-                           <span className="text-[#C8522A] font-bold">{formatCurrency(channelDiscountedPrice)}</span>
+                           <span className="text-brand font-bold">{formatCurrency(channelDiscountedPrice)}</span>
                          </>
                        ) : (
                          <span>售價: {formatCurrency(form.prodPrice)}</span>
                        )}
                      </div>
                      {prodMode === 'bundle' && selectedExistingProduct?.items?.length > 0 && (
-                       <div className="text-[11px] text-[#8C8880] font-bold mt-1">
+                       <div className="text-[11px] text-muted font-bold mt-1">
                          內含：{selectedExistingProduct.items.map(item => `${item.product_name} x${item.quantity}`).join('、')}
                        </div>
                      )}
@@ -1059,7 +943,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
             </div>
           ) : (
             <>
-              <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-5 p-4 sm:p-5 bg-[#F8F9FA] border border-dashed border-[#E2DDD4] rounded-2xl text-center sm:text-left">
+              <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-5 p-4 sm:p-5 bg-mist border border-dashed border-edge rounded-2xl text-center sm:text-left">
                 <Thumb emoji={form.thumbnail} size="lg" />
                 <div className="flex-1">
                   <input
@@ -1072,7 +956,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                   <button
                     disabled={locked || uploading}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-2 text-xs font-bold text-[#1A1A18] bg-white border border-[#E2DDD4] hover:border-[#1A1A18] px-4 py-2 rounded-full transition-all disabled:opacity-50"
+                    className="inline-flex items-center gap-2 text-xs font-bold text-ink bg-white border border-edge hover:border-brand px-4 py-2 rounded-full transition-all disabled:opacity-50"
                   >
                     <Upload size={14}/>{uploading ? "上傳中..." : "上傳新圖片"}
                   </button>
@@ -1084,12 +968,12 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 <Input label="提供庫存 *" type="number" value={form.prodStock} onChange={set('prodStock')} placeholder="100" />
               </div>
               <div className="flex flex-col gap-1.5 w-full">
-                <label className="text-xs font-bold text-[#8C8880] uppercase tracking-wider">商品分類</label>
+                <label className="text-xs font-bold text-muted uppercase tracking-wider">商品分類</label>
                 <select
                   disabled={locked}
                   value={form.prodCategory}
                   onChange={set('prodCategory')}
-                  className="w-full bg-[#F8F9FA] border border-[#E2DDD4] rounded-xl px-4 py-3 text-sm text-[#1A1A18] outline-none focus:border-[#C8522A] focus:ring-4 focus:ring-[#C8522A]/10 transition-all appearance-none disabled:opacity-60"
+                  className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all appearance-none disabled:opacity-60"
                 >
                   <option value="">選擇分類</option>
                   {categoryOptions.map(c => <option key={c.code} value={c.code}>{c.label}</option>)}
@@ -1099,18 +983,18 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
           )}
 
           {/* ── 給 KOC 的文案素材 ── */}
-          <div className="pt-4 mt-2 border-t border-[#E2DDD4] flex flex-col gap-4">
+          <div className="pt-4 mt-2 border-t border-edge flex flex-col gap-4">
             <div>
-              <div className="text-sm font-bold text-[#1A1A18]">給 KOC 的文案素材</div>
-              <p className="text-[11px] text-[#8C8880] mt-0.5">
+              <div className="text-sm font-bold text-ink">給 KOC 的文案素材</div>
+              <p className="text-[11px] text-muted mt-0.5">
                 KOC 接案後會看到這兩段內容，可以參考或直接引用來發文。
               </p>
             </div>
 
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-[#8C8880] uppercase tracking-wider">商品簡介</label>
-                <span className="text-[10px] text-[#8C8880]">{form.prodDescription.length} / 5000</span>
+                <label className="text-xs font-bold text-muted uppercase tracking-wider">商品簡介</label>
+                <span className="text-[10px] text-muted">{form.prodDescription.length} / 5000</span>
               </div>
               <textarea
                 value={form.prodDescription}
@@ -1118,9 +1002,9 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 maxLength={5000}
                 rows={4}
                 placeholder="例：SPF50+ PA++++ 清爽不黏膩，適合夏天通勤、戶外活動，敏感肌可用。"
-                className="w-full bg-[#F8F9FA] border border-[#E2DDD4] rounded-xl px-4 py-3 text-sm text-[#1A1A18] outline-none focus:border-[#C8522A] focus:ring-4 focus:ring-[#C8522A]/10 transition-all resize-y placeholder:text-[#8C8880]/50"
+                className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all resize-y placeholder:text-muted/50"
               />
-              <p className="text-[10px] text-[#8C8880] ml-1">
+              <p className="text-[10px] text-muted ml-1">
                 {prodMode === 'new' || isNewBundle
                   ? '會存成這個商品的介紹，商城商品頁也會顯示。'
                   : '選擇商品後會帶入目前的介紹；修改會同步更新商城商品頁。'}
@@ -1129,7 +1013,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-bold text-[#8C8880] uppercase tracking-wider">推廣文案（制式文案）</label>
+                <label className="text-xs font-bold text-muted uppercase tracking-wider">推廣文案（制式文案）</label>
                 <div className="flex items-center gap-2">
                   <input
                     type="file"
@@ -1141,11 +1025,11 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                   <button
                     type="button"
                     onClick={() => copyFileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1A1A18] bg-white border border-[#E2DDD4] hover:border-[#1A1A18] px-3 py-1 rounded-full transition-all"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-ink bg-white border border-edge hover:border-brand px-3 py-1 rounded-full transition-all"
                   >
                     <Upload size={12} />匯入 .txt
                   </button>
-                  <span className="text-[10px] text-[#8C8880]">{form.promoCopy.length} / 5000</span>
+                  <span className="text-[10px] text-muted">{form.promoCopy.length} / 5000</span>
                 </div>
               </div>
               <textarea
@@ -1154,9 +1038,9 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 maxLength={5000}
                 rows={7}
                 placeholder={'例：\n☀️ 夏天出門最怕曬黑又黏膩？\n這瓶防曬我已經用了一整個月，清爽到幾乎感覺不到有擦！\n✔ SPF50+ PA++++\n✔ 敏感肌也能用\n👉 用我的專屬折扣碼下單再折 15%'}
-                className="w-full bg-[#F8F9FA] border border-[#E2DDD4] rounded-xl px-4 py-3 text-sm text-[#1A1A18] outline-none focus:border-[#C8522A] focus:ring-4 focus:ring-[#C8522A]/10 transition-all resize-y placeholder:text-[#8C8880]/50 whitespace-pre-wrap"
+                className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all resize-y placeholder:text-muted/50 whitespace-pre-wrap"
               />
-              <p className="text-[10px] text-[#8C8880] ml-1">
+              <p className="text-[10px] text-muted ml-1">
                 選填。可直接貼上，或匯入純文字檔；換行與 emoji 都會保留。
               </p>
             </div>
@@ -1166,21 +1050,21 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         {step === 2 && (
           <>
             {locked && (
-              <div className="flex items-start gap-2 bg-[#F8F9FA] border border-[#E2DDD4] rounded-xl p-4 text-xs font-bold text-[#8C8880]">
+              <div className="flex items-start gap-2 bg-mist border border-edge rounded-xl p-4 text-xs font-bold text-muted">
                 <Lock size={14} className="shrink-0 mt-0.5" />
                 此活動已有優惠碼被使用，折扣無法再修改
               </div>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-bold text-[#8C8880] uppercase tracking-wider">
+                <label className="text-xs font-bold text-muted uppercase tracking-wider">
                   優惠方式 *
                 </label>
                 <select
                   disabled={locked}
                   value={form.discountType}
                   onChange={set('discountType')}
-                  className="w-full bg-[#F8F9FA] border border-[#E2DDD4] rounded-xl px-4 py-3 text-sm text-[#1A1A18] outline-none focus:border-[#C8522A] focus:ring-4 focus:ring-[#C8522A]/10 transition-all appearance-none disabled:opacity-60"
+                  className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all appearance-none disabled:opacity-60"
                 >
                   <option value="percentage">百分比折扣</option>
                   <option value="fixed">直接折價</option>
@@ -1209,145 +1093,43 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
             </div>
 
             <div className="flex flex-col gap-2 w-full">
-              <label className="text-xs font-bold text-[#8C8880] uppercase tracking-wider">KOC 分潤方式 *</label>
+              <label className="text-xs font-bold text-muted uppercase tracking-wider">KOC 分潤方式</label>
 
-              {commissionLocked ? (
-                <div className="w-full bg-[#F5F0E8] border border-[#E2DDD4] rounded-xl px-4 py-3">
-                  <div className="text-sm font-bold text-[#1A1A18]">{form.commission?.label || '—'}</div>
-                  {commissionTiersText(form.commission) && (
-                    <div className="mt-1 text-xs font-bold text-[#8C8880]">{commissionTiersText(form.commission)}</div>
-                  )}
-                  <div className="mt-1 text-[11px] font-medium text-[#8C8880]">{commissionModeHint(form.commission)}</div>
-                  <div className="mt-2 flex items-start gap-1.5 text-[11px] font-bold text-[#8C8880]">
-                    <Lock size={12} className="shrink-0 mt-0.5" />
-                    此活動已有 KOC 接案，分潤設定無法再修改
-                  </div>
+              <div className="w-full bg-cream border border-edge rounded-xl px-4 py-3">
+                <div className="text-sm font-bold text-ink">{shownCommission.label || '—'}</div>
+                {commissionTiersText(shownCommission) && (
+                  <div className="mt-1 text-xs font-bold text-muted">{commissionTiersText(shownCommission)}</div>
+                )}
+                <div className="mt-1 text-[11px] font-medium text-muted">{commissionModeHint(shownCommission)}</div>
+                <div className="mt-2 flex items-start gap-1.5 text-[11px] font-bold text-muted">
+                  <Lock size={12} className="shrink-0 mt-0.5" />
+                  KOC 分潤由平台統一設定並全部由平台負擔，無法修改
                 </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-2 gap-2">
-                    {[
-                      { key: 'fixed', title: `固定 ${commissionLimits.platform_base_rate ?? 3}%`, desc: '每筆訂單都一樣，由平台負擔' },
-                      { key: 'progressive', title: '階層式', desc: '賣越多，後面的件數比例越高' },
-                    ].map(option => (
-                      <button
-                        key={option.key}
-                        type="button"
-                        onClick={() => setForm(previous => ({ ...previous, commissionMode: option.key }))}
-                        className={cn(
-                          'rounded-xl border px-4 py-3 text-left transition-colors',
-                          form.commissionMode === option.key
-                            ? 'border-[#C8522A] bg-[#FDF0ED]'
-                            : 'border-[#E2DDD4] bg-[#F8F9FA] hover:border-[#1A1A18]'
-                        )}
-                      >
-                        <div className={cn('text-sm font-bold', form.commissionMode === option.key ? 'text-[#C8522A]' : 'text-[#1A1A18]')}>
-                          {option.title}
-                        </div>
-                        <div className="mt-0.5 text-[11px] font-medium text-[#8C8880]">{option.desc}</div>
-                      </button>
-                    ))}
-                  </div>
-
-                  {form.commissionMode === 'fixed' ? (
-                    <div className="w-full bg-[#F5F0E8] border border-[#E2DDD4] rounded-xl px-4 py-3 text-sm font-bold text-[#1A1A18]">
-                      {commissionLimits.platform_base_rate ?? 3}%（固定比例，全部由平台負擔）
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {form.commissionTiers.map((tier, index) => {
-                        const isLast = index === form.commissionTiers.length - 1
-                        // 這一層從第幾件開始＝前一層的件數 + 1
-                        const previousUpTo = index === 0 ? 0 : Number(form.commissionTiers[index - 1].upTo)
-                        const fromText = index === 0 ? '1' : (Number.isInteger(previousUpTo) && previousUpTo > 0 ? String(previousUpTo + 1) : '?')
-                        return (
-                          <div key={index} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2DDD4] bg-[#F8F9FA] px-3 py-2.5 text-sm font-bold text-[#1A1A18]">
-                            <span className="text-xs text-[#8C8880] w-12 shrink-0">第 {index + 1} 層</span>
-                            <span className="whitespace-nowrap">第 {fromText} 件</span>
-                            {isLast ? (
-                              <span className="whitespace-nowrap">以上</span>
-                            ) : (
-                              <>
-                                <span className="whitespace-nowrap">到第</span>
-                                <input
-                                  type="number"
-                                  min="1"
-                                  step="1"
-                                  value={tier.upTo}
-                                  onChange={setCommissionTier(index, 'upTo')}
-                                  className="w-20 bg-white border border-[#E2DDD4] rounded-lg px-2 py-1.5 text-sm text-center outline-none focus:border-[#C8522A]"
-                                />
-                                <span className="whitespace-nowrap">件</span>
-                              </>
-                            )}
-                            <span className="ml-auto flex items-center gap-1.5">
-                              <input
-                                type="number"
-                                min={commissionLimits.min_rate}
-                                max={commissionLimits.max_rate}
-                                step="0.01"
-                                value={tier.rate}
-                                onChange={setCommissionTier(index, 'rate')}
-                                className="w-20 bg-white border border-[#E2DDD4] rounded-lg px-2 py-1.5 text-sm text-center outline-none focus:border-[#C8522A]"
-                              />
-                              %
-                            </span>
-                          </div>
-                        )
-                      })}
-                      <div className="flex gap-3">
-                        {form.commissionTiers.length < commissionLimits.max_tiers && (
-                          <button type="button" onClick={addCommissionTier} className="text-xs font-bold text-[#C8522A] hover:underline">
-                            ＋ 新增一層
-                          </button>
-                        )}
-                        {form.commissionTiers.length > 2 && (
-                          <button type="button" onClick={removeCommissionTier} className="text-xs font-bold text-[#8C8880] hover:text-red-600 hover:underline">
-                            移除最後一層
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {commissionError && (
-                    <p className="flex items-center gap-1 text-[11px] font-bold text-red-600">
-                      <AlertCircle size={12} className="shrink-0" />
-                      {commissionError}
-                    </p>
-                  )}
-                  <p className="text-[10px] sm:text-[11px] text-[#8C8880] leading-relaxed">
-                    {form.commissionMode === 'progressive'
-                      ? `每一層的比例可設定 ${commissionLimits.min_rate}% 到 ${commissionLimits.max_rate}%。階層式為累進計算：每一段件數各用各的比例（例如前 10 件 3%、第 11 件起 10%），以商品件數計，每個 KOC 任務每月從第 1 件重新計算。`
-                      : `固定制的分潤比例一律是 ${commissionLimits.platform_base_rate ?? 3}%，您不用另外支付；想給 KOC 更高的分潤請選擇階層式。`}
-                    有 KOC 接案後就不能再修改。
-                  </p>
-                </>
-              )}
+              </div>
             </div>
 
-            <div className="bg-[#F8F9FA] border border-[#E2DDD4] rounded-xl p-4 sm:p-5 mt-4 space-y-3">
+            <div className="bg-mist border border-edge rounded-xl p-4 sm:p-5 mt-4 space-y-3">
               <div className="flex justify-between items-center text-sm">
-                <span className="text-[#8C8880] font-bold">商品原價</span>
-                <span className={cn('font-bold', channelDiscountedPrice ? 'text-[#8C8880] line-through' : 'text-[#1A1A18]')}>
+                <span className="text-muted font-bold">商品原價</span>
+                <span className={cn('font-bold', channelDiscountedPrice ? 'text-muted line-through' : 'text-ink')}>
                   {listPrice > 0 ? formatCurrency(listPrice) : '—'}
                 </span>
               </div>
               {channelDiscountedPrice && (
                 <div className="flex justify-between items-center text-sm">
-                  <span className="text-[#8C8880] font-bold">通路優惠價</span>
-                  <span className="font-bold text-[#C8522A]">{formatCurrency(channelDiscountedPrice)}</span>
+                  <span className="text-muted font-bold">通路優惠價</span>
+                  <span className="font-bold text-brand">{formatCurrency(channelDiscountedPrice)}</span>
                 </div>
               )}
               <div className="flex justify-between items-center text-sm">
-                <span className="text-[#8C8880] font-bold">優惠結帳預估價</span>
-                <span className="font-black text-[#1A1A18] text-lg">
+                <span className="text-muted font-bold">優惠結帳預估價</span>
+                <span className="font-black text-ink text-lg">
                   {originalPrice > 0 && form.discountValue !== '' ? formatCurrency(safeEstimatedPrice) : '—'}
                 </span>
               </div>
               <div className="flex justify-between items-center text-sm">
-                <span className="text-[#8C8880] font-bold">每件 KOC 預估分潤</span>
-                <span className="font-black text-[#C8522A] text-lg">
+                <span className="text-muted font-bold">每件 KOC 預估分潤</span>
+                <span className="font-black text-brand text-lg">
                   {originalPrice > 0 && form.discountValue !== ''
                     ? (maxEstimatedCommission > estimatedCommission
                         ? `${formatCurrency(estimatedCommission)} ~ ${formatCurrency(maxEstimatedCommission)}`
@@ -1355,26 +1137,10 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                     : '—'}
                 </span>
               </div>
-              {/* 廠商實際要付多少：15% 服務費 + 超過平台基本額度的加碼 */}
-              <div className="pt-3 border-t border-[#E2DDD4] space-y-2">
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-[#8C8880] font-bold">其中由您加碼（每件）</span>
-                  <span className="font-bold text-[#1A1A18]">
-                    {originalPrice > 0 && form.discountValue !== ''
-                      ? rangeText(safeEstimatedPrice * minBonusRate / 100, safeEstimatedPrice * maxBonusRate / 100, formatCurrency)
-                      : '—'}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-[#8C8880] font-bold">您的月結費率</span>
-                  <span className="font-black text-[#1A1A18]">
-                    {rangeText(serviceFeeRate + minBonusRate, serviceFeeRate + maxBonusRate, value => `${percentText(value)}%`)}
-                  </span>
-                </div>
-                <p className="text-[10px] sm:text-[11px] text-[#8C8880] leading-relaxed">
-                  {hasVendorBonus
-                    ? `KOC 分潤中 ${percentText(platformBaseRate)}% 由平台從 ${percentText(serviceFeeRate)}% 服務費裡負擔；您設定的比例超過 ${percentText(platformBaseRate)}% 的部分是您給 KOC 的加碼獎勵，會併入每月的服務費月結單一起繳。月結費率 = ${percentText(serviceFeeRate)}% +（分潤比例 − ${percentText(platformBaseRate)}%）。`
-                    : `這個活動沿用原本的平台統一級距，KOC 分潤全部由平台從 ${percentText(serviceFeeRate)}% 服務費裡負擔，您不用另外支付。`}
+              {/* KOC 分潤全部由平台負擔，廠商不用另外付費 */}
+              <div className="pt-3 border-t border-edge">
+                <p className="text-[10px] sm:text-[11px] text-muted leading-relaxed">
+                  KOC 分潤全部由平台負擔，您不用另外支付；平台每月依商品收貨成本價撥付貨款給您。
                 </p>
               </div>
             </div>
@@ -1383,34 +1149,34 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
         {step === 3 && (
           <div className="space-y-4">
-            <div className="bg-[#FDF0ED] border border-[#C8522A]/20 rounded-2xl p-4 sm:p-5">
-              <h4 className="text-xs font-black text-[#C8522A] uppercase tracking-wider mb-3 flex items-center gap-2"><Calendar size={14}/> 任務週期預覽</h4>
-              <div className="space-y-4 relative before:absolute before:inset-y-2 before:left-[7px] before:w-0.5 before:bg-[#C8522A]/20">
+            <div className="bg-brand-soft border border-brand/20 rounded-2xl p-4 sm:p-5">
+              <h4 className="text-xs font-black text-brand uppercase tracking-wider mb-3 flex items-center gap-2"><Calendar size={14}/> 任務週期預覽</h4>
+              <div className="space-y-4 relative before:absolute before:inset-y-2 before:left-[7px] before:w-0.5 before:bg-brand/20">
                 
                 <div className="flex items-start gap-3 relative z-10">
-                  <div className={cn("w-4 h-4 rounded-full border-4 border-[#FDF0ED] shrink-0 mt-0.5", form.startDate > getTodayString() ? "bg-[#B89B6A]" : "bg-[#C8522A]")} />
+                  <div className={cn("w-4 h-4 rounded-full border-4 border-brand-soft shrink-0 mt-0.5", form.startDate > getTodayString() ? "bg-gold" : "bg-brand")} />
                   <div>
-                    <div className="text-sm font-bold text-[#1A1A18] flex items-center gap-2">
+                    <div className="text-sm font-bold text-ink flex items-center gap-2">
                       {form.startDate === getTodayString() ? '今日起' : form.startDate}
-                      {form.startDate > getTodayString() && <span className="bg-[#F5F0E8] text-[#1A1A18] px-1.5 py-0.5 rounded text-[10px]"><Timer size={10} className="inline mr-1 mb-0.5"/>排程</span>}
+                      {form.startDate > getTodayString() && <span className="bg-cream text-ink px-1.5 py-0.5 rounded text-[10px]"><Timer size={10} className="inline mr-1 mb-0.5"/>排程</span>}
                     </div>
-                    <div className="text-xs text-[#8C8880]">任務上架，開放 KOC 申請接案</div>
+                    <div className="text-xs text-muted">任務上架，開放 KOC 申請接案</div>
                   </div>
                 </div>
                 
                 <div className="flex items-start gap-3 relative z-10">
-                  <div className="w-4 h-4 rounded-full bg-[#C8522A] border-4 border-[#FDF0ED] shrink-0 mt-0.5" />
+                  <div className="w-4 h-4 rounded-full bg-brand border-4 border-brand-soft shrink-0 mt-0.5" />
                   <div>
-                    <div className="text-sm font-bold text-[#1A1A18]">{form.recruitEndDate || '未設定'}</div>
-                    <div className="text-xs text-[#8C8880]">停止接案申請，優惠碼進入 {form.promoDays} 天最後效期</div>
+                    <div className="text-sm font-bold text-ink">{form.recruitEndDate || '未設定'}</div>
+                    <div className="text-xs text-muted">停止接案申請，優惠碼進入 {form.promoDays} 天最後效期</div>
                   </div>
                 </div>
                 
                 <div className="flex items-start gap-3 relative z-10">
-                  <div className="w-4 h-4 rounded-full bg-[#1A1A18] border-4 border-[#FDF0ED] shrink-0 mt-0.5" />
+                  <div className="w-4 h-4 rounded-full bg-brand border-4 border-brand-soft shrink-0 mt-0.5" />
                   <div>
-                    <div className="text-sm font-black text-[#1A1A18]">優惠效期結束</div>
-                    <div className="text-xs font-bold text-[#C8522A]">任務關閉，商品下架，專屬優惠碼正式失效</div>
+                    <div className="text-sm font-black text-ink">優惠效期結束</div>
+                    <div className="text-xs font-bold text-brand">任務關閉，商品下架，專屬優惠碼正式失效</div>
                   </div>
                 </div>
               </div>
@@ -1419,7 +1185,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         )}
       </div>
 
-      <div className="px-4 sm:px-8 py-4 sm:py-5 border-t border-[#E2DDD4] flex flex-col sm:flex-row justify-between gap-3 sm:gap-0 bg-[#F8F9FA] shrink-0">
+      <div className="px-4 sm:px-8 py-4 sm:py-5 border-t border-edge flex flex-col sm:flex-row justify-between gap-3 sm:gap-0 bg-mist shrink-0">
         <Button variant="ghost" onClick={() => step > 0 ? setStep(s=>s-1) : onClose()} className="gap-1.5 px-6 w-full sm:w-auto justify-center">
           <ChevronLeft size={14}/>{step === 0 ? '取消' : '上一步'}
         </Button>
@@ -1444,7 +1210,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 disabled={
                   (step === 0 && (!form.name || !form.startDate || !form.recruitEndDate)) ||
                   (step === 1 && (!form.prodName || hasScheduleConflict || Boolean(bundleError))) ||
-                  (step === 2 && (form.discountValue === '' || Number(form.discountValue) <= 0 || (form.discountType === 'percentage' && Number(form.discountValue) > 100) || (form.discountType === 'fixed' && Number(form.discountValue) > originalPrice) || Boolean(commissionError))) ||
+                  (step === 2 && (form.discountValue === '' || Number(form.discountValue) <= 0 || (form.discountType === 'percentage' && Number(form.discountValue) > 100) || (form.discountType === 'fixed' && Number(form.discountValue) > originalPrice))) ||
                   isSaving
                 }
                 className="gap-1.5 px-8 w-full sm:w-auto"
@@ -1489,7 +1255,7 @@ export default function Campaigns() {
   const [error, setError] = useState('')
   const [items, setItems] = useState([])
   // 廠商設定分潤時的上下限與最多幾層（後端回傳）
-  const [commissionLimits, setCommissionLimits] = useState(DEFAULT_COMMISSION_LIMITS)
+  const [platformCommission, setPlatformCommission] = useState(DEFAULT_PLATFORM_COMMISSION)
   const [campaignLoading, setCampaignLoading] = useState(true)
   const [wizardOpen, setWizardOpen] = useState(false)
   const [editingDraft, setEditingDraft] = useState(null)
@@ -1711,8 +1477,6 @@ export default function Campaigns() {
           : '',
       // 分潤方式（後端的 commission：mode / label / tiers）與編輯表單用的欄位
       commission: campaign.commission || null,
-      commissionLocked: Boolean(campaign.commission_locked),
-      ...commissionFormFromApi(campaign.commission),
 
       prodId: product.product_id || '',
       isBundle: Boolean(product.is_bundle),
@@ -1748,7 +1512,7 @@ export default function Campaigns() {
         setError('')
         const response = await getVendorCampaigns(vendorId)
         setItems((response.data.campaigns || []).map(mapCampaignFromApi))
-        if (response.data.commission_limits) setCommissionLimits(response.data.commission_limits)
+        if (response.data.platform_commission) setPlatformCommission(response.data.platform_commission)
       } catch (error) {
         setError(getErrorMessage(error, '任務資料載入失敗'))
       } finally {
@@ -1787,7 +1551,7 @@ export default function Campaigns() {
   
   if (campaignLoading) {
     return (
-      <div className="py-20 text-center text-sm font-bold text-[#8C8880]">
+      <div className="py-20 text-center text-sm font-bold text-muted">
         活動資料載入中...
       </div>
     )
@@ -1804,18 +1568,18 @@ export default function Campaigns() {
     <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-300 p-4 sm:p-0">
       
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-4 sm:mb-8">
-        <h2 className="text-lg sm:text-xl font-serif font-bold text-[#1A1A18] flex items-center gap-3">
-          <span className="w-1.5 h-6 bg-[#C8522A] rounded-full inline-block"></span>
+        <h2 className="text-lg sm:text-xl font-display font-bold text-ink flex items-center gap-3">
+          <span className="w-1.5 h-6 bg-brand rounded-full inline-block"></span>
           推廣活動與商品總覽
         </h2>
 
         <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
           {/* 視圖切換 */}
-          <div className="flex bg-white border border-[#E2DDD4] rounded-full overflow-hidden shadow-sm p-1">
+          <div className="flex bg-white border border-edge rounded-full overflow-hidden shadow-sm p-1">
             <button
               type="button"
               onClick={() => setView('grid')}
-              className={cn('p-2 rounded-full transition-colors', view === 'grid' ? 'bg-[#F5F0E8] text-[#1A1A18]' : 'text-[#8C8880] hover:text-[#1A1A18]')}
+              className={cn('p-2 rounded-full transition-colors', view === 'grid' ? 'bg-cream text-ink' : 'text-muted hover:text-ink')}
               title="網格檢視"
             >
               <LayoutGrid size={16} />
@@ -1823,7 +1587,7 @@ export default function Campaigns() {
             <button
               type="button"
               onClick={() => setView('list')}
-              className={cn('p-2 rounded-full transition-colors', view === 'list' ? 'bg-[#F5F0E8] text-[#1A1A18]' : 'text-[#8C8880] hover:text-[#1A1A18]')}
+              className={cn('p-2 rounded-full transition-colors', view === 'list' ? 'bg-cream text-ink' : 'text-muted hover:text-ink')}
               title="列表檢視"
             >
               <List size={16} />
@@ -1837,13 +1601,13 @@ export default function Campaigns() {
       </div>
 
       {items.length === 0 && (
-        <div className="py-20 text-center text-sm font-bold text-[#8C8880]">
+        <div className="py-20 text-center text-sm font-bold text-muted">
           目前尚無任務，點擊右上角「發佈 KOC 推廣活動」開始你的第一個活動
         </div>
       )}
 
       {items.length > 0 && openItems.length === 0 && (
-        <div className="py-10 text-center text-sm font-bold text-[#8C8880]">
+        <div className="py-10 text-center text-sm font-bold text-muted">
           目前沒有進行中的活動
         </div>
       )}
@@ -1855,12 +1619,12 @@ export default function Campaigns() {
         <button
           type="button"
           onClick={() => setShowClosed(prev => !prev)}
-          className="w-full flex items-center gap-3 pt-4 sm:pt-6 border-t border-[#E2DDD4] text-left group"
+          className="w-full flex items-center gap-3 pt-4 sm:pt-6 border-t border-edge text-left group"
         >
-          <span className="w-1.5 h-5 bg-[#E2DDD4] rounded-full inline-block"></span>
-          <span className="text-base sm:text-lg font-serif font-bold text-[#8C8880] group-hover:text-[#1A1A18] transition-colors">已結案</span>
-          <span className="text-xs font-bold text-[#8C8880] bg-[#F8F9FA] border border-[#E2DDD4] px-2.5 py-0.5 rounded-full">{section.items.length}</span>
-          <ChevronDown size={16} className={cn('ml-auto text-[#8C8880] transition-transform', showClosed && 'rotate-180')} />
+          <span className="w-1.5 h-5 bg-edge rounded-full inline-block"></span>
+          <span className="text-base sm:text-lg font-display font-bold text-muted group-hover:text-ink transition-colors">已結案</span>
+          <span className="text-xs font-bold text-muted bg-mist border border-edge px-2.5 py-0.5 rounded-full">{section.items.length}</span>
+          <ChevronDown size={16} className={cn('ml-auto text-muted transition-transform', showClosed && 'rotate-180')} />
         </button>
       )}
 
@@ -1878,10 +1642,10 @@ export default function Campaigns() {
             <Card key={c.id} hoverable onClick={() => handleCardClick(c)} className="p-6 sm:p-8 flex flex-col gap-6">
               <div className="flex flex-col sm:flex-row items-start justify-between gap-4">
                 <div className="w-full sm:w-auto">
-                  <h3 className={cn("font-bold text-lg mb-1 truncate", c.status === 'draft' ? "text-[#8C8880]" : "text-[#1A1A18]")}>
+                  <h3 className={cn("font-bold text-lg mb-1 truncate", c.status === 'draft' ? "text-muted" : "text-ink")}>
                     {c.name || '未命名任務'}
                   </h3>
-                  <div className="text-xs font-bold text-[#8C8880] flex items-center gap-2">
+                  <div className="text-xs font-bold text-muted flex items-center gap-2">
                     <Package size={14} className="shrink-0" /> <span className="truncate">綁定：{c.prodName || '尚未選擇商品'}</span>
                   </div>
                 </div>
@@ -1895,7 +1659,7 @@ export default function Campaigns() {
                         event.stopPropagation()
                         handleDeleteDraft(c)
                       }}
-                      className="p-2 rounded-full text-[#8C8880] hover:text-red-600 hover:bg-red-50 transition-colors"
+                      className="p-2 rounded-full text-muted hover:text-red-600 hover:bg-red-50 transition-colors"
                       title="刪除草稿"
                     >
                       <Trash2 size={16} />
@@ -1905,17 +1669,17 @@ export default function Campaigns() {
               </div>
 
               <div className="grid grid-cols-3 gap-2 sm:gap-4 text-center opacity-90">
-                <div className="bg-[#F8F9FA] border border-[#E2DDD4] rounded-2xl p-3 sm:p-4">
-                  <div className="text-[11px] font-bold text-[#8C8880] mb-1.5 uppercase tracking-widest">GMV</div>
-                  <div className="font-black text-xs sm:text-sm text-[#1A1A18] truncate">{c.status === 'draft' ? '—' : formatCurrency(c.gmv)}</div>
+                <div className="bg-mist border border-edge rounded-2xl p-3 sm:p-4">
+                  <div className="text-[11px] font-bold text-muted mb-1.5 uppercase tracking-widest">GMV</div>
+                  <div className="font-black text-xs sm:text-sm text-ink truncate">{c.status === 'draft' ? '—' : formatCurrency(c.gmv)}</div>
                 </div>
-                <div className="bg-[#F8F9FA] border border-[#E2DDD4] rounded-2xl p-3 sm:p-4">
-                  <div className="text-[11px] font-bold text-[#8C8880] mb-1.5 uppercase tracking-widest">訂單</div>
-                  <div className="font-black text-xs sm:text-sm text-[#1A1A18]">{c.status === 'draft' ? '—' : c.orders}</div>
+                <div className="bg-mist border border-edge rounded-2xl p-3 sm:p-4">
+                  <div className="text-[11px] font-bold text-muted mb-1.5 uppercase tracking-widest">訂單</div>
+                  <div className="font-black text-xs sm:text-sm text-ink">{c.status === 'draft' ? '—' : c.orders}</div>
                 </div>
-                <div className="bg-[#F8F9FA] border border-[#E2DDD4] rounded-2xl p-3 sm:p-4">
-                  <div className="text-[11px] font-bold text-[#8C8880] mb-1.5 uppercase tracking-widest">進度</div>
-                  <div className="font-black text-xs sm:text-sm text-[#C8522A]">{c.status === 'draft' ? '—' : `${pct}%`}</div>
+                <div className="bg-mist border border-edge rounded-2xl p-3 sm:p-4">
+                  <div className="text-[11px] font-bold text-muted mb-1.5 uppercase tracking-widest">進度</div>
+                  <div className="font-black text-xs sm:text-sm text-brand">{c.status === 'draft' ? '—' : `${pct}%`}</div>
                 </div>
               </div>
             </Card>
@@ -1925,17 +1689,17 @@ export default function Campaigns() {
       )}
 
       {view === 'list' && section.show && (
-        <div className="bg-white rounded-[1.5rem] sm:rounded-[2rem] border border-[#E2DDD4] shadow-sm overflow-hidden w-full">
+        <div className="bg-white rounded-[1.5rem] sm:rounded-[2rem] border border-edge shadow-sm overflow-hidden w-full">
           <div className="overflow-x-auto w-full">
             <table className="w-full text-left border-collapse min-w-[700px]">
               <thead>
-                <tr className="bg-[#F8F9FA] border-b border-[#E2DDD4]">
+                <tr className="bg-mist border-b border-edge">
                   {['任務名稱', '綁定商品', '狀態', 'GMV', '訂單', '進度', '操作'].map(h => (
-                    <th key={h} className="p-4 sm:p-5 text-xs font-bold text-[#8C8880] tracking-widest whitespace-nowrap">{h}</th>
+                    <th key={h} className="p-4 sm:p-5 text-xs font-bold text-muted tracking-widest whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2DDD4]">
+              <tbody className="divide-y divide-edge">
                 {section.items.map(c => {
                   const pct = budgetUsedPct(c.spent, c.budget)
 
@@ -1948,16 +1712,16 @@ export default function Campaigns() {
                     <tr
                       key={c.id}
                       onClick={() => handleCardClick(c)}
-                      className="hover:bg-[#F8F9FA] transition-colors cursor-pointer group"
+                      className="hover:bg-mist transition-colors cursor-pointer group"
                     >
                       <td className="p-4 sm:p-5">
-                        <div className={cn('text-sm font-bold', c.status === 'draft' ? 'text-[#8C8880]' : 'text-[#1A1A18]')}>
+                        <div className={cn('text-sm font-bold', c.status === 'draft' ? 'text-muted' : 'text-ink')}>
                           {c.name || '未命名任務'}
                         </div>
                       </td>
 
                       <td className="p-4 sm:p-5">
-                        <div className="flex items-center gap-2 text-xs font-bold text-[#8C8880]">
+                        <div className="flex items-center gap-2 text-xs font-bold text-muted">
                           <Package size={14} className="shrink-0" /> <span className="truncate max-w-[150px] inline-block">{c.prodName || '尚未選擇商品'}</span>
                         </div>
                       </td>
@@ -1966,15 +1730,15 @@ export default function Campaigns() {
                         <Badge status={displayStatus} />
                       </td>
 
-                      <td className="p-4 sm:p-5 text-sm font-black text-[#1A1A18]">
+                      <td className="p-4 sm:p-5 text-sm font-black text-ink">
                         {c.status === 'draft' ? '—' : formatCurrency(c.gmv)}
                       </td>
 
-                      <td className="p-4 sm:p-5 text-sm font-black text-[#1A1A18]">
+                      <td className="p-4 sm:p-5 text-sm font-black text-ink">
                         {c.status === 'draft' ? '—' : c.orders}
                       </td>
 
-                      <td className="p-4 sm:p-5 text-sm font-black text-[#C8522A]">
+                      <td className="p-4 sm:p-5 text-sm font-black text-brand">
                         {c.status === 'draft' ? '—' : `${pct}%`}
                       </td>
 
@@ -1986,7 +1750,7 @@ export default function Campaigns() {
                               event.stopPropagation()
                               handleDeleteDraft(c)
                             }}
-                            className="p-2 rounded-full bg-white border border-[#E2DDD4] text-[#8C8880] hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors shadow-sm sm:opacity-0 group-hover:opacity-100"
+                            className="p-2 rounded-full bg-white border border-edge text-muted hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors shadow-sm sm:opacity-0 group-hover:opacity-100"
                             title="刪除草稿"
                           >
                             <Trash2 size={14} />
@@ -2015,7 +1779,7 @@ export default function Campaigns() {
         existingProducts={existingProducts}
         existingBundles={existingBundles}
         onBundleCreated={() => setProductsVersion(version => version + 1)}
-        commissionLimits={commissionLimits}
+        platformCommission={platformCommission}
       />
 
       {/* 任務詳細資料 Modal */}
@@ -2025,13 +1789,13 @@ export default function Campaigns() {
             
             <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
               <div>
-                <h3 className="text-xl font-black text-[#1A1A18] mb-3">{selectedTask.name}</h3>
+                <h3 className="text-xl font-black text-ink mb-3">{selectedTask.name}</h3>
                 
                 <div className="flex flex-col sm:flex-row flex-wrap items-start sm:items-center gap-2 sm:gap-3 text-xs font-bold">
-                   <span className="flex items-center gap-1.5 bg-[#F8F9FA] text-[#8C8880] px-3 py-1.5 rounded-lg border border-[#E2DDD4]">
+                   <span className="flex items-center gap-1.5 bg-mist text-muted px-3 py-1.5 rounded-lg border border-edge">
                      <Calendar size={14}/> 招募期間：{selectedTask.startDate} ~ {selectedTask.endDate}
                    </span>
-                   <span className="flex items-center gap-1.5 bg-[#FDF0ED] text-[#C8522A] px-3 py-1.5 rounded-lg border border-[#C8522A]/20">
+                   <span className="flex items-center gap-1.5 bg-brand-soft text-brand px-3 py-1.5 rounded-lg border border-brand/20">
                      <Clock size={14}/> 截止後優惠碼展延：{selectedTask.promoDays || 7} 天
                    </span>
                 </div>
@@ -2039,13 +1803,13 @@ export default function Campaigns() {
               <Badge status={selectedTask.status === 'active' && selectedTask.startDate > getTodayString() ? 'scheduled' : selectedTask.status || 'active'} />
             </div>
 
-            <div className="bg-[#F8F9FA] border border-[#E2DDD4] rounded-2xl p-4 sm:p-5">
-              <div className="text-xs font-bold text-[#8C8880] uppercase tracking-widest mb-4">推廣商品資訊</div>
+            <div className="bg-mist border border-edge rounded-2xl p-4 sm:p-5">
+              <div className="text-xs font-bold text-muted uppercase tracking-widest mb-4">推廣商品資訊</div>
               <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
                 <Thumb emoji={selectedTask.thumbnail || '📦'} size="md" />
                 <div className="flex-1 w-full">
-                  <div className="font-bold text-[#1A1A18] mb-1">{selectedTask.prodName || '預設活動商品'}</div>
-                  <div className="flex flex-col sm:flex-row gap-2 sm:gap-4 text-xs font-bold text-[#8C8880]">
+                  <div className="font-bold text-ink mb-1">{selectedTask.prodName || '預設活動商品'}</div>
+                  <div className="flex flex-col sm:flex-row gap-2 sm:gap-4 text-xs font-bold text-muted">
                     <span>
                       {selectedTask.prodDiscountedPrice !== '' &&
                       selectedTask.prodDiscountedPrice !== null &&
@@ -2053,18 +1817,18 @@ export default function Campaigns() {
                         <>
                           <span className="line-through">售價 {formatCurrency(selectedTask.prodPrice || 0)}</span>
                           {' '}
-                          <span className="text-[#C8522A]">{formatCurrency(selectedTask.prodDiscountedPrice)}</span>
+                          <span className="text-brand">{formatCurrency(selectedTask.prodDiscountedPrice)}</span>
                         </>
                       ) : (
                         `售價 ${formatCurrency(selectedTask.prodPrice || 0)}`
                       )}
                     </span>
-                    <span className="text-[#C8522A]">
+                    <span className="text-brand">
                       {selectedTask.discountType === 'fixed'
                         ? `直接折價 ${formatCurrency(Number(selectedTask.discountValue || 0))}`
                         : `折扣優惠 ${selectedTask.discountValue || 0}%`}
                     </span>
-                    <span className="text-[#C8522A]">
+                    <span className="text-brand">
                       KOC 分潤 {selectedTask.commission?.label || `${selectedTask.kocCommissionRate || 0}%`}
                     </span>
                   </div>
@@ -2073,20 +1837,20 @@ export default function Campaigns() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="border border-[#E2DDD4] rounded-2xl p-4 sm:p-5">
-                <div className="text-xs font-bold text-[#8C8880] uppercase tracking-widest mb-2">預算使用狀況</div>
-                <div className="text-2xl font-black text-[#1A1A18] mb-2">{formatCurrency(selectedTask.spent)}</div>
+              <div className="border border-edge rounded-2xl p-4 sm:p-5">
+                <div className="text-xs font-bold text-muted uppercase tracking-widest mb-2">預算使用狀況</div>
+                <div className="text-2xl font-black text-ink mb-2">{formatCurrency(selectedTask.spent)}</div>
                 <ProgressBar value={budgetUsedPct(selectedTask.spent, selectedTask.budget)} />
-                <div className="text-xs text-[#8C8880] font-bold mt-2 text-right">總預算 {formatCurrency(selectedTask.budget)}</div>
+                <div className="text-xs text-muted font-bold mt-2 text-right">總預算 {formatCurrency(selectedTask.budget)}</div>
               </div>
-              <div className="border border-[#E2DDD4] rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
+              <div className="border border-edge rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
                 <div>
-                  <div className="text-xs font-bold text-[#8C8880] uppercase tracking-widest mb-2">已參與 KOC</div>
-                  <div className="text-2xl font-black text-[#1A1A18] mb-2">
+                  <div className="text-xs font-bold text-muted uppercase tracking-widest mb-2">已參與 KOC</div>
+                  <div className="text-2xl font-black text-ink mb-2">
                     {kocLoading
                       ? '—'
                       : kocList.filter(k => k.status === 'approved').length}
-                    {' '}<span className="text-sm text-[#8C8880]">人</span>
+                    {' '}<span className="text-sm text-muted">人</span>
                   </div>
                 </div>
                 <button
@@ -2094,7 +1858,7 @@ export default function Campaigns() {
                     await loadKocApplications(selectedTask)
                     setShowKocList(true)
                   }}
-                  className="text-xs font-bold text-[#C8522A] hover:underline flex items-center gap-1 transition-all mt-4 sm:mt-0"
+                  className="text-xs font-bold text-brand hover:underline flex items-center gap-1 transition-all mt-4 sm:mt-0"
                 >
                   查看完整名單
                   <ArrowRight size={12} />
@@ -2102,7 +1866,7 @@ export default function Campaigns() {
               </div>
             </div>
           </div>
-          <div className="px-4 sm:px-8 py-4 sm:py-5 border-t border-[#E2DDD4] bg-[#F8F9FA] flex justify-between items-center shrink-0">
+          <div className="px-4 sm:px-8 py-4 sm:py-5 border-t border-edge bg-mist flex justify-between items-center shrink-0">
             <Button variant="outline" onClick={() => setSelectedTask(null)} className="px-6">關閉</Button>
             <Button
               variant="brand"
@@ -2126,18 +1890,18 @@ export default function Campaigns() {
           <div className="overflow-x-auto w-full flex-1">
             <table className="w-full text-left border-collapse min-w-[800px]">
               <thead>
-                <tr className="bg-[#F8F9FA] border-b border-[#E2DDD4] sticky top-0 z-10">
+                <tr className="bg-mist border-b border-edge sticky top-0 z-10">
                   {['KOC 資訊', '審核狀態', '歷史違規', '平均接案銷售額', '帶來訂單', '創造 GMV', '審核'].map(h => (
                     <th
                       key={h}
                       className={cn(
-                        'p-4 sm:p-5 text-xs font-bold text-[#8C8880] tracking-widest whitespace-nowrap',
+                        'p-4 sm:p-5 text-xs font-bold text-muted tracking-widest whitespace-nowrap',
                         h === '歷史違規' && 'relative group cursor-help'
                       )}
                     >
                       {h}
                       {h === '歷史違規' && (
-                        <div className="hidden group-hover:block absolute left-1/2 -translate-x-1/2 top-full mt-2 w-64 bg-[#1A1A18] text-white text-[11px] font-medium normal-case whitespace-normal tracking-normal leading-relaxed rounded-xl px-3 py-2 shadow-lg z-20">
+                        <div className="hidden group-hover:block absolute left-1/2 -translate-x-1/2 top-full mt-2 w-64 bg-ink text-white text-[11px] font-medium normal-case whitespace-normal tracking-normal leading-relaxed rounded-xl px-3 py-2 shadow-lg z-20">
                           任務逾期未完成（沒交文案或作品連結）的累計次數
                         </div>
                       )}
@@ -2145,10 +1909,10 @@ export default function Campaigns() {
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2DDD4]">
+              <tbody className="divide-y divide-edge">
                 {kocLoading ? (
                   <tr>
-                    <td colSpan={7} className="py-16 text-center text-sm font-bold text-[#8C8880]">
+                    <td colSpan={7} className="py-16 text-center text-sm font-bold text-muted">
                       KOC 報名名單載入中...
                     </td>
                   </tr>
@@ -2160,27 +1924,27 @@ export default function Campaigns() {
                   </tr>
                 ) : kocList.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-16 text-center text-sm font-bold text-[#8C8880]">
+                    <td colSpan={7} className="py-16 text-center text-sm font-bold text-muted">
                       目前尚無 KOC 報名
                     </td>
                   </tr>
                 ) : (
                   kocList.map(koc => (
                     <React.Fragment key={koc.id}>
-                    <tr className="hover:bg-[#F8F9FA] transition-colors">
+                    <tr className="hover:bg-mist transition-colors">
                       <td className="p-4 sm:p-5">
                         <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 bg-[#F5F0E8] border border-[#E2DDD4] rounded-full flex items-center justify-center text-lg shrink-0">
+                          <div className="w-10 h-10 bg-cream border border-edge rounded-full flex items-center justify-center text-lg shrink-0">
                             {koc.avatar}
                           </div>
                           <div>
-                            <div className="text-sm font-bold text-[#1A1A18]">{koc.name}</div>
-                            <div className="text-[11px] font-bold text-[#8C8880]">{koc.kocId}</div>
+                            <div className="text-sm font-bold text-ink">{koc.name}</div>
+                            <div className="text-[11px] font-bold text-muted">{koc.kocId}</div>
                             {/* 審核前可以先看這位 KOC 的過往接案紀錄（違規、成效、每次任務結果） */}
                             <button
                               type="button"
                               onClick={() => setHistoryRowId(previous => (previous === koc.id ? null : koc.id))}
-                              className="mt-1 text-[11px] font-bold text-[#C8522A] hover:underline whitespace-nowrap"
+                              className="mt-1 text-[11px] font-bold text-brand hover:underline whitespace-nowrap"
                             >
                               {historyRowId === koc.id ? '收起接案紀錄' : '查看接案紀錄'}
                             </button>
@@ -2192,7 +1956,7 @@ export default function Campaigns() {
                       <td className="p-4 sm:p-5">
                         <span className={cn('inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap',
                             koc.status === 'approved' ? 'bg-green-50 text-green-700' : 
-                            koc.status === 'rejected' ? 'bg-red-50 text-red-600' : 'bg-[#FDF0ED] text-[#C8522A]'
+                            koc.status === 'rejected' ? 'bg-red-50 text-red-600' : 'bg-brand-soft text-brand'
                           )}>
                           {{ pending: '待審核', approved: '已通過', rejected: '已拒絕' }[koc.status] || koc.status}
                         </span>
@@ -2203,20 +1967,20 @@ export default function Campaigns() {
                           className={cn(
                             'inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold',
                             koc.violationCount > 0
-                              ? 'bg-[#FDF0ED] text-[#C8522A]'
-                              : 'bg-[#F5F0E8] text-[#8C8880]'
+                              ? 'bg-brand-soft text-brand'
+                              : 'bg-cream text-muted'
                           )}
                         >
                           {koc.violationCount} 次
                         </span>
                       </td>
 
-                      <td className="p-4 sm:p-5 text-sm font-bold text-[#1A1A18]">
+                      <td className="p-4 sm:p-5 text-sm font-bold text-ink">
                         {koc.avgSalesAmount != null ? formatCurrency(koc.avgSalesAmount) : '—'}
                       </td>
 
-                      <td className="p-4 sm:p-5 text-sm font-black text-[#1A1A18]">{koc.orders}</td>
-                      <td className="p-4 sm:p-5 text-sm font-black text-[#C8522A]">{formatCurrency(koc.gmv)}</td>
+                      <td className="p-4 sm:p-5 text-sm font-black text-ink">{koc.orders}</td>
+                      <td className="p-4 sm:p-5 text-sm font-black text-brand">{formatCurrency(koc.gmv)}</td>
 
                       <td className="p-4 sm:p-5">
                         {koc.status === 'pending' ? (
@@ -2225,7 +1989,7 @@ export default function Campaigns() {
                               type="button"
                               disabled={reviewingApplicationId === koc.applicationId}
                               onClick={() => handleReviewApplication(koc, 'approved')}
-                              className="px-3 py-1.5 rounded-full bg-[#1A1A18] text-white text-xs font-bold hover:bg-[#C8522A] disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                              className="px-3 py-1.5 rounded-full bg-brand text-white text-xs font-bold hover:bg-brand-dark disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                             >
                               通過
                             </button>
@@ -2233,13 +1997,13 @@ export default function Campaigns() {
                               type="button"
                               disabled={reviewingApplicationId === koc.applicationId}
                               onClick={() => handleReviewApplication(koc, 'rejected')}
-                              className="px-3 py-1.5 rounded-full border border-[#E2DDD4] bg-white text-[#8C8880] text-xs font-bold hover:text-red-600 hover:border-red-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                              className="px-3 py-1.5 rounded-full border border-edge bg-white text-muted text-xs font-bold hover:text-red-600 hover:border-red-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                             >
                               拒絕
                             </button>
                           </div>
                         ) : (
-                          <span className="text-xs font-bold text-[#8C8880] whitespace-nowrap">
+                          <span className="text-xs font-bold text-muted whitespace-nowrap">
                             已完成審核
                           </span>
                         )}
@@ -2247,7 +2011,7 @@ export default function Campaigns() {
                     </tr>
                     {/* 接案紀錄直接展開在這位 KOC 的列下方，不另外跳視窗 */}
                     {historyRowId === koc.id && (
-                      <tr className="bg-[#F8F9FA]">
+                      <tr className="bg-mist">
                         <td colSpan={7} className="p-3 sm:p-5">
                           <KocHistoryPanel koc={koc} />
                         </td>
@@ -2259,7 +2023,7 @@ export default function Campaigns() {
               </tbody>
             </table>
           </div>
-          <div className="px-4 sm:px-8 py-4 sm:py-5 border-t border-[#E2DDD4] bg-[#F8F9FA] flex justify-between items-center shrink-0">
+          <div className="px-4 sm:px-8 py-4 sm:py-5 border-t border-edge bg-mist flex justify-between items-center shrink-0">
             <Button variant="ghost" onClick={() => setShowKocList(false)} className="gap-1.5 px-6">
               <ChevronLeft size={14}/> 返回任務詳情
             </Button>

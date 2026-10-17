@@ -18,24 +18,19 @@ from api.views.constants import (
     resync_bundle_stock,
     SUBMISSION_REMINDER_DAYS,
     KOC_COMMISSION_RATE_PERCENT,
-    KOC_COMMISSION_MIN_PERCENT,
-    KOC_COMMISSION_MAX_PERCENT,
-    KOC_COMMISSION_MAX_TIERS,
-    KOC_COMMISSION_PLATFORM_BASE_PERCENT,
-    VENDOR_SETTLEMENT_RATE_PERCENT,
 )
+from api.koc_performance import koc_campaign_performance, vendor_view
 from api.koc_commission import (
-    CommissionSettingError,
     campaign_commission_summary,
-    normalize_commission_setting,
+    platform_commission_setting,
+    platform_commission_summary,
 )
 from api.models import (
     Vendor, Product, Campaigns, CampaignProduct, Application, KOCMissionNew,
     Submissions, Order, OrderItem, CouponNew, Earnings, ChatRoom, Message,
     Address, User, ShipmentInfo, VendorEmailVerificationCode, VendorPasswordResetCode, VendorLoginHistory, ReturnRequest,
-    VendorSettlement, VendorSettlementItem, VendorSettlementPayment,
     VendorReceivable, VendorReceivablePayout, VendorPayoutBatch, KocLinkClickDaily,
-    VendorInvoice, ProductBundleItem, KOC,
+    ProductBundleItem, KOC,
 )
 from api.emails import (
     send_vendor_email_verification_email, send_invoice_notification_email,
@@ -553,7 +548,6 @@ def vendor_profile_get(request):
             "bank_code": vendor.bank_code,
             "bank_account": vendor.bank_account,
             "bank_account_name": vendor.bank_account_name,
-            "platform_fee_rate": str(VENDOR_SETTLEMENT_RATE_PERCENT),
             "created_at": vendor.created_at,
         }
     }, status=status.HTTP_200_OK)
@@ -1488,18 +1482,6 @@ def vendor_bundle_delete(request):
 # ──────────────────────────────────────────────
 
 
-def _commission_setting_from_request(data):
-    """
-    從建立／編輯活動的請求整理出分潤設定，回傳 (commission_mode, commission_tiers)。
-    沒帶 commission_mode 是舊的呼叫方式，當成固定分潤（固定制一律是平台基本分潤率 3%）。
-    設定不合規定時丟 CommissionSettingError（訊息可直接顯示給廠商）。
-    """
-    mode = data.get("commission_mode") or "fixed"
-    return normalize_commission_setting(
-        mode, rate=data.get("koc_commission_rate"), tiers=data.get("commission_tiers")
-    )
-
-
 def _commission_base_rate(commission_tiers):
     """第一層的分潤率，寫進 CampaignProduct.koc_commission_rate 給舊畫面顯示用。"""
     return Decimal(str(commission_tiers[0][1]))
@@ -1539,13 +1521,8 @@ def _vendor_campaign_create_impl(request):
             "err": "Vendor not found"
         }, status=status.HTTP_404_NOT_FOUND)
 
-    try:
-        commission_mode, commission_tiers = _commission_setting_from_request(data)
-    except CommissionSettingError as error:
-        return Response({
-            "success": False,
-            "err": str(error)
-        }, status=status.HTTP_400_BAD_REQUEST)
+    # KOC 分潤由平台統一決定（累進制），廠商不能自訂；請求裡帶的分潤設定一律忽略
+    commission_mode, commission_tiers = platform_commission_setting()
 
     start_datetime = timezone.make_aware(
         datetime.combine(
@@ -1756,30 +1733,7 @@ def _vendor_campaign_update_impl(request):
         usage_count__gt=0
     ).exists()
 
-    # 分潤設定：已經有 KOC 接案（建立了任務）就鎖定，KOC 是看到這個條件才接案的，不能中途改。
-    # 沒帶 commission_mode（舊的呼叫方式、或前端因為鎖定而不送）就維持原本的設定。
-    commission_locked = KOCMissionNew.objects.filter(
-        application__campaign=campaign
-    ).exists()
-    new_commission = None
-
-    if data.get("commission_mode"):
-        try:
-            requested_commission = _commission_setting_from_request(data)
-        except CommissionSettingError as error:
-            return Response({
-                "success": False,
-                "err": str(error)
-            }, status=status.HTTP_400_BAD_REQUEST)
-
-        current_commission = (campaign.commission_mode, campaign.commission_tiers)
-        if requested_commission != current_commission:
-            if commission_locked:
-                return Response({
-                    "success": False,
-                    "err": "此活動已有 KOC 接案，分潤設定無法再修改"
-                }, status=status.HTTP_400_BAD_REQUEST)
-            new_commission = requested_commission
+    # KOC 分潤由平台統一決定，編輯活動時不會改動分潤設定。
 
     if coupon_used and campaign_product:
         locked_field_changed = (
@@ -1934,8 +1888,6 @@ def _vendor_campaign_update_impl(request):
             campaign.start_date = start_datetime
             campaign.end_date = end_datetime
             campaign.status = data["status"]
-            if new_commission:
-                campaign.commission_mode, campaign.commission_tiers = new_commission
             campaign.save()
 
             # 第一層的分潤率（舊活動沿用平台級距的基本分潤率），給舊畫面顯示用
@@ -2182,15 +2134,8 @@ def _vendor_campaign_getlist_impl(request):
         "success": True,
         "err": "",
         "campaigns": campaign_list,
-        # 廠商設定分潤時的限制（建立活動的表單用）
-        "commission_limits": {
-            "min_rate": KOC_COMMISSION_MIN_PERCENT,
-            "max_rate": KOC_COMMISSION_MAX_PERCENT,
-            "max_tiers": KOC_COMMISSION_MAX_TIERS,
-            # 平台負擔的基本分潤（%）；超過的部分是廠商加碼，併入月結單
-            "platform_base_rate": KOC_COMMISSION_PLATFORM_BASE_PERCENT,
-            "service_fee_rate": VENDOR_SETTLEMENT_RATE_PERCENT,
-        },
+        # 平台統一的 KOC 分潤規則（建立活動的表單顯示用，廠商不能修改）
+        "platform_commission": platform_commission_summary(),
     }, status=status.HTTP_200_OK)
 
 
@@ -4044,92 +3989,6 @@ def vendor_order_upload_invoice(request):
     }, status=status.HTTP_200_OK)
 
 
-@api_view(["POST"])
-@permission_classes([AllowAny])
-def vendor_report_settlement_payment(request):
-    """
-    廠商回報已經把服務費結算款匯給平台（金額＋匯款帳號後5碼＋匯款日期）。
-    建立一筆 status='pending' 的 VendorSettlementPayment，平台本身不會自動
-    更新結算單狀態，要等後台 confirm（見 admin_confirm_vendor_settlement_remittance）
-    確認收到款項後才真的生效、並視情況開立發票。
-    URL: /vendor/settlement/payment/report
-    """
-    vendor_id = request.data.get("vendor_id")
-    settlement_id = request.data.get("settlement_id")
-    amount = request.data.get("amount")
-    account_last5 = (request.data.get("account_last5") or "").strip()
-    transfer_date = request.data.get("transfer_date")
-
-    if not vendor_id or not settlement_id or not amount or not account_last5 or not transfer_date:
-        return Response({
-            "success": False,
-            "err": "vendor_id、settlement_id、amount、account_last5、transfer_date 為必填"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    try:
-        settlement = VendorSettlement.objects.get(settlement_id=settlement_id)
-    except VendorSettlement.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "找不到對應的結算單"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    if str(settlement.vendor_id) != str(vendor_id):
-        return Response({
-            "success": False,
-            "err": "這張結算單不屬於這個廠商"
-        }, status=status.HTTP_403_FORBIDDEN)
-
-    if settlement.status not in ("awaiting_payment", "partially_paid", "overdue"):
-        return Response({
-            "success": False,
-            "err": f"這張結算單目前狀態是「{settlement.get_status_display()}」，不能回報匯款"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    if VendorSettlementPayment.objects.filter(settlement=settlement, status="pending").exists():
-        return Response({
-            "success": False,
-            "err": "已經有一筆匯款回報正在等待平台確認，請勿重複送出"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    try:
-        amount = Decimal(str(amount))
-    except InvalidOperation:
-        return Response({
-            "success": False,
-            "err": "amount 必須是數字"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    try:
-        transfer_date_parsed = datetime.strptime(str(transfer_date), "%Y-%m-%d").date()
-    except ValueError:
-        return Response({
-            "success": False,
-            "err": "transfer_date 格式錯誤，需為 YYYY-MM-DD"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    # paid_at 是 DateTimeField，廠商只填日期沒填時間，補成當天開始（午夜）並
-    # 轉成有時區資訊的 datetime，避免 Django 丟 naive datetime 的警告。
-    paid_at = timezone.make_aware(datetime.combine(transfer_date_parsed, time.min))
-
-    payment = VendorSettlementPayment.objects.create(
-        settlement=settlement,
-        amount=amount,
-        payment_method="bank_transfer",
-        reference_no=account_last5,
-        status="pending",
-        paid_at=paid_at,
-    )
-
-    return Response({
-        "success": True,
-        "err": "",
-        "payment_id": payment.payment_id,
-        "settlement_id": settlement.settlement_id,
-        "status": payment.status,
-    }, status=status.HTTP_200_OK)
-
-
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def vendor_coupon_get_usage_list(request):
@@ -4328,140 +4187,14 @@ def vendor_coupon_update_status(request):
     }, status=status.HTTP_200_OK)
 
 # ==============================================================================
-# KOC 合作成效：總帶貨 GMV / 淨營業額 / ROAS
-#
-# 歸屬規則跟 KOC 端爆款榜（koc_insights.py）一致：Order.promotion_code 對到
-# 這個廠商活動的 CouponNew，且只算該活動 CampaignProduct 裡、屬於這個廠商的商品。
-#
-# - GMV：曾經付款成功的訂單（paid / completed / refunded），含之後被取消或退款的部分
-# - 淨營業額：GMV 扣掉已取消（order_status='cancelled'）與已退款
-#   （payment_status='refunded' 或有 status='refunded' 的 ReturnRequest）的訂單
-# - 分潤：Earnings 排除 status='cancelled'（退款被收回的分潤不算成本）
-# - 平台費：淨營業額 × 系統固定 Vendor 結算費率 15%
-# - KOC 分潤屬於平台從這 15% 中支付的成本，不再額外加到 Vendor 成本
-# - ROAS：淨營業額 ÷ 平台結算費；分母為 0 時回傳 None，前端顯示「—」
+# KOC 合作成效（計算邏輯見 api/koc_performance.py）。廠商端只看銷售成效，
+# 成本、平台毛利與 ROAS 在平台端（admin_koc_performance）。
 # ==============================================================================
-KOC_GMV_PAYMENT_STATUSES = ["paid", "completed", "refunded"]
 
 
 def _vendor_koc_performance(vendor_id):
-    vendor = Vendor.objects.filter(vendor_id=vendor_id).first()
-    fee_rate = Decimal(str(VENDOR_SETTLEMENT_RATE_PERCENT)) if vendor else Decimal("0")
-
-    coupon_rows = CouponNew.objects.filter(
-        kocmission__application__campaign__vendor_id=vendor_id
-    ).values_list(
-        "promotion_code",
-        "kocmission__application__campaign_id",
-    )
-    code_campaign = {code: cid for code, cid in coupon_rows}
-
-    campaign_names = dict(
-        Campaigns.objects.filter(vendor_id=vendor_id).values_list("campaign_id", "name")
-    )
-
-    campaign_products = {}
-    for cid, pid in CampaignProduct.objects.filter(
-        campaign__vendor_id=vendor_id
-    ).values_list("campaign_id", "product_id"):
-        campaign_products.setdefault(cid, set()).add(pid)
-
-    orders = {}
-    if code_campaign:
-        for row in Order.objects.filter(
-            promotion_code__in=list(code_campaign.keys()),
-            payment_status__in=KOC_GMV_PAYMENT_STATUSES,
-        ).values("order_id", "promotion_code", "order_status", "payment_status"):
-            orders[row["order_id"]] = row
-
-    refunded_order_ids = set(
-        ReturnRequest.objects.filter(
-            order_id__in=list(orders.keys()), status="refunded"
-        ).values_list("order_id", flat=True)
-    ) if orders else set()
-
-    stats = {}
-
-    def _bucket(cid):
-        return stats.setdefault(cid, {
-            "gmv": Decimal("0"),
-            "net_sales": Decimal("0"),
-            "orders": set(),
-            "net_orders": set(),
-            "commission": 0,
-        })
-
-    if orders:
-        items = OrderItem.objects.filter(
-            order_id__in=list(orders.keys()),
-            product__vendor_id=vendor_id,
-        ).values("order_id", "product_id", "subtotal")
-
-        for it in items:
-            order = orders[it["order_id"]]
-            cid = code_campaign.get(order["promotion_code"])
-            if cid is None or it["product_id"] not in campaign_products.get(cid, ()):
-                continue
-
-            amount = Decimal(str(it["subtotal"] or 0))
-            b = _bucket(cid)
-            b["gmv"] += amount
-            b["orders"].add(it["order_id"])
-
-            is_lost = (
-                order["order_status"] == "cancelled"
-                or order["payment_status"] == "refunded"
-                or it["order_id"] in refunded_order_ids
-            )
-            if not is_lost:
-                b["net_sales"] += amount
-                b["net_orders"].add(it["order_id"])
-
-    for row in (
-        Earnings.objects.filter(kocmission__application__campaign__vendor_id=vendor_id)
-        .exclude(status="cancelled")
-        .values("kocmission__application__campaign_id")
-        .annotate(total=Sum("amount"))
-    ):
-        _bucket(row["kocmission__application__campaign_id"])["commission"] = row["total"] or 0
-
-    def _summarize(gmv, net_sales, order_count, net_order_count, commission):
-        platform_fee = (net_sales * fee_rate / Decimal("100")).quantize(
-            Decimal("1"), rounding=ROUND_HALF_UP
-        )
-        # Vendor 的總平台成本就是 15% 結算費；KOC 分潤是平台從這 15% 中支付，
-        # 不能再額外加一次，否則會把 Vendor 成本錯算成 20%。
-        cost = platform_fee
-        roas = round(float(net_sales / cost), 2) if cost > 0 else None
-        return {
-            "gmv": int(gmv.quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
-            "net_sales": int(net_sales.quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
-            "order_count": order_count,
-            "net_order_count": net_order_count,
-            "commission": int(commission),
-            "platform_fee": int(platform_fee),
-            "roas": roas,
-        }
-
-    breakdown = []
-    for cid, b in stats.items():
-        row = _summarize(b["gmv"], b["net_sales"], len(b["orders"]), len(b["net_orders"]), b["commission"])
-        row["campaign_id"] = str(cid)
-        row["campaign_name"] = campaign_names.get(cid, "")
-        breakdown.append(row)
-    breakdown.sort(key=lambda r: (r["net_sales"], r["gmv"]), reverse=True)
-
-    all_orders = set().union(*(b["orders"] for b in stats.values())) if stats else set()
-    all_net_orders = set().union(*(b["net_orders"] for b in stats.values())) if stats else set()
-    total = _summarize(
-        sum((b["gmv"] for b in stats.values()), Decimal("0")),
-        sum((b["net_sales"] for b in stats.values()), Decimal("0")),
-        len(all_orders),
-        len(all_net_orders),
-        sum(b["commission"] for b in stats.values()),
-    )
-    total["platform_fee_rate"] = str(fee_rate)
-    return total, breakdown
+    total, breakdown = koc_campaign_performance(vendor_id)
+    return vendor_view(total), [vendor_view(row) for row in breakdown]
 
 
 @api_view(["GET"])
@@ -5069,15 +4802,10 @@ def vendor_upload_image(request):
 # ==============================================================================
 # Vendor 月結財務
 #
-# 金流 A：ShareBuy → Vendor
-#   VendorReceivable      = 每張訂單貨款明細
+# ShareBuy 代收消費者貨款，依跟廠商談好的成本價每月撥款給廠商：
+#   VendorReceivable      = 每張訂單貨款明細（件數 × 成本價）
 #   VendorPayoutBatch     = 每月貨款月結單
-#
-# 金流 B：Vendor → ShareBuy
-#   VendorSettlementItem  = 每張訂單 15% 服務費明細
-#   VendorSettlement      = 每月服務費結算單
-#
-# 兩筆金流完全分開，不互相抵銷。
+# 不向廠商收服務費。
 # ==============================================================================
 
 
@@ -5495,572 +5223,6 @@ def get_vendor_receivables(request):
         "monthly_payout_enabled": True,
         "batches": batch_rows,
         "receivables": receivable_rows,
-    }, status=status.HTTP_200_OK)
-
-
-# ==============================================================================
-# Vendor 15% 服務費月結：Vendor → ShareBuy
-# ==============================================================================
-
-
-def _vendor_settlement_paid_amount(settlement):
-    """
-    回傳某張服務費結算單已由 Admin 確認入帳的總金額。
-    VendorSettlementPayment 暫時保留，因現行後端已在使用。
-    """
-    return (
-        settlement.payments
-        .filter(status="confirmed")
-        .aggregate(
-            total=Sum("amount")
-        )["total"]
-        or Decimal("0.00")
-    )
-
-
-def _vendor_settlement_outstanding_amount(
-    settlement
-):
-    return max(
-        Decimal("0.00"),
-        Decimal(
-            str(
-                settlement.amount_due
-                or 0
-            )
-        )
-        - _vendor_settlement_paid_amount(
-            settlement
-        )
-    )
-
-
-@api_view(["GET"])
-@permission_classes([AllowAny])
-def get_vendor_finance_overview(request):
-    """
-    Vendor 15% 平台服務費月結總覽。
-
-    每張 VendorSettlement 代表一個月份的服務費結算。
-    """
-    vendor_id = request.query_params.get(
-        "vendor_id"
-    )
-
-    if not vendor_id:
-        return Response({
-            "success": False,
-            "err": "vendor_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    try:
-        vendor = Vendor.objects.get(
-            vendor_id=vendor_id
-        )
-    except Vendor.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "Vendor not found"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    settlements = (
-        VendorSettlement.objects
-        .filter(vendor=vendor)
-        .prefetch_related("payments")
-        .order_by(
-            "-period_end",
-            "-created_at",
-        )
-    )
-
-    outstanding_amount = Decimal(
-        "0.00"
-    )
-    overdue_amount = Decimal(
-        "0.00"
-    )
-    paid_amount = Decimal(
-        "0.00"
-    )
-    awaiting_count = 0
-    overdue_count = 0
-    next_due_date = None
-
-    for settlement in settlements:
-        confirmed = (
-            _vendor_settlement_paid_amount(
-                settlement
-            )
-        )
-
-        paid_amount += confirmed
-
-        outstanding = max(
-            Decimal("0.00"),
-            Decimal(
-                str(
-                    settlement.amount_due
-                    or 0
-                )
-            ) - confirmed
-        )
-
-        if (
-            settlement.status in (
-                "awaiting_payment",
-                "partially_paid",
-                "overdue",
-            )
-            and outstanding > 0
-        ):
-            outstanding_amount += (
-                outstanding
-            )
-            awaiting_count += 1
-
-            if (
-                settlement.due_date
-                and (
-                    next_due_date is None
-                    or settlement.due_date
-                    < next_due_date
-                )
-            ):
-                next_due_date = (
-                    settlement.due_date
-                )
-
-        if (
-            settlement.status
-            == "overdue"
-            and outstanding > 0
-        ):
-            overdue_amount += (
-                outstanding
-            )
-            overdue_count += 1
-
-    # 尚未被月結單彙整的訂單服務費明細。
-    pending_items = (
-        VendorSettlementItem.objects
-        .filter(
-            vendor=vendor,
-            settlement__isnull=True,
-            status__in=[
-                "pending",
-                "eligible",
-                "adjusted",
-            ],
-        )
-    )
-
-    pending_agg = (
-        pending_items.aggregate(
-            sales=Sum(
-                "sales_amount"
-            ),
-            fee=Sum(
-                "settlement_amount"
-            ),
-            koc=Sum(
-                "koc_amount"
-            ),
-            koc_bonus=Sum(
-                "koc_bonus_amount"
-            ),
-            platform=Sum(
-                "platform_amount"
-            ),
-        )
-    )
-
-    latest = settlements.first()
-
-    return Response({
-        "success": True,
-        "err": "",
-
-        "monthly_settlement_enabled": True,
-        "settlement_rate": str(
-            VENDOR_SETTLEMENT_RATE_PERCENT
-        ),
-        "platform_fee_rate": str(
-            VENDOR_SETTLEMENT_RATE_PERCENT
-        ),
-
-        "outstanding_amount": float(
-            outstanding_amount
-        ),
-        "pending_settlement_amount": float(
-            pending_agg["fee"] or 0
-        ),
-        "pending_sales_amount": float(
-            pending_agg["sales"] or 0
-        ),
-        "pending_koc_amount": float(
-            pending_agg["koc"] or 0
-        ),
-        # 尚未出帳的金額裡，廠商加碼的 KOC 分潤有多少（已包含在 pending_settlement_amount 裡）
-        "pending_koc_bonus_amount": float(
-            pending_agg["koc_bonus"] or 0
-        ),
-        "pending_platform_amount": float(
-            pending_agg["platform"] or 0
-        ),
-        "paid_amount": float(
-            paid_amount
-        ),
-        "overdue_amount": float(
-            overdue_amount
-        ),
-
-        "awaiting_count": awaiting_count,
-        "overdue_count": overdue_count,
-
-        "next_due_date": (
-            next_due_date.isoformat()
-            if next_due_date
-            else None
-        ),
-
-        "latest_settlement_id": (
-            latest.settlement_id
-            if latest else None
-        ),
-        "latest_settlement_month": (
-            latest.period_start.strftime(
-                '%Y-%m'
-            )
-            if latest else None
-        ),
-        "latest_settlement_status": (
-            latest.status
-            if latest else None
-        ),
-        "latest_settlement_amount": (
-            float(
-                latest.amount_due
-                or 0
-            )
-            if latest else 0
-        ),
-
-        # 舊 UI 相容欄位
-        "withdrawable_amount": 0,
-        "pending_amount": float(
-            pending_agg["fee"] or 0
-        ),
-        "hasBankAccount": bool(
-            vendor.bank_account
-        ),
-    }, status=status.HTTP_200_OK)
-
-
-@api_view(["GET"])
-@permission_classes([AllowAny])
-def get_vendor_finance_transactions(request):
-    """
-    Vendor 服務費月結單與尚未月結的訂單服務費明細。
-    """
-    vendor_id = request.query_params.get(
-        "vendor_id"
-    )
-
-    if not vendor_id:
-        return Response({
-            "success": False,
-            "err": "vendor_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    try:
-        vendor = Vendor.objects.get(
-            vendor_id=vendor_id
-        )
-    except Vendor.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "Vendor not found"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    settlements = (
-        VendorSettlement.objects
-        .filter(vendor=vendor)
-        .prefetch_related("payments", "items", "items__order", "invoices")
-        .order_by("-period_end", "-created_at")
-    )
-
-    status_text = {
-        "draft": (
-            "結算中",
-            "pending",
-        ),
-        "awaiting_payment": (
-            "待繳款",
-            "pending",
-        ),
-        "partially_paid": (
-            "部分繳款",
-            "processing",
-        ),
-        "paid": (
-            "已繳清",
-            "success",
-        ),
-        "overdue": (
-            "已逾期",
-            "error",
-        ),
-        "cancelled": (
-            "已取消",
-            "cancelled",
-        ),
-    }
-
-    settlement_rows = []
-    compatibility_transactions = []
-
-    for settlement in settlements:
-        paid = (
-            _vendor_settlement_paid_amount(
-                settlement
-            )
-        )
-
-        outstanding = max(
-            Decimal("0.00"),
-            Decimal(
-                str(
-                    settlement.amount_due
-                    or 0
-                )
-            ) - paid
-        )
-
-        label, status_type = (
-            status_text.get(
-                settlement.status,
-                (
-                    settlement.status,
-                    "pending",
-                )
-            )
-        )
-
-        items = []
-
-        for item in settlement.items.all():
-            items.append({
-                "settlement_item_id": (
-                    item.settlement_item_id
-                ),
-                "order_id": str(
-                    item.order_id
-                ),
-                "sales_amount": float(
-                    item.sales_amount or 0
-                ),
-                "settlement_rate": float(
-                    item.settlement_rate or 0
-                ),
-                "settlement_amount": float(
-                    item.settlement_amount
-                    or 0
-                ),
-                "koc_amount": float(
-                    item.koc_amount or 0
-                ),
-                # 廠商加碼的 KOC 分潤（已包含在 settlement_amount 裡）
-                "koc_bonus_amount": float(
-                    item.koc_bonus_amount or 0
-                ),
-                "platform_amount": float(
-                    item.platform_amount or 0
-                ),
-                "status": item.status,
-                "eligible_at": (
-                    item.eligible_at
-                ),
-            })
-
-        # 前端（廠商端 Modal）要用第一筆判斷「最新一次回報」的狀態，用
-        # payment_id 由大到小排序，不要依賴 settlement.payments.all() 的
-        # 預設順序（沒有特別設 Meta.ordering）。用 Python 排序而不是另外下
-        # .order_by()，才不會讓這份已經 prefetch_related 好的 queryset
-        # 多打一次 DB。
-        payments = sorted([{
-            "payment_id": p.payment_id,
-            "amount": float(
-                p.amount or 0
-            ),
-            "payment_method": (
-                p.payment_method
-            ),
-            "reference_no": (
-                p.reference_no
-            ),
-            "status": p.status,
-            "paid_at": p.paid_at,
-            "confirmed_at": p.confirmed_at,
-            "note": p.note,
-        } for p in settlement.payments.all()], key=lambda p: p["payment_id"], reverse=True)
-
-        invoice_obj = next(iter(settlement.invoices.all()), None)
-        invoice_payload = None
-        if invoice_obj:
-            invoice_payload = {
-                "invoice_id": invoice_obj.invoice_id,
-                "status": invoice_obj.status,
-                "invoice_number": invoice_obj.invoice_number,
-                "error_message": invoice_obj.error_message,
-                "total_amount": float(invoice_obj.total_amount or 0),
-            }
-
-        row = {
-            "settlement_id": (
-                settlement.settlement_id
-            ),
-            "month": (
-                settlement.period_start
-                .strftime('%Y-%m')
-            ),
-            "period_start": (
-                settlement.period_start
-            ),
-            "period_end": (
-                settlement.period_end
-            ),
-            "gross_sales": float(
-                settlement.gross_sales or 0
-            ),
-            "adjustment_amount": float(
-                settlement.adjustment_amount
-                or 0
-            ),
-            "settlement_rate": float(
-                settlement.settlement_rate
-                or 0
-            ),
-            "amount_due": float(
-                settlement.amount_due or 0
-            ),
-            "koc_amount": float(
-                settlement.koc_amount or 0
-            ),
-            # 本期廠商加碼的 KOC 分潤（已包含在 amount_due 裡）
-            "koc_bonus_amount": float(
-                settlement.koc_bonus_amount or 0
-            ),
-            "platform_amount": float(
-                settlement.platform_amount
-                or 0
-            ),
-            "paid_amount": float(
-                paid
-            ),
-            "outstanding_amount": float(
-                outstanding
-            ),
-            "status": settlement.status,
-            "status_text": label,
-            "status_type": status_type,
-            "due_date": settlement.due_date,
-            "paid_at": settlement.paid_at,
-            "created_at": (
-                settlement.created_at
-            ),
-            "items": items,
-            "payments": payments,
-            "invoice": invoice_payload,
-        }
-
-        settlement_rows.append(row)
-
-        # 舊 Finance.jsx 相容資料。
-        compatibility_transactions.append({
-            "id": (
-                f"SET-"
-                f"{settlement.settlement_id:06d}"
-            ),
-            "settlement_id": (
-                settlement.settlement_id
-            ),
-            "order_id": "",
-            "type": "vendor_settlement",
-            "amount": float(
-                settlement.amount_due or 0
-            ),
-            "gross_amount": float(
-                settlement.gross_sales or 0
-            ),
-            "fee_amount": float(
-                settlement.amount_due or 0
-            ),
-            "platform_fee_display": float(
-                settlement.platform_amount
-                or 0
-            ),
-            "koc_commission_fee_display": float(
-                settlement.koc_amount or 0
-            ),
-            "date": (
-                settlement.created_at
-                .date()
-                .isoformat()
-            ),
-            "dateLabel": "月結日",
-            "statusText": label,
-            "statusType": status_type,
-            "account": (
-                "ShareBuy 平台服務費"
-            ),
-        })
-
-    pending_items = (
-        VendorSettlementItem.objects
-        .filter(
-            vendor=vendor,
-            settlement__isnull=True,
-        )
-        .select_related("order")
-        .order_by("-created_at")
-    )
-
-    pending_rows = [{
-        "settlement_item_id": (
-            item.settlement_item_id
-        ),
-        "order_id": str(
-            item.order_id
-        ),
-        "sales_amount": float(
-            item.sales_amount or 0
-        ),
-        "settlement_amount": float(
-            item.settlement_amount or 0
-        ),
-        "koc_amount": float(
-            item.koc_amount or 0
-        ),
-        "koc_bonus_amount": float(
-            item.koc_bonus_amount or 0
-        ),
-        "platform_amount": float(
-            item.platform_amount or 0
-        ),
-        "status": item.status,
-        "eligible_at": item.eligible_at,
-        "created_at": item.created_at,
-    } for item in pending_items]
-
-    return Response({
-        "success": True,
-        "err": "",
-        "monthly_settlement_enabled": True,
-        "settlements": settlement_rows,
-        "pending_items": pending_rows,
-        "transactions": (
-            compatibility_transactions
-        ),
     }, status=status.HTTP_200_OK)
 
 

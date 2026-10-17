@@ -545,62 +545,27 @@ EARNINGS_STATUS_CODE_MAP = {
 # ==============================================================================
 # ShareBuy 新制結算比例
 # ==============================================================================
-# KOC 分潤：階梯式月結（計算邏輯見 api/koc_commission.py）。
+# KOC 分潤：平台統一的累進制（計算邏輯見 api/koc_commission.py），廠商不能自訂。
 # 以任務為單位：每個任務（KOC 接的一個廠商活動）每個月「透過優惠碼售出的活動商品件數」
-# 決定該任務當月級距，整月全額套用該級距；同一位 KOC 的不同任務各自計算：
-#   1–10 件 → 3%、11–50 件 → 5%、51 件以上 → 10%
-# 每個月獨立計算，月份以訂單完成日（台灣時間）為準，月底後該月級距鎖定。
-# 分潤從平台向廠商收的 VENDOR_SETTLEMENT_RATE_PERCENT（15%）裡支出，
-# 最高級距不可超過 15%，否則平台會虧損。
+# 從第 1 件開始累計，每一段件數各用各的分潤率（累進計算）：
+#   第 1–10 件 3%、第 11–50 件 5%、第 51 件起 7%
+# 每個月獨立計算，月份以訂單完成日（台灣時間）為準。
+# KOC 分潤全部由平台從「售價 − 成本價」的差價利潤裡支出，不向廠商收取。
+# 建立活動時會把這組級距存進 Campaigns.commission_tiers，之後調整這裡只影響新活動。
 # 格式：(件數上限, 分潤率%)，上限 None 代表沒有上限；必須依上限由小到大排列。
 KOC_COMMISSION_TIERS = [
     (10, 3),
     (50, 5),
-    (None, 10),
+    (None, 7),
 ]
 
-# 舊程式與畫面用的單一分潤率，改成階梯式後代表「基本級距」，僅供顯示用。
+# 第一層的分潤率，僅供舊畫面顯示用。
 KOC_COMMISSION_RATE_PERCENT = KOC_COMMISSION_TIERS[0][1]
 
-# ------------------------------------------------------------------------------
-# 廠商自訂分潤（新建立的活動適用，見 Campaigns.commission_mode / commission_tiers）
-# ------------------------------------------------------------------------------
-# 廠商建立活動時自己選「固定」或「階層式」：
-#   fixed       固定分潤：一律是平台基本分潤率 KOC_COMMISSION_PLATFORM_BASE_PERCENT（3%），不能自訂
-#   progressive 階層式、累進計算：廠商自訂每一層到第幾件、幾 %，
-#               每一段件數各用各的分潤率（例如前 10 件 3%、第 11 件起 10%），每月歸零
-# 上面的 KOC_COMMISSION_TIERS 只剩舊活動（commission_mode='platform_tier'）在用：
-# 平台統一級距、整月套用同一個分潤率。
-#
-# 誰出這筆分潤（只適用廠商自訂分潤的活動；舊活動仍全部由平台從 15% 裡支出）：
-#   平台負擔   = 分潤計算基礎 × KOC_COMMISSION_PLATFORM_BASE_PERCENT（從向廠商收的 15% 裡出）
-#   廠商加碼   = KOC 分潤 − 平台負擔（併入廠商月結單，跟 15% 服務費一起繳）
-#   廠商應繳   = 成交額 × 15% + 廠商加碼
-#   平台實拿   = 成交額 × 15% − 平台負擔
-# 例：分潤訂 10%、一筆 NT$1,000 → KOC 拿 100（平台出 30、廠商加碼 70），廠商繳 150 + 70 = 220。
-# 階層式累進時每一層各自套用：廠商加碼 = Σ 該層成交額 × (該層分潤率 − 平台基本額度)。
-KOC_COMMISSION_PLATFORM_BASE_PERCENT = 3
-
-# 廠商能設定的分潤率範圍。下限等於平台負擔的基本額度（不能訂得比平台出的還低）；
-# 上限避免填錯數字造成一筆很大的加碼費用。
-KOC_COMMISSION_MIN_PERCENT = KOC_COMMISSION_PLATFORM_BASE_PERCENT
-KOC_COMMISSION_MAX_PERCENT = 15
-KOC_COMMISSION_MAX_TIERS = 3
-
-# Vendor 應支付給 ShareBuy 的平台推廣／服務費率。
-# 新制度是「消費者商品款由 Vendor 取得，Vendor 再依有效成交額支付 15% 給平台」，
-# 不再把 Vendor 商品收入先存進 VendorWallet 後由平台撥款給 Vendor。
-VENDOR_SETTLEMENT_RATE_PERCENT = 15
-
 # 消費者可以申請退貨退款的期限（天數），從 Order.delivered_at 起算。
-# VendorSettlementItem 在這段期間內仍應維持 pending；期限結束且沒有未完成退貨案件後，
-# 才能轉為 eligible 並納入 VendorSettlement。
+# 廠商貨款（VendorReceivable）在這段期間內維持 pending；期限結束且沒有未完成退貨案件後，
+# 才能轉為 eligible 並納入貨款月結。
 RETURN_REQUEST_WINDOW_DAYS = 7
-
-# 舊 VendorWallet 結算程式仍會 import 這個名稱。
-# 第 3 步先保留相容性，避免 platform.py 在下一步改寫前因 ImportError 無法啟動。
-# 新 VendorSettlement 流程不要再使用此常數；待舊 VendorWallet 流程完全移除後可刪除。
-VENDOR_SETTLEMENT_HOLD_DAYS = 7
 
 # ReturnRequest.status: 資料庫字串 <-> API 對外 integer
 RETURN_REQUEST_STATUS_CODE_MAP = {
@@ -646,7 +611,7 @@ def is_return_window_open(order):
 
 
 # 退貨申請還沒走到「這件事已經有結論」的狀態集合。只要訂單還卡在這些狀態，
-# KOC 分潤不能轉為可提領，對應 VendorSettlementItem 也不能納入正式結算單。
+# 對應的廠商貨款不能納入月結。
 # 這樣可避免退貨仍在處理時就先完成平台／KOC 結算。
 # 'rejected'（廠商拒絕退貨,沒有進一步爭議）、'refunded'（已經退款完成，
 # 對應分潤應該已經在退款流程裡被收回/取消了）、'cancelled'（消費者自己
@@ -660,7 +625,7 @@ def has_unresolved_return_request(order):
     """
     這張訂單是否有還在處理中、尚未有結論的退貨申請。
 
-    給 VendorSettlement 與 KOC 分潤放行邏輯使用。即使時間上的退貨期限已經過了，
+    給廠商貨款月結資格判斷使用。即使時間上的退貨期限已經過了，
     只要這張訂單還有一筆退貨申請卡在中間狀態，就不能放行結算。
     """
     from api.models import ReturnRequest
@@ -676,7 +641,7 @@ def is_order_auto_completable(order):
     訂單是否已符合「送達滿 RETURN_REQUEST_WINDOW_DAYS 後自動完成」條件。
 
     這支只負責判斷，不直接修改 Order，也不處理分潤；
-    真正完成訂單時必須走跟手動完成相同的 KOC Earnings / VendorSettlementItem 流程。
+    真正完成訂單時必須走跟手動完成相同的 KOC Earnings / VendorReceivable 流程。
     """
     from datetime import timedelta
     from django.utils import timezone

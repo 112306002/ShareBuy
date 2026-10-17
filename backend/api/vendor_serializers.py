@@ -324,29 +324,8 @@ class VendorCampaignCreateSerializer(serializers.Serializer):
         min_value=0
     )
 
-    # 固定分潤時的分潤率（%）；階層式時不使用。
-    koc_commission_rate = serializers.DecimalField(
-        max_digits=5,
-        decimal_places=2,
-        min_value=0,
-        max_value=100,
-        required=False
-    )
-
-    # 分潤方式由廠商決定：fixed（固定，分潤率用 koc_commission_rate）或
-    # progressive（階層式累進，級距用 commission_tiers：[[到第幾件, 分潤率], ...]）。
-    # 細部規則（上下限、層數、遞增）在 view 用 koc_commission.normalize_commission_setting 檢查，
-    # 才能回傳完整的中文錯誤訊息。沒帶 commission_mode 視為舊的呼叫方式。
-    commission_mode = serializers.ChoiceField(
-        choices=["fixed", "progressive"],
-        required=False,
-        allow_null=True
-    )
-
-    commission_tiers = serializers.JSONField(
-        required=False,
-        allow_null=True
-    )
+    # KOC 分潤由平台統一決定（見 koc_commission.platform_commission_setting），
+    # 廠商不能自訂，所以這裡沒有分潤欄位；舊前端帶來的分潤欄位會被忽略。
 
     promo_days = serializers.IntegerField(
         min_value=1,
@@ -489,29 +468,8 @@ class VendorCampaignUpdateSerializer(serializers.Serializer):
         min_value=0
     )
 
-    # 固定分潤時的分潤率（%）；階層式時不使用。
-    koc_commission_rate = serializers.DecimalField(
-        max_digits=5,
-        decimal_places=2,
-        min_value=0,
-        max_value=100,
-        required=False
-    )
-
-    # 分潤方式由廠商決定：fixed（固定，分潤率用 koc_commission_rate）或
-    # progressive（階層式累進，級距用 commission_tiers：[[到第幾件, 分潤率], ...]）。
-    # 細部規則（上下限、層數、遞增）在 view 用 koc_commission.normalize_commission_setting 檢查，
-    # 才能回傳完整的中文錯誤訊息。沒帶 commission_mode 視為舊的呼叫方式。
-    commission_mode = serializers.ChoiceField(
-        choices=["fixed", "progressive"],
-        required=False,
-        allow_null=True
-    )
-
-    commission_tiers = serializers.JSONField(
-        required=False,
-        allow_null=True
-    )
+    # KOC 分潤由平台統一決定（見 koc_commission.platform_commission_setting），
+    # 廠商不能自訂，所以這裡沒有分潤欄位；舊前端帶來的分潤欄位會被忽略。
 
     promo_days = serializers.IntegerField(
         min_value=1,

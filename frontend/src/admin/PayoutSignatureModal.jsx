@@ -85,7 +85,7 @@ function SignaturePad({ onChange }) {
 
   return (
     <div>
-      <div className="relative overflow-hidden rounded-xl border border-dashed border-[#C9C2B6] bg-white">
+      <div className="relative overflow-hidden rounded-xl border border-dashed border-brand-pale bg-white">
         <canvas
           ref={canvasRef}
           className="block touch-none cursor-crosshair"
@@ -95,17 +95,17 @@ function SignaturePad({ onChange }) {
           onPointerLeave={handlePointerUp}
         />
         {!hasInk && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-xs font-bold text-[#C9C2B6]">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-xs font-bold text-muted/70">
             <PenLine size={16} />
             請在此處簽名
           </div>
         )}
-        <div className="pointer-events-none absolute bottom-8 left-6 right-6 border-b border-[#E2DDD4]" />
+        <div className="pointer-events-none absolute bottom-8 left-6 right-6 border-b border-edge" />
       </div>
       <button
         type="button"
         onClick={handleClear}
-        className="mt-2 inline-flex items-center gap-1 text-[10px] font-bold text-[#8C8880] hover:text-[#1A1A18]"
+        className="mt-2 inline-flex items-center gap-1 text-[10px] font-bold text-muted hover:text-ink"
       >
         <Eraser size={12} />
         清除重簽
@@ -157,69 +157,69 @@ export default function PayoutSignatureModal({
       <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-6">
         <div className="mb-4 flex items-start justify-between gap-3">
           <div className="flex items-center gap-2">
-            <ShieldCheck size={20} className="text-[#C8522A]" />
-            <h2 className="text-base font-black text-[#1A1A18]">{title}</h2>
+            <ShieldCheck size={20} className="text-brand" />
+            <h2 className="text-base font-black text-ink">{title}</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={submitting}
-            className="rounded-lg p-1 text-[#8C8880] hover:bg-[#F5F0E8]"
+            className="rounded-lg p-1 text-muted hover:bg-cream"
           >
             <X size={18} />
           </button>
         </div>
 
-        <dl className="mb-4 grid grid-cols-[auto,1fr] gap-x-4 gap-y-1.5 rounded-2xl bg-[#F8F6F2] p-4 text-xs">
+        <dl className="mb-4 grid grid-cols-[auto,1fr] gap-x-4 gap-y-1.5 rounded-2xl bg-mist p-4 text-xs">
           {summary.map(({ label, value }) => (
             <React.Fragment key={label}>
-              <dt className="font-bold text-[#8C8880]">{label}</dt>
-              <dd className="break-all font-bold text-[#1A1A18]">{value || '—'}</dd>
+              <dt className="font-bold text-muted">{label}</dt>
+              <dd className="break-all font-bold text-ink">{value || '—'}</dd>
             </React.Fragment>
           ))}
         </dl>
 
         {showReference && (
           <label className="mb-4 block">
-            <span className="mb-1 block text-[11px] font-bold text-[#1A1A18]">銀行交易編號／匯款備註（選填）</span>
+            <span className="mb-1 block text-[11px] font-bold text-ink">銀行交易編號／匯款備註（選填）</span>
             <input
               type="text"
               value={reference}
               onChange={(e) => setReference(e.target.value)}
               maxLength={100}
-              className="w-full rounded-xl border border-[#E2DDD4] px-3 py-2 text-xs outline-none focus:border-[#C8522A]"
+              className="w-full rounded-xl border border-edge px-3 py-2 text-xs outline-none focus:border-brand"
             />
           </label>
         )}
 
-        <div className="mb-4 rounded-2xl border border-[#E2DDD4] p-4 text-[11px] leading-relaxed text-[#1A1A18]">
+        <div className="mb-4 rounded-2xl border border-edge p-4 text-[11px] leading-relaxed text-ink">
           {statement}
         </div>
 
-        <label className="mb-4 flex cursor-pointer items-start gap-2 text-[11px] font-bold text-[#1A1A18]">
+        <label className="mb-4 flex cursor-pointer items-start gap-2 text-[11px] font-bold text-ink">
           <input
             type="checkbox"
             checked={agree}
             onChange={(e) => setAgree(e.target.checked)}
-            className="mt-0.5 accent-[#C8522A]"
+            className="mt-0.5 accent-brand"
           />
           我已閱讀並同意上述簽署聲明
         </label>
 
         <div className="mb-4">
-          <span className="mb-1 block text-[11px] font-bold text-[#1A1A18]">手寫簽名</span>
+          <span className="mb-1 block text-[11px] font-bold text-ink">手寫簽名</span>
           <SignaturePad onChange={setSignatureImage} />
         </div>
 
         <label className="mb-4 block">
-          <span className="mb-1 block text-[11px] font-bold text-[#1A1A18]">輸入登入密碼以驗證身分</span>
+          <span className="mb-1 block text-[11px] font-bold text-ink">輸入登入密碼以驗證身分</span>
           <input
             type="password"
             value={password}
             autoComplete="current-password"
             onChange={(e) => setPassword(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
-            className="w-full rounded-xl border border-[#E2DDD4] px-3 py-2 text-xs outline-none focus:border-[#C8522A]"
+            className="w-full rounded-xl border border-edge px-3 py-2 text-xs outline-none focus:border-brand"
           />
         </label>
 
@@ -232,7 +232,7 @@ export default function PayoutSignatureModal({
             type="button"
             onClick={onClose}
             disabled={submitting}
-            className="rounded-xl border border-[#E2DDD4] bg-white px-4 py-2.5 text-xs font-bold text-[#1A1A18] hover:bg-[#F5F0E8]"
+            className="rounded-xl border border-edge bg-white px-4 py-2.5 text-xs font-bold text-ink hover:bg-cream"
           >
             取消
           </button>
@@ -241,7 +241,7 @@ export default function PayoutSignatureModal({
             onClick={handleSubmit}
             disabled={!canSubmit}
             className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50 ${
-              danger ? 'bg-[#D93025] hover:bg-[#B8261D]' : 'bg-[#C8522A] hover:bg-[#B44825]'
+              danger ? 'bg-[#D93025] hover:bg-[#B8261D]' : 'bg-brand hover:bg-brand-dark'
             }`}
           >
             {submitting && <Loader2 size={14} className="animate-spin" />}
