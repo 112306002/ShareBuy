@@ -4,7 +4,7 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from api.models import SupportChatRoom, SupportMessage, Vendor, User
-from api.views.platform import REVIEW_ADMIN_ROLES, admin_role_required
+from api.views.platform import SUPPORT_ADMIN_ROLES, admin_role_required
 
 
 def _serialize_message(message):
@@ -28,6 +28,15 @@ def _participant_display_name(participant_type, participant_id):
     if not user:
         return ""
     return user.display_name or user.name
+
+
+def _participant_kind(participant_type, participant_id):
+    """聊天室對象的身分：廠商、KOC 或消費者（KOC 跟消費者都是 User，用是否通過 KOC 審核區分）。"""
+    if participant_type == "vendor":
+        return "vendor"
+    from api.models import KOC
+    is_koc = KOC.objects.filter(user_id=participant_id, approval_status="approved").exists()
+    return "koc" if is_koc else "consumer"
 
 
 # ==============================================================================
@@ -311,7 +320,7 @@ def user_support_unread_count(request):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
-@admin_role_required(REVIEW_ADMIN_ROLES)
+@admin_role_required(SUPPORT_ADMIN_ROLES)
 def admin_support_get_rooms(request):
     """
     客服聊天室列表，依 participant_type 分成廠商端／消費者端兩側。
@@ -347,6 +356,7 @@ def admin_support_get_rooms(request):
             "participant_name": _participant_display_name(
                 room.participant_type, room.participant_id
             ),
+            "participant_kind": _participant_kind(room.participant_type, room.participant_id),
             "last_message": last_message.content if last_message else "",
             "last_message_time": (
                 last_message.created_at if last_message else room.created_at
@@ -367,7 +377,7 @@ def admin_support_get_rooms(request):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
-@admin_role_required(REVIEW_ADMIN_ROLES)
+@admin_role_required(SUPPORT_ADMIN_ROLES)
 def admin_support_get_messages(request):
     """
     取得指定客服聊天室的訊息（不會自動標記已讀，客服端開房間跟讀訊息是分開兩個動作，
@@ -409,7 +419,7 @@ def admin_support_get_messages(request):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
-@admin_role_required(REVIEW_ADMIN_ROLES)
+@admin_role_required(SUPPORT_ADMIN_ROLES)
 def admin_support_send_message(request):
     """
     客服在聊天室發送訊息。
@@ -461,7 +471,7 @@ def admin_support_send_message(request):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
-@admin_role_required(REVIEW_ADMIN_ROLES)
+@admin_role_required(SUPPORT_ADMIN_ROLES)
 def admin_support_mark_read(request):
     """
     客服開啟聊天室後，將廠商/消費者發的訊息標記為已讀。

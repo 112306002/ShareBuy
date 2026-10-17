@@ -50,6 +50,11 @@ function mapProductFromApi(product) {
         ? null
         : Number(product.discounted_price),
     stock: Number(product.stock || 0),
+    // 跟平台談好的收貨成本價（由平台設定，這裡只能看）；null 代表平台還沒設定
+    costPrice:
+      product.cost_price === null || product.cost_price === undefined
+        ? null
+        : Number(product.cost_price),
     sold: Number(product.quantity_sold || 0),
     totalSales: Number(product.total_sales || 0),
     thumbnail: product.image_url || '📦',
@@ -132,6 +137,15 @@ function Thumb({ emoji, size = 'md' }) {
 
   return <div className={cn('bg-cream border border-edge flex items-center justify-center shrink-0', s)}>{emoji}</div>
 }
+
+// 收貨成本價：每月平台依「賣出件數 × 成本價」撥款給您
+function CostTag({ costPrice }) {
+  if (costPrice === null || costPrice === undefined) {
+    return <div className="mt-1 text-[10px] font-bold text-muted">成本價：待平台設定</div>
+  }
+  return <div className="mt-1 text-[10px] font-bold text-muted">成本價 {formatCurrency(costPrice)}</div>
+}
+
 
 // ─── 簡化版的新增商品 Modal (存入資料庫) ──────────────────────────────────────────
 function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptions = [] }) {
@@ -258,6 +272,18 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
             <Input label="商品價格 *" type="number" value={form.price} onChange={set('price')} />
             <Input label="折扣價格" type="number" value={form.discountedPrice} onChange={set('discountedPrice')} />
           </div>
+
+          {editingProduct && (
+            <div className="bg-mist border border-edge rounded-xl px-4 py-3">
+              <div className="text-xs font-bold text-muted uppercase tracking-wider">收貨成本價</div>
+              <div className="mt-1 text-sm font-black text-ink">
+                {editingProduct.costPrice === null ? '待平台設定' : formatCurrency(editingProduct.costPrice)}
+              </div>
+              <p className="mt-1 text-[10px] sm:text-[11px] font-bold text-muted">
+                跟平台談好的單件成本價，由平台設定；每月貨款 = 賣出件數 × 成本價。如需調整請聯繫平台客服。
+              </p>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input label="庫存數量 *" type="number" value={form.stock} onChange={set('stock')} />
@@ -594,6 +620,7 @@ export default function Products() {
                       {p.discountedPrice !== null && p.discountedPrice < p.price && (
                         <div className="text-lg font-black text-brand">{formatCurrency(p.discountedPrice)}</div>
                       )}
+                      <CostTag costPrice={p.costPrice} />
                     </div>
                     <div className="text-[11px] font-bold text-muted mt-0.5">{displayCategory(p.category)}</div>
                   </div>
@@ -643,6 +670,7 @@ export default function Products() {
                       {p.discountedPrice !== null && p.discountedPrice < p.price && (
                         <div className="text-sm font-black text-brand">{formatCurrency(p.discountedPrice)}</div>
                       )}
+                      <CostTag costPrice={p.costPrice} />
                     </td>
                     <td className="p-4 sm:p-5 text-sm font-bold text-muted">{p.stock}</td>
                     <td className="p-4 sm:p-5 text-sm font-black text-brand">{p.sold}</td>

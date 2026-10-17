@@ -24,12 +24,7 @@ import {
   createVendorLogistics,
   queryVendorLogistics,
   getVendorReturns,
-  reviewVendorReturn,
   confirmVendorReturnReceived,
-  processVendorReturnRefund,
-  raiseVendorReturnDispute,
-  uploadVendorImage,
-  uploadVendorInvoice,
   getVendorOrderChatList
 } from '../api/vendor'
 
@@ -170,19 +165,12 @@ function OrderDetailModal({
   onClose,
   onUpdateShipping,
   onCreateLogistics,
-  onQueryLogistics,
-  onUploadInvoice,
-  vendorId
+  onQueryLogistics
 }) {
   const [nextShippingStatus, setNextShippingStatus] = useState('')
-  const [invoiceNumberInput, setInvoiceNumberInput] = useState('')
-  const [invoiceUploading, setInvoiceUploading] = useState(false)
-  const [invoiceUploadMsg, setInvoiceUploadMsg] = useState('')
 
   useEffect(() => {
     setNextShippingStatus(order?.shippingStatus || '')
-    setInvoiceNumberInput(order?.invoiceNumber || '')
-    setInvoiceUploadMsg('')
   }, [order])
 
   if (!open) return null
@@ -664,61 +652,18 @@ function OrderDetailModal({
             </Card>
 
             <Card className="p-5 sm:p-6">
-              <div className="text-sm font-bold text-ink mb-4">
-                發票管理
+              <div className="text-sm font-bold text-ink mb-2">
+                銷售發票
               </div>
-
-              {order.invoiceNumber ? (
-                <div className="text-xs sm:text-sm">
-                  <div className="text-[10px] sm:text-xs font-bold text-muted mb-1">
-                    發票號碼
-                  </div>
-                  <div className="font-bold text-ink">
-                    {order.invoiceNumber}
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-col sm:flex-row gap-3">
-                  <input
-                    type="text"
-                    value={invoiceNumberInput}
-                    onChange={event =>
-                      setInvoiceNumberInput(event.target.value)
-                    }
-                    placeholder="請輸入發票號碼（例如 AB12345678）"
-                    className="flex-1 bg-mist border border-edge rounded-xl px-4 py-3 text-sm font-bold text-ink outline-none focus:border-brand"
-                  />
-                  <Button
-                    variant="brand"
-                    disabled={invoiceUploading}
-                    onClick={() =>
-                      onUploadInvoice(
-                        invoiceNumberInput,
-                        order.orderId,
-                        vendorId,
-                        setInvoiceUploading,
-                        setInvoiceUploadMsg
-                      )
-                    }
-                    className="gap-2 w-full sm:w-auto"
-                  >
-                    {invoiceUploading ? (
-                      <>
-                        <Loader2 size={15} className="animate-spin" />
-                        上傳中...
-                      </>
-                    ) : (
-                      '上傳發票號碼'
-                    )}
-                  </Button>
-                </div>
-              )}
-
-              {invoiceUploadMsg && (
-                <div className="text-[10px] sm:text-xs font-bold text-brand mt-2">
-                  {invoiceUploadMsg}
-                </div>
-              )}
+              <p className="text-[10px] sm:text-xs text-muted mb-3">
+                消費者付款後由平台開立電子發票，您不需要另外開立或上傳。
+              </p>
+              <div className="text-[10px] sm:text-xs font-bold text-muted mb-1">
+                發票號碼
+              </div>
+              <div className="font-bold text-ink text-xs sm:text-sm">
+                {order.invoiceNumber || '平台開立中'}
+              </div>
             </Card>
 
             <Card className="p-5 sm:p-6">
@@ -773,13 +718,13 @@ function OrderDetailModal({
 }
 
 const RETURN_STATUS_LABELS = {
-  requested: '待審核',
-  approved: '已同意退貨',
-  rejected: '已拒絕',
-  disputed: '平台爭議處理中',
-  returning: '商品退回中',
+  requested: '申請中',
+  approved: '已核准，等待寄回',
+  rejected: '不予退款',
+  disputed: '平台處理中',
+  returning: '商品寄回中',
   received: '已收到退貨',
-  refunding: '退款處理中',
+  refunding: '平台退款處理中',
   refunded: '退款完成',
   cancelled: '已取消'
 }
@@ -792,17 +737,14 @@ const RETURN_REASON_LABELS = {
   other: '其他'
 }
 
-const VENDOR_REJECT_REASON_OPTIONS = [
-  { value: 'exception', label: '商品屬依法排除七日解除權之例外' },
-  { value: 'damaged', label: '商品有非必要檢查造成的毀損或變更' },
-  { value: 'invalid_info', label: '訂單／退貨申請資料不符' },
-  { value: 'expired', label: '已超過平台可申請退貨期限' },
-  { value: 'other', label: '其他' }
-]
-
-// 需要廠商動作的退貨狀態：待審核、待確認收貨、待退款
-const RETURN_PENDING_STATUSES = ['requested', 'approved', 'returning', 'received']
-
+// ======================================================
+// 退貨（平台處理）
+//
+// 平台買進再賣：鑑賞期內的退貨會自動核准，退款由平台客服處理。
+// - 宅配訂單：黑貓到府收件、直接寄回貴公司倉庫 → 廠商唯一要做的是「確認收到並回報商品狀況」
+// - 7-ELEVEN 訂單：寄回平台門市，由平台客服處理後轉交，廠商這裡只看得到進度
+// 退貨的商品成本會從貨款扣回，退貨運費與金流手續費也會從貨款扣除，並開手續費發票。
+// ======================================================
 function ReturnManagementPanel({ vendorId, onPendingCountChange }) {
   const { toast } = useToast()
   const confirm = useConfirm()
@@ -810,30 +752,17 @@ function ReturnManagementPanel({ vendorId, onPendingCountChange }) {
   const [loadingReturns, setLoadingReturns] = useState(true)
   const [actingId, setActingId] = useState(null)
 
-  const [disputeModalOpen, setDisputeModalOpen] = useState(false)
-  const [disputeTarget, setDisputeTarget] = useState(null)
-  const [disputeDescription, setDisputeDescription] = useState('')
-  const [disputePhotoUrls, setDisputePhotoUrls] = useState([])
-  const [disputePhotoUploading, setDisputePhotoUploading] = useState(false)
-  const [disputeSubmitting, setDisputeSubmitting] = useState(false)
-  const [rejectModalOpen, setRejectModalOpen] = useState(false)
-  const [rejectTarget, setRejectTarget] = useState(null)
-  const [rejectReason, setRejectReason] = useState('')
-  const [rejectDescription, setRejectDescription] = useState('')
-
   const loadReturns = async () => {
     if (!vendorId) return
     try {
       setLoadingReturns(true)
       const response = await getVendorReturns(vendorId)
       if (response.data?.success === false) {
-        throw new Error(response.data.err || '退貨申請載入失敗')
+        throw new Error(response.data.err || '退貨資料載入失敗')
       }
       setReturns(Array.isArray(response.data) ? response.data : [])
     } catch (error) {
-      toast.error(
-        getErrorMessage(error, '退貨申請載入失敗')
-      )
+      toast.error(getErrorMessage(error, '退貨資料載入失敗'))
     } finally {
       setLoadingReturns(false)
     }
@@ -844,588 +773,128 @@ function ReturnManagementPanel({ vendorId, onPendingCountChange }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vendorId])
 
-  const reviewReturn = async (item, action) => {
-    if (action === 'reject') {
-      setRejectTarget(item)
-      setRejectReason('')
-      setRejectDescription('')
-      setRejectModalOpen(true)
-      return
-    }
+  // 需要廠商動作的只有「宅配退貨寄回倉庫、等廠商確認收貨」
+  useEffect(() => {
+    onPendingCountChange?.(returns.filter(item => item.needs_vendor_confirmation).length)
+  }, [returns, onPendingCountChange])
 
-    const ok = await confirm({
-      title: '同意這筆整單退貨？',
-      description: '同意後，消費者將進入商品退回流程。',
-      confirmText: '同意退貨'
-    })
-
-    if (!ok) return
-
-    try {
-      setActingId(item.return_id)
-      const response = await reviewVendorReturn({
-        vendor_id: vendorId,
-        return_id: item.return_id,
-        action: 'approve',
-        vendor_note: ''
+  const confirmReceived = async (item, condition) => {
+    let note = ''
+    if (condition === 'problem') {
+      const reason = await confirm({
+        title: '收到退貨，但商品有問題',
+        description: '請說明商品狀況，平台客服會依說明判斷是否退款。',
+        confirmText: '送出',
+        danger: true,
+        requireReason: true,
+        reasonLabel: '商品狀況說明',
+        reasonPlaceholder: '例如：外盒破損、缺件、已明顯使用',
       })
-
-      if (response.data?.success === false) {
-        throw new Error(response.data.err || '處理失敗')
-      }
-
-      toast.success('已同意退貨申請')
-      await loadReturns()
-    } catch (error) {
-      toast.error(
-        getErrorMessage(error, '處理失敗')
-      )
-    } finally {
-      setActingId(null)
-    }
-  }
-
-  const closeRejectModal = () => {
-    if (actingId) return
-    setRejectModalOpen(false)
-    setRejectTarget(null)
-    setRejectReason('')
-    setRejectDescription('')
-  }
-
-  const submitRejectReturn = async () => {
-    if (!rejectTarget) return
-
-    if (!rejectReason) {
-      toast.error('請先選擇拒絕原因')
-      return
-    }
-
-    if (rejectReason === 'other' && !rejectDescription.trim()) {
-      toast.error('選擇「其他」時請填寫補充說明')
-      return
-    }
-
-    const selectedReason = VENDOR_REJECT_REASON_OPTIONS.find(
-      item => item.value === rejectReason
-    )
-
-    const vendorNote = [
-      `拒絕原因：${selectedReason?.label || rejectReason}`,
-      rejectDescription.trim() ? `補充說明：${rejectDescription.trim()}` : ''
-    ]
-      .filter(Boolean)
-      .join('\n')
-
-    const ok = await confirm({
-      title: '確認提出拒絕？',
-      description: '拒絕理由會提供給消費者查看；消費者之後仍可提出爭議，由平台管理員判定。',
-      confirmText: '確認提出拒絕'
-    })
-
-    if (!ok) return
-
-    try {
-      setActingId(rejectTarget.return_id)
-      const response = await reviewVendorReturn({
-        vendor_id: vendorId,
-        return_id: rejectTarget.return_id,
-        action: 'reject',
-        vendor_note: vendorNote
+      if (!reason) return
+      note = reason
+    } else {
+      const ok = await confirm({
+        title: '確認已收到退貨、商品正常？',
+        description: '確認後平台會為消費者退款，這筆的商品成本會從貨款扣回。',
+        confirmText: '確認收到',
       })
-
-      if (response.data?.success === false) {
-        throw new Error(response.data.err || '拒絕退貨失敗')
-      }
-
-      toast.success('已提出拒絕')
-      setRejectModalOpen(false)
-      setRejectTarget(null)
-      setRejectReason('')
-      setRejectDescription('')
-      await loadReturns()
-    } catch (error) {
-      toast.error(
-        getErrorMessage(error, '拒絕退貨失敗')
-      )
-    } finally {
-      setActingId(null)
+      if (!ok) return
     }
-  }
-
-  const confirmReceived = async item => {
-    const ok = await confirm({
-      title: '確認已收到退回商品？',
-      description: '確認後此案件會進入可執行退款階段。',
-      confirmText: '確認收到'
-    })
-    if (!ok) return
 
     try {
       setActingId(item.return_id)
       const response = await confirmVendorReturnReceived({
         vendor_id: vendorId,
-        return_id: item.return_id
+        return_id: item.return_id,
+        condition,
+        note,
       })
       if (response.data?.success === false) {
         throw new Error(response.data.err || '確認收貨失敗')
       }
-      toast.success('已確認收到退回商品')
+      toast.success(condition === 'ok' ? '已確認收到退貨' : '已回報商品狀況，平台客服會再聯繫')
       await loadReturns()
     } catch (error) {
-      toast.error(
-        getErrorMessage(error, '確認收貨失敗')
-      )
+      toast.error(getErrorMessage(error, '確認收貨失敗'))
     } finally {
       setActingId(null)
-    }
-  }
-
-  const processRefund = async item => {
-    const ok = await confirm({
-      title: `執行整張訂單全額退款 NT$ ${Number(
-        item.requested_amount || 0
-      ).toLocaleString()}？`,
-      description: '此版本僅支援整張訂單全額退款。若尚未串接綠界自動退款 API，請先確認外部退款作業，再執行平台內部帳務收回。',
-      confirmText: '執行全額退款'
-    })
-    if (!ok) return
-
-    try {
-      setActingId(item.return_id)
-      const response = await processVendorReturnRefund({
-        vendor_id: vendorId,
-        return_id: item.return_id
-      })
-      if (response.data?.success === false) {
-        throw new Error(response.data.err || '退款處理失敗')
-      }
-      toast.success('退款帳務已完成')
-      await loadReturns()
-    } catch (error) {
-      toast.error(
-        getErrorMessage(error, '退款處理失敗')
-      )
-    } finally {
-      setActingId(null)
-    }
-  }
-
-  const openDisputeModal = (item) => {
-    setDisputeTarget(item)
-    setDisputeDescription('')
-    setDisputePhotoUrls([])
-    setDisputeModalOpen(true)
-  }
-
-  const closeDisputeModal = () => {
-    if (disputeSubmitting) return
-    setDisputeModalOpen(false)
-    setDisputeTarget(null)
-  }
-
-  const handleDisputePhotoFiles = async (files) => {
-    const remaining = 5 - disputePhotoUrls.length
-    const filesToUpload = Array.from(files).slice(0, remaining)
-    if (filesToUpload.length === 0) return
-
-    setDisputePhotoUploading(true)
-    try {
-      const uploaded = []
-      for (const file of filesToUpload) {
-        const formData = new FormData()
-        formData.append('image', file)
-        const response = await uploadVendorImage(formData)
-        if (response.data?.success && response.data?.image_url) {
-          uploaded.push(response.data.image_url)
-        }
-      }
-      setDisputePhotoUrls((prev) => [...prev, ...uploaded])
-    } catch (error) {
-      toast.error('圖片上傳失敗，請再試一次')
-    } finally {
-      setDisputePhotoUploading(false)
-    }
-  }
-
-  const removeDisputePhotoUrl = (url) => {
-    setDisputePhotoUrls((prev) => prev.filter((u) => u !== url))
-  }
-
-  const submitDispute = async () => {
-    if (!disputeTarget) return
-    if (!disputeDescription.trim()) {
-      toast.error('請說明商品的問題')
-      return
-    }
-    if (disputePhotoUrls.length === 0) {
-      toast.error('請至少上傳一張佐證照片')
-      return
-    }
-
-    try {
-      setDisputeSubmitting(true)
-      const response = await raiseVendorReturnDispute({
-        vendor_id: vendorId,
-        return_id: disputeTarget.return_id,
-        description: disputeDescription.trim(),
-        photo_urls: disputePhotoUrls,
-      })
-      if (response.data?.success === false) {
-        throw new Error(response.data.err || '提出爭議失敗')
-      }
-      toast.success('已提出爭議，交由平台判定')
-      setDisputeModalOpen(false)
-      setDisputeTarget(null)
-      await loadReturns()
-    } catch (error) {
-      toast.error(getErrorMessage(error, '提出爭議失敗'))
-    } finally {
-      setDisputeSubmitting(false)
     }
   }
 
   const activeReturns = returns.filter(item => item.status !== 'cancelled')
 
-  // 回報待處理筆數給上層，顯示在「退貨退款」頁籤的紅點
-  useEffect(() => {
-    onPendingCountChange?.(
-      returns.filter(item => RETURN_PENDING_STATUSES.includes(item.status)).length
-    )
-  }, [returns, onPendingCountChange])
-
   return (
     <div className="bg-white rounded-[1.5rem] sm:rounded-[2rem] border border-edge shadow-sm overflow-hidden w-full">
-      <div className="px-4 sm:px-7 py-4 sm:py-5 bg-mist border-b border-edge flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-0">
-        <div>
-          <h2 className="text-base sm:text-lg font-display font-black text-ink">
-            退貨退款管理
-          </h2>
-          <p className="text-[11px] sm:text-xs text-muted font-medium mt-1">
-            第一版僅支援單一廠商訂單的整張訂單全額退貨退款
-          </p>
-        </div>
-        <span className="text-[10px] sm:text-xs font-bold bg-white border border-edge rounded-full px-3 py-1.5 text-muted">
-          {activeReturns.length} 筆
-        </span>
+      <div className="px-4 sm:px-7 py-4 sm:py-5 bg-mist border-b border-edge">
+        <h3 className="text-sm sm:text-base font-bold text-ink">退貨</h3>
+        <p className="text-[11px] sm:text-xs text-muted mt-1 leading-relaxed">
+          鑑賞期內的退貨會自動核准、由平台處理退款。宅配退貨會由黑貓直接寄回貴公司倉庫，收到後請確認商品狀況；
+          7-ELEVEN 退貨寄回平台門市，平台處理後再轉交。退貨商品的成本、退貨運費與金流手續費會從貨款扣除。
+        </p>
       </div>
 
       {loadingReturns ? (
-        <div className="py-12 text-center text-xs sm:text-sm font-bold text-muted">
-          <Loader2 size={16} className="inline mr-2 animate-spin" />
-          退貨申請載入中...
+        <div className="py-16 text-center text-sm font-bold text-muted">
+          <Loader2 size={18} className="inline animate-spin mr-2" />退貨資料載入中...
         </div>
       ) : activeReturns.length === 0 ? (
-        <div className="py-12 text-center text-xs sm:text-sm font-bold text-muted">
-          目前沒有退貨退款申請
-        </div>
+        <div className="py-16 text-center text-sm font-bold text-muted">目前沒有退貨</div>
       ) : (
         <div className="divide-y divide-edge">
           {activeReturns.map(item => (
-            <div key={item.return_id} className="px-4 sm:px-7 py-4 sm:py-5">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs sm:text-sm font-mono font-bold text-ink">
-                      訂單 {item.order_id}
-                    </span>
-                    <span className="text-[10px] sm:text-[11px] font-bold rounded-full bg-brand-soft text-brand px-2.5 sm:px-3 py-1">
-                      {RETURN_STATUS_LABELS[item.status] || item.status}
-                    </span>
-                  </div>
-
-                  <div className="mt-2 text-[11px] sm:text-xs text-muted space-y-1">
-                    <div>
-                      原因：
-                      {RETURN_REASON_LABELS[item.reason] || item.reason}
-                      {item.description ? `｜${item.description}` : ''}
-                    </div>
-                    <div>
-                      申請退款：NT${' '}
-                      {Number(item.requested_amount || 0).toLocaleString()}
-                      {item.refunded_amount != null
-                        ? `｜已退款 NT$ ${Number(
-                            item.refunded_amount
-                          ).toLocaleString()}`
-                        : ''}
-                    </div>
-                    <div>消費者：{item.user_id || '—'}</div>
-
-                    {item.vendor_note && (
-                      <div className="mt-2 rounded-xl bg-mist border border-edge px-3 sm:px-4 py-2.5 sm:py-3 text-ink whitespace-pre-line text-[11px] sm:text-xs">
-                        <span className="font-bold">廠商處理說明：</span>{' '}
-                        {item.vendor_note}
-                      </div>
-                    )}
-                  </div>
+            <div key={item.return_id} className="p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center gap-3 lg:gap-6">
+              <div className="flex-1 min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={cn(
+                    'px-2.5 py-1 rounded-full text-[11px] font-bold',
+                    item.needs_vendor_confirmation ? 'bg-brand-soft text-brand'
+                      : item.status === 'refunded' ? 'bg-green-50 text-green-700'
+                        : item.status === 'rejected' ? 'bg-red-50 text-red-600'
+                          : 'bg-mist text-muted'
+                  )}>
+                    {item.needs_vendor_confirmation ? '等待您確認收貨' : (RETURN_STATUS_LABELS[item.status] || item.status)}
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-mist text-[11px] font-bold text-muted">
+                    {item.return_method === 'cvs' ? <Store size={12} /> : <Truck size={12} />}
+                    {item.return_method === 'cvs' ? '7-ELEVEN 寄到貴公司退貨門市' : '黑貓寄回貴公司倉庫'}
+                  </span>
                 </div>
-
-                <div className="flex flex-wrap sm:flex-nowrap gap-2 shrink-0 mt-2 lg:mt-0">
-                  {item.status === 'requested' && (
-                    <>
-                      <Button
-                        variant="outline"
-                        disabled={actingId === item.return_id}
-                        onClick={() => reviewReturn(item, 'reject')}
-                        className="flex-1 sm:flex-none"
-                      >
-                        提出拒絕
-                      </Button>
-                      <Button
-                        variant="brand"
-                        disabled={actingId === item.return_id}
-                        onClick={() => reviewReturn(item, 'approve')}
-                        className="flex-1 sm:flex-none"
-                      >
-                        同意退貨
-                      </Button>
-                    </>
-                  )}
-
-                  {['approved', 'returning'].includes(item.status) && (
-                    <Button
-                      variant="brand"
-                      disabled={actingId === item.return_id}
-                      onClick={() => confirmReceived(item)}
-                      className="w-full sm:w-auto"
-                    >
-                      確認收到退貨
-                    </Button>
-                  )}
-
-                  {item.status === 'received' && (
-                    <>
-                      <Button
-                        variant="outline"
-                        disabled={actingId === item.return_id}
-                        onClick={() => openDisputeModal(item)}
-                      >
-                        提出爭議
-                      </Button>
-                      <Button
-                        variant="brand"
-                        disabled={actingId === item.return_id}
-                        onClick={() => processRefund(item)}
-                      >
-                        執行全額退款
-                      </Button>
-                      {item.vendor_dispute_deadline && (
-                        <div className="w-full text-[11px] font-bold text-muted mt-1">
-                          可提出爭議期限：{new Date(item.vendor_dispute_deadline).toLocaleString('zh-TW')}
-                        </div>
-                      )}
-                    </>
-                  )}
-
-                  {item.status === 'disputed' && (
-                    <span className="text-[11px] sm:text-xs font-bold text-brand bg-brand-soft rounded-xl px-4 py-2 sm:py-3 w-full sm:w-auto text-center">
-                      等待平台判定
-                    </span>
-                  )}
-
-                  {item.status === 'refunded' && (
-                    <span className="text-[11px] sm:text-xs font-bold text-green-700 bg-green-50 rounded-xl px-4 py-2 sm:py-3 w-full sm:w-auto text-center">
-                      退款完成
-                    </span>
-                  )}
+                <div className="text-sm font-bold text-ink">訂單 {item.order_id}</div>
+                {item.return_method === 'cvs' && item.ecpay_return_order_no && (
+                  <div className="text-[11px] text-muted">
+                    交貨便寄貨編號：<span className="font-mono">{item.ecpay_return_order_no}</span>・包裹到店後請在 7 天內取件
+                  </div>
+                )}
+                <div className="text-[11px] text-muted">
+                  原因：{RETURN_REASON_LABELS[item.reason] || item.reason}{item.description ? `・${item.description}` : ''}
                 </div>
+                {item.received_condition && (
+                  <div className="text-[11px] text-muted">
+                    收貨回報：{item.received_condition === 'ok' ? '商品正常' : `商品有問題・${item.received_note || ''}`}
+                  </div>
+                )}
               </div>
+
+              {item.needs_vendor_confirmation && (
+                <div className="flex flex-wrap gap-2 lg:justify-end">
+                  <Button
+                    variant="outline"
+                    disabled={actingId === item.return_id}
+                    onClick={() => confirmReceived(item, 'problem')}
+                  >
+                    收到・商品有問題
+                  </Button>
+                  <Button
+                    variant="brand"
+                    disabled={actingId === item.return_id}
+                    onClick={() => confirmReceived(item, 'ok')}
+                  >
+                    收到・商品正常
+                  </Button>
+                </div>
+              )}
             </div>
           ))}
-        </div>
-      )}
-
-      {rejectModalOpen && rejectTarget && (
-        <div className="fixed inset-0 z-[160] flex items-center justify-center p-2 sm:p-4">
-          <div
-            className="absolute inset-0 bg-ink/50 backdrop-blur-sm"
-            onClick={closeRejectModal}
-          />
-
-          <div className="relative w-full max-w-lg rounded-[1.5rem] sm:rounded-[2rem] border border-edge bg-white p-5 sm:p-7 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h3 className="text-lg sm:text-xl font-display font-black text-ink">
-                  提出退貨拒絕
-                </h3>
-                <p className="mt-1.5 sm:mt-2 text-[11px] sm:text-sm leading-relaxed text-muted">
-                  請提供具體拒絕依據。拒絕後，消費者仍可提出爭議並交由平台審核。
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={closeRejectModal}
-                disabled={Boolean(actingId)}
-                className="shrink-0 rounded-full p-2 text-muted hover:bg-cream hover:text-ink -mr-2 sm:mr-0"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="mt-4 sm:mt-5 rounded-xl bg-mist px-3 sm:px-4 py-2.5 sm:py-3 text-[10px] sm:text-xs font-mono font-bold text-muted break-all">
-              訂單 {rejectTarget.order_id}
-            </div>
-
-            <label className="mt-4 sm:mt-6 block text-xs sm:text-sm font-bold text-ink">
-              拒絕原因
-              <span className="ml-1 text-brand">*</span>
-            </label>
-
-            <select
-              value={rejectReason}
-              onChange={event => setRejectReason(event.target.value)}
-              className="mt-1.5 sm:mt-2 w-full rounded-xl border border-edge bg-mist px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-bold text-ink outline-none focus:border-brand"
-            >
-              <option value="">請選擇拒絕原因</option>
-              {VENDOR_REJECT_REASON_OPTIONS.map(item => (
-                <option key={item.value} value={item.value}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-
-            <label className="mt-4 sm:mt-5 block text-xs sm:text-sm font-bold text-ink">
-              補充說明
-              {rejectReason === 'other' && (
-                <span className="ml-1 text-brand">*</span>
-              )}
-            </label>
-
-            <textarea
-              value={rejectDescription}
-              onChange={event => setRejectDescription(event.target.value)}
-              rows={4}
-              placeholder="請說明拒絕退貨的具體原因或商品狀況..."
-              className="mt-1.5 sm:mt-2 w-full resize-none rounded-xl border border-edge bg-mist px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm outline-none focus:border-brand"
-            />
-
-            <div className="mt-3 flex items-start gap-2 rounded-xl bg-[#FFF8E7] px-3 sm:px-4 py-2.5 sm:py-3 text-[10px] sm:text-xs leading-relaxed text-[#9A6700]">
-              <AlertTriangle size={15} className="mt-0.5 shrink-0" />
-              廠商不應任意拒絕符合退貨資格的申請；此處的理由將保留供消費者與平台後續爭議審核。
-            </div>
-
-            <div className="mt-5 sm:mt-6 flex flex-col sm:flex-row gap-2 sm:gap-3">
-              <Button
-                variant="outline"
-                disabled={Boolean(actingId)}
-                onClick={closeRejectModal}
-                className="flex-1 order-2 sm:order-1"
-              >
-                取消
-              </Button>
-
-              <Button
-                variant="danger"
-                disabled={
-                  Boolean(actingId) ||
-                  !rejectReason ||
-                  (rejectReason === 'other' && !rejectDescription.trim())
-                }
-                onClick={submitRejectReturn}
-                className="flex-[2] gap-2 order-1 sm:order-2"
-              >
-                {actingId === rejectTarget.return_id && (
-                  <Loader2 size={15} className="animate-spin" />
-                )}
-                確認提出拒絕
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {disputeModalOpen && disputeTarget && (
-        <div className="fixed inset-0 z-[160] flex items-center justify-center p-4 overflow-y-auto py-8">
-          <div
-            className="absolute inset-0 bg-ink/50 backdrop-blur-sm"
-            onClick={closeDisputeModal}
-          />
-
-          <div className="relative w-full max-w-lg rounded-[2rem] border border-edge bg-white p-7 shadow-2xl">
-            <h3 className="text-lg font-bold text-ink mb-1">提出退貨爭議</h3>
-            <p className="text-xs font-bold text-muted mb-4">
-              請說明收到的退回商品有什麼問題，並附上照片佐證，交由平台判定。
-            </p>
-
-            {disputeTarget.packing_proof_urls?.length > 0 && (
-              <div className="mb-5">
-                <div className="text-xs font-bold text-muted mb-2">消費者提供的打包證明</div>
-                <div className="flex flex-wrap gap-2">
-                  {disputeTarget.packing_proof_urls.map((url) => (
-                    <a key={url} href={url} target="_blank" rel="noopener noreferrer">
-                      <img src={url} alt="消費者打包證明" className="h-16 w-16 rounded-xl border border-edge object-cover" />
-                    </a>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <label className="block text-sm font-bold text-ink mb-2">商品問題說明</label>
-            <textarea
-              rows={4}
-              value={disputeDescription}
-              onChange={(e) => setDisputeDescription(e.target.value)}
-              placeholder="請描述收到的商品有什麼問題（例如：外觀損壞、缺配件、非原商品等）"
-              className="w-full resize-none bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink placeholder:text-muted/60 outline-none focus:ring-4 focus:ring-brand/10 focus:border-brand transition-all mb-4"
-            />
-
-            <label className="block text-sm font-bold text-ink mb-2">
-              佐證照片（1~5 張，必填）
-            </label>
-            <div className="flex flex-wrap gap-3 mb-6">
-              {disputePhotoUrls.map((url) => (
-                <div key={url} className="relative h-20 w-20 overflow-hidden rounded-xl border border-edge">
-                  <img src={url} alt="爭議佐證" className="h-full w-full object-cover" />
-                  <button
-                    type="button"
-                    onClick={() => removeDisputePhotoUrl(url)}
-                    className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-ink/70 text-xs text-white"
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-
-              {disputePhotoUrls.length < 5 && (
-                <label className="flex h-20 w-20 cursor-pointer items-center justify-center rounded-xl border-2 border-dashed border-edge text-xs font-bold text-muted hover:border-brand hover:text-brand">
-                  {disputePhotoUploading ? "上傳中..." : "＋ 新增"}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    className="hidden"
-                    disabled={disputePhotoUploading}
-                    onChange={(e) => {
-                      if (e.target.files?.length) {
-                        handleDisputePhotoFiles(e.target.files)
-                      }
-                      e.target.value = ''
-                    }}
-                  />
-                </label>
-              )}
-            </div>
-
-            <div className="flex gap-3">
-              <Button
-                variant="outline"
-                onClick={closeDisputeModal}
-                disabled={disputeSubmitting}
-                className="flex-1"
-              >
-                取消
-              </Button>
-              <Button
-                variant="brand"
-                onClick={submitDispute}
-                disabled={disputeSubmitting || disputePhotoUploading}
-                className="flex-[2]"
-              >
-                {disputeSubmitting ? '送出中...' : '提出爭議'}
-              </Button>
-            </div>
-          </div>
         </div>
       )}
     </div>
@@ -1728,56 +1197,6 @@ export default function Orders() {
       )
     } finally {
       setShippingUpdating(false)
-    }
-  }
-
-  async function handleUploadInvoice(
-    invoiceNumber,
-    orderId,
-    vendorId,
-    setUploading,
-    setMsg
-  ) {
-    if (!invoiceNumber || !invoiceNumber.trim()) {
-      setMsg('請輸入發票號碼')
-      return
-    }
-
-    try {
-      setUploading(true)
-      setMsg('')
-
-      const response = await uploadVendorInvoice({
-        vendor_id: vendorId,
-        order_id: orderId,
-        invoice_number: invoiceNumber.trim()
-      })
-
-      if (response.data?.success === false) {
-        throw new Error(response.data.err || '上傳發票號碼失敗')
-      }
-
-      setOrders(previous =>
-        previous.map(order =>
-          order.orderId === orderId
-            ? { ...order, invoiceNumber: invoiceNumber.trim() }
-            : order
-        )
-      )
-
-      setSelectedOrder(previous =>
-        previous
-          ? { ...previous, invoiceNumber: invoiceNumber.trim() }
-          : previous
-      )
-
-      toast.success('發票號碼已上傳，已通知消費者')
-    } catch (error) {
-      setMsg(
-        getErrorMessage(error, '上傳發票號碼失敗')
-      )
-    } finally {
-      setUploading(false)
     }
   }
 
@@ -2416,7 +1835,6 @@ export default function Orders() {
         onUpdateShipping={handleUpdateShipping}
         onCreateLogistics={handleCreateLogistics}
         onQueryLogistics={handleQueryLogistics}
-        onUploadInvoice={handleUploadInvoice}
         vendorId={vendorId}
       />
 

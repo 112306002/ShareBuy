@@ -163,3 +163,40 @@ class VendorCostPayoutTest(TestCase):
             'Admin_id': self.finance.admin_id, 'product_id': self.cleanser.product_id, 'cost_price': '450'})
         self.assertEqual(res.status_code, 200)
         self.assertTrue(res.data['warning'])  # 成本價高於售價 400
+
+
+class VendorSeesCostPriceTest(VendorCostPayoutTest):
+    """廠商看得到自己商品的成本價與每筆貨款的計算明細，但不能自己改成本價。"""
+
+    def test_vendor_product_list_shows_cost_price(self):
+        from api.views.vendor import vendor_product_getlist
+        res = vendor_product_getlist(self.factory.get('/', {'vendor_id': self.vendor.vendor_id}))
+        costs = {row['product_name']: row['cost_price'] for row in res.data['products']}
+        self.assertEqual(costs['防曬乳'], 420.0)
+        self.assertIsNone(costs['卸妝油'])
+
+    def test_vendor_cannot_change_cost_price(self):
+        from api.views.vendor import vendor_product_update
+        res = vendor_product_update(self.factory.post('/', {
+            'vendor_id': self.vendor.vendor_id, 'product_id': self.sunscreen.product_id,
+            'cost_price': '1',
+        }, content_type='application/json'))
+        self.assertEqual(res.status_code, 200, res.data)
+        self.sunscreen.refresh_from_db()
+        self.assertEqual(self.sunscreen.cost_price, Decimal('420.00'))
+
+    def test_receivable_breakdown(self):
+        from api.views.vendor import get_vendor_receivables
+        order = self._order([(self.sunscreen, 3)])
+        _complete_order_with_finance(order)
+        item = OrderItem.objects.get(order=order)
+        ReturnRequest.objects.create(
+            order=order, order_item=item, user=self.consumer, quantity=1, reason='other',
+            requested_amount=Decimal('680'), refunded_amount=Decimal('680'), status='refunded',
+        )
+        res = get_vendor_receivables(self.factory.get('/', {'vendor_id': self.vendor.vendor_id}))
+        line = res.data['receivables'][0]['items'][0]
+        self.assertEqual(line, {
+            'product_name': '防曬乳', 'quantity': 3, 'refunded_quantity': 1,
+            'unit_cost': 420.0, 'line_amount': 840.0,
+        })

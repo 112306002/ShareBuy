@@ -45,9 +45,16 @@ class PlatformCommissionTest(TestCase):
         self.assertEqual(campaign.commission_mode, 'progressive')
         self.assertEqual(campaign.commission_tiers, [[10, '3'], [50, '5'], [None, '7']])
 
+        # 廠商端看不到任何 KOC 分潤資訊（平台的成本），平台端共用的 _impl 才有
         res = vendor_campaign_getlist(self.factory.get('/', {'vendor_id': self.vendor.vendor_id}))
-        self.assertEqual(res.data['platform_commission']['label'], '累進制 3%–7%')
+        self.assertNotIn('platform_commission', res.data)
         self.assertNotIn('commission_limits', res.data)
+        self.assertNotIn('commission', res.data['campaigns'][0])
+        self.assertNotIn('commission', str(res.data['campaigns'][0].get('products', '')))
+
+        from api.views.vendor import _vendor_campaign_getlist_impl
+        res = _vendor_campaign_getlist_impl(self.factory.get('/', {'vendor_id': self.vendor.vendor_id}))
+        self.assertEqual(res.data['platform_commission']['label'], '累進制 3%–7%')
 
     def test_campaign_without_setting_uses_platform_progressive(self):
         plan = get_commission_plan(None)

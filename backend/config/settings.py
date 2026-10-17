@@ -72,7 +72,13 @@ WSGI_APPLICATION = "config.wsgi.application"
 # 廣告文案合規檢測服務（ad-checker）。KOC 同意免責條款後，後端發一張簽章通行證，
 # 瀏覽器帶著通行證直接呼叫 ad-checker（見 api/views/ai_check.py）。
 # AI_CHECK_SHARED_SECRET 要跟 ad-checker 服務設定成同一個值。
-ADGUARD_API_URL = os.getenv('ADGUARD_API_URL', 'http://127.0.0.1:8001').rstrip('/')
+# 沒設定 ADGUARD_API_URL 時：在 Render 上（Render 會自動設定 RENDER 環境變數）用正式的
+# ad-checker，本機開發用 127.0.0.1:8001。瀏覽器是直接打這個網址，不能預設成 127.0.0.1，
+# 否則正式環境的 KOC 會連到自己的電腦、顯示「網路連線異常」。
+_DEFAULT_ADGUARD_API_URL = (
+    'https://sharebuy-adguard.onrender.com' if os.getenv('RENDER') else 'http://127.0.0.1:8001'
+)
+ADGUARD_API_URL = os.getenv('ADGUARD_API_URL', _DEFAULT_ADGUARD_API_URL).rstrip('/')
 AI_CHECK_SHARED_SECRET = os.getenv('AI_CHECK_SHARED_SECRET', '')
 
 DATABASES = {
@@ -126,12 +132,6 @@ ECPAY_LOGISTICS_SUBTYPE = os.getenv(
 ECPAY_LOGISTICS_CREATE_URL = os.getenv(
     "ECPAY_LOGISTICS_CREATE_URL",
     "https://logistics-stage.ecpay.com.tw/Express/Create"
-)
-
-# 逆物流（退貨）訂單建立網址：目前只做 7-ELEVEN B2C 逆物流
-ECPAY_LOGISTICS_RETURN_CREATE_URL = os.getenv(
-    "ECPAY_LOGISTICS_RETURN_CREATE_URL",
-    "https://logistics-stage.ecpay.com.tw/express/ReturnUniMartCVS"
 )
 
 ECPAY_LOGISTICS_SENDER_NAME = os.getenv(
@@ -239,3 +239,40 @@ ECPAY_CLIENT_BACK_URL = os.getenv("ECPAY_CLIENT_BACK_URL", "")
 # 前端網站的網域，後端驗證完 OrderResultURL 通知、或處理完 ClientBackURL 後，
 # 會把瀏覽器導去 FRONTEND_BASE_URL 底下對應的頁面（結果頁 / 購物車）
 FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://localhost:5173")
+
+# ==============================================================================
+# 平台處理退貨與發票（平台買進再賣：平台開銷售發票給消費者、對廠商開手續費發票）
+# ==============================================================================
+# 綠界退刷（信用卡 DoAction）只能在正式環境呼叫，測試環境沒有這支 API。
+# 預設關閉：客服按退款時標成「待人工退款」，到綠界廠商後台退完再回系統填單號。
+# 正式帳號申請下來、ECPAY_ENV=production 後，把它設成 true 才會自動退刷。
+ECPAY_AUTO_REFUND_ENABLED = os.getenv("ECPAY_AUTO_REFUND_ENABLED", "false").lower() in ["true", "1", "t"]
+
+# 退貨（逆物流）狀態通知網址：跟出貨的通知分開（見 shipping.ecpay_return_logistics_status_callback），
+# 要是公開網址，例如 https://<後端網域>/api/shipping/ecpay/return/callback/
+ECPAY_LOGISTICS_RETURN_REPLY_URL = os.getenv("ECPAY_LOGISTICS_RETURN_REPLY_URL", "")
+
+# 黑貓宅配逆物流（寄回廠商倉庫）
+ECPAY_LOGISTICS_RETURN_HOME_URL = os.getenv(
+    "ECPAY_LOGISTICS_RETURN_HOME_URL",
+    "https://logistics-stage.ecpay.com.tw/Express/ReturnHome",
+)
+
+# 綠界電子發票（B2C 銷售發票、折讓；B2B 手續費發票）。
+# 預設是綠界公開的測試商店（2000132），正式上線要換成平台自己的發票帳號。
+ECPAY_INVOICE_MERCHANT_ID = os.getenv("ECPAY_INVOICE_MERCHANT_ID", "2000132")
+ECPAY_INVOICE_HASH_KEY = os.getenv("ECPAY_INVOICE_HASH_KEY", "ejCk326UnaZWKisg")
+ECPAY_INVOICE_HASH_IV = os.getenv("ECPAY_INVOICE_HASH_IV", "q9jcZX8Ib9LM8wYk")
+ECPAY_INVOICE_BASE_URL = os.getenv("ECPAY_INVOICE_BASE_URL", "https://einvoice-stage.ecpay.com.tw").rstrip("/")
+# 關掉時不呼叫綠界（例如本機沒網路、跑測試），發票狀態會記成 failed 等之後重開
+ECPAY_INVOICE_ENABLED = os.getenv("ECPAY_INVOICE_ENABLED", "true").lower() in ["true", "1", "t"]
+
+# 退貨期間從廠商貨款扣除的手續費（含稅、元）。以下是示範值，
+# 請換成平台跟綠界簽約的實際價格。
+RETURN_SHIPPING_FEE_HOME = int(os.getenv("RETURN_SHIPPING_FEE_HOME", "100"))  # 黑貓宅配退貨一件
+RETURN_SHIPPING_FEE_CVS = int(os.getenv("RETURN_SHIPPING_FEE_CVS", "60"))     # 7-ELEVEN 交貨便退貨一件
+CREDIT_CARD_FEE_RATE_PERCENT = os.getenv("CREDIT_CARD_FEE_RATE_PERCENT", "2.75")  # 刷卡手續費率（退款不退還）
+
+# Render 在前面處理 HTTPS 再轉給 Django；信任它帶的 X-Forwarded-Proto，
+# request.build_absolute_uri()（例如綠界選店的回傳網址）才會是 https
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

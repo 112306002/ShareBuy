@@ -1,11 +1,10 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react'
-import { Plus, Calendar, Users, TrendingUp, Check, ChevronRight, ChevronLeft, Upload, Package, X, Eye, FileText, ArrowRight, Instagram, CheckCircle2, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown } from 'lucide-react'
+import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, ArrowRight, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown } from 'lucide-react'
 import { formatCurrency, budgetUsedPct, cn } from './lib/utils'
 import { getVendorProducts, getVendorBundles, createVendorBundle, getVendorCampaigns, createVendorCampaign, updateVendorCampaign, deleteVendorCampaign, getVendorApplications, reviewVendorApplication} from '../api/vendor'
 import { useToast } from './components/ui/Toast'
 import KocHistoryPanel from './KocHistoryPanel'
-import { commissionModeHint, commissionTiersText } from '../commissionText'
 import { useConfirm } from './components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
 
@@ -117,7 +116,7 @@ function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }) {
   )
 }
 
-const STEPS = ['任務與時程', '推廣商品', '分潤與折扣', '確認發佈']
+const STEPS = ['任務與時程', '推廣商品', '折扣設定', '確認發佈']
 
 // ─── 發佈任務精靈 ────────────────────────────────────────────────────────
 // 組合內容的一列：商品 + 數量
@@ -127,20 +126,7 @@ const newBundleRow = () => ({
   quantity: '1'
 })
 
-// ── KOC 分潤：平台統一的累進制，廠商不能自訂 ──
-// 後端沒回傳時用的預設顯示；實際以後端 platform_commission 為準
-const DEFAULT_PLATFORM_COMMISSION = {
-  mode: 'progressive',
-  label: '累進制 3%–7%',
-  base_rate: '3',
-  tiers: [
-    { name: '第 1 層', min_quantity: 1, max_quantity: 10, rate: '3' },
-    { name: '第 2 層', min_quantity: 11, max_quantity: 50, rate: '5' },
-    { name: '第 3 層', min_quantity: 51, max_quantity: null, rate: '7' },
-  ],
-}
-
-function CampaignWizard({ open, onClose, onComplete, initialData, existingProducts, existingBundles = [], onBundleCreated, platformCommission = DEFAULT_PLATFORM_COMMISSION }) {
+function CampaignWizard({ open, onClose, onComplete, initialData, existingProducts, existingBundles = [], onBundleCreated }) {
   const { toast } = useToast()
   const [step, setStep] = useState(0)
   const [prodMode, setProdMode] = useState('existing')
@@ -171,9 +157,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
     discountType: 'percentage',
     discountValue: '',
-    kocCommissionRate: '',
-    // 既有活動的分潤設定（後端的 commission）；新活動用平台設定
-    commission: null,
 
     status: 'draft',
     couponUsed: false,
@@ -290,12 +273,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
   // 就以優惠價為基準去算折扣後金額，而不是用原價。
   const originalPrice = channelDiscountedPrice ?? listPrice
   const discountValue = Number(form.discountValue) || 0
-  // KOC 分潤由平台統一決定：既有活動顯示它建立時存的設定，新活動顯示目前的平台設定
-  const shownCommission = form.commission || platformCommission
-  const commissionRates = (shownCommission.tiers || []).map(tier => Number(tier.rate) || 0)
-  const commissionRate = commissionRates[0] || 0
-  const maxCommissionRate = commissionRates[commissionRates.length - 1] || 0
-
   const estimatedPrice =
     form.discountType === 'percentage'
       ? originalPrice * (1 - discountValue / 100)
@@ -303,10 +280,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
   const safeEstimatedPrice = Math.max(estimatedPrice, 0)
 
-  const estimatedCommission =
-    safeEstimatedPrice * (commissionRate / 100)
-  const maxEstimatedCommission =
-    safeEstimatedPrice * (maxCommissionRate / 100)
 
 
   // ── 同一商品同一時間只能綁一個活動 ──
@@ -591,7 +564,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
       discount_type: form.discountType,
       discount_value: Number(form.discountValue),
-      // 分潤方式由廠商決定；已有 KOC 接案時設定已鎖定，不送，後端會維持原本的設定
 
       promo_days: Number(form.promoDays),
       start_date: form.startDate,
@@ -1092,22 +1064,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
               </div>
             </div>
 
-            <div className="flex flex-col gap-2 w-full">
-              <label className="text-xs font-bold text-muted uppercase tracking-wider">KOC 分潤方式</label>
-
-              <div className="w-full bg-cream border border-edge rounded-xl px-4 py-3">
-                <div className="text-sm font-bold text-ink">{shownCommission.label || '—'}</div>
-                {commissionTiersText(shownCommission) && (
-                  <div className="mt-1 text-xs font-bold text-muted">{commissionTiersText(shownCommission)}</div>
-                )}
-                <div className="mt-1 text-[11px] font-medium text-muted">{commissionModeHint(shownCommission)}</div>
-                <div className="mt-2 flex items-start gap-1.5 text-[11px] font-bold text-muted">
-                  <Lock size={12} className="shrink-0 mt-0.5" />
-                  KOC 分潤由平台統一設定並全部由平台負擔，無法修改
-                </div>
-              </div>
-            </div>
-
             <div className="bg-mist border border-edge rounded-xl p-4 sm:p-5 mt-4 space-y-3">
               <div className="flex justify-between items-center text-sm">
                 <span className="text-muted font-bold">商品原價</span>
@@ -1126,22 +1082,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 <span className="font-black text-ink text-lg">
                   {originalPrice > 0 && form.discountValue !== '' ? formatCurrency(safeEstimatedPrice) : '—'}
                 </span>
-              </div>
-              <div className="flex justify-between items-center text-sm">
-                <span className="text-muted font-bold">每件 KOC 預估分潤</span>
-                <span className="font-black text-brand text-lg">
-                  {originalPrice > 0 && form.discountValue !== ''
-                    ? (maxEstimatedCommission > estimatedCommission
-                        ? `${formatCurrency(estimatedCommission)} ~ ${formatCurrency(maxEstimatedCommission)}`
-                        : formatCurrency(estimatedCommission))
-                    : '—'}
-                </span>
-              </div>
-              {/* KOC 分潤全部由平台負擔，廠商不用另外付費 */}
-              <div className="pt-3 border-t border-edge">
-                <p className="text-[10px] sm:text-[11px] text-muted leading-relaxed">
-                  KOC 分潤全部由平台負擔，您不用另外支付；平台每月依商品收貨成本價撥付貨款給您。
-                </p>
               </div>
             </div>
           </>
@@ -1254,8 +1194,6 @@ export default function Campaigns() {
   const [productLoading, setProductLoading] = useState(true)
   const [error, setError] = useState('')
   const [items, setItems] = useState([])
-  // 廠商設定分潤時的上下限與最多幾層（後端回傳）
-  const [platformCommission, setPlatformCommission] = useState(DEFAULT_PLATFORM_COMMISSION)
   const [campaignLoading, setCampaignLoading] = useState(true)
   const [wizardOpen, setWizardOpen] = useState(false)
   const [editingDraft, setEditingDraft] = useState(null)
@@ -1471,12 +1409,6 @@ export default function Campaigns() {
           ? String(product.discount_value)
           : '',
 
-      kocCommissionRate:
-        product.koc_commission_rate !== undefined
-          ? String(product.koc_commission_rate)
-          : '',
-      // 分潤方式（後端的 commission：mode / label / tiers）與編輯表單用的欄位
-      commission: campaign.commission || null,
 
       prodId: product.product_id || '',
       isBundle: Boolean(product.is_bundle),
@@ -1512,7 +1444,6 @@ export default function Campaigns() {
         setError('')
         const response = await getVendorCampaigns(vendorId)
         setItems((response.data.campaigns || []).map(mapCampaignFromApi))
-        if (response.data.platform_commission) setPlatformCommission(response.data.platform_commission)
       } catch (error) {
         setError(getErrorMessage(error, '任務資料載入失敗'))
       } finally {
@@ -1779,7 +1710,6 @@ export default function Campaigns() {
         existingProducts={existingProducts}
         existingBundles={existingBundles}
         onBundleCreated={() => setProductsVersion(version => version + 1)}
-        platformCommission={platformCommission}
       />
 
       {/* 任務詳細資料 Modal */}
@@ -1827,9 +1757,6 @@ export default function Campaigns() {
                       {selectedTask.discountType === 'fixed'
                         ? `直接折價 ${formatCurrency(Number(selectedTask.discountValue || 0))}`
                         : `折扣優惠 ${selectedTask.discountValue || 0}%`}
-                    </span>
-                    <span className="text-brand">
-                      KOC 分潤 {selectedTask.commission?.label || `${selectedTask.kocCommissionRate || 0}%`}
                     </span>
                   </div>
                 </div>

@@ -175,6 +175,58 @@ const RECEIVABLE_STATUS = {
 }
 
 
+// 一筆貨款怎麼算出來的：每個品項 件數 × 成本價（訂單完成當下的成本價）
+function ReceivableItems({ items }) {
+  if (!items?.length) return null
+
+  return (
+    <div className="mt-2 space-y-1">
+      {items.map((line, index) => {
+        const billedQty = Math.max(0, line.quantity - (line.refunded_quantity || 0))
+        return (
+          <div
+            key={`${line.product_name}-${index}`}
+            className="flex flex-wrap items-baseline gap-x-2 text-[10px] text-muted"
+          >
+            <span className="font-bold text-ink">{line.product_name}</span>
+            {line.unit_cost === null ? (
+              <span className="font-bold text-brand">成本價待平台設定</span>
+            ) : (
+              <span>
+                {billedQty} 件 × {money(line.unit_cost)} = {money(line.line_amount)}
+              </span>
+            )}
+            {line.refunded_quantity > 0 && (
+              <span className="text-[#D93025]">（已退 {line.refunded_quantity} 件）</span>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+
+// 貨款扣除項目：退貨扣回貨款、退貨運費、金流手續費
+function DeductionList({ items }) {
+  return (
+    <div className="divide-y divide-edge">
+      {items.map(item => (
+        <div key={item.adjustment_id} className="flex items-center justify-between gap-4 px-5 py-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold text-ink">{item.type_label}</p>
+            <p className="truncate text-[10px] text-muted">{item.note}</p>
+          </div>
+          <p className="shrink-0 text-xs font-black text-[#D93025]">
+            − {money(item.amount)}
+          </p>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+
 function Badge({
   status,
   type = 'batch',
@@ -333,6 +385,12 @@ export default function Finance() {
     setSelectedBatch,
   ] = useState(null)
 
+  // 還沒扣的調整項（退貨扣回貨款、退貨運費、金流手續費），會在下一張月結單扣除
+  const [
+    pendingAdjustments,
+    setPendingAdjustments,
+  ] = useState([])
+
   const loadData =
     useCallback(async () => {
       if (!vendorId) return
@@ -374,6 +432,11 @@ export default function Finance() {
           setUnbatchedReceivables(
             receivableListRes.data
               .receivables || []
+          )
+
+          setPendingAdjustments(
+            receivableListRes.data
+              .pending_adjustments || []
           )
         }
 
@@ -671,6 +734,22 @@ export default function Finance() {
         </div>
 
 
+        {/* 下期將扣除 */}
+        {pendingAdjustments.length > 0 && (
+          <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
+            <div className="border-b border-edge bg-mist px-5 py-4">
+              <h3 className="text-sm font-black text-ink">
+                下期月結將扣除
+              </h3>
+              <p className="mt-1 text-[10px] text-muted">
+                退貨商品的成本、退貨運費與金流手續費，會在下一張貨款月結單扣除；手續費部分平台會開立發票給您。
+              </p>
+            </div>
+            <DeductionList items={pendingAdjustments} />
+          </div>
+        )}
+
+
         {/* 尚未納入月結 */}
         <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
           <div className="border-b border-edge bg-mist px-5 py-4">
@@ -694,7 +773,7 @@ export default function Finance() {
                 <thead className="border-b border-edge">
                   <tr className="text-left text-[10px] font-bold text-muted">
                     <th className="px-5 py-3">
-                      訂單
+                      訂單／品項（件數 × 成本價）
                     </th>
 
                     <th className="px-5 py-3">
@@ -723,6 +802,7 @@ export default function Finance() {
                           {String(
                             item.order_id
                           )}
+                          <ReceivableItems items={item.items} />
                         </td>
 
                         <td className="px-5 py-4 text-xs font-black text-ink">
@@ -897,6 +977,25 @@ export default function Finance() {
                 </p>
               </div>
 
+              {selectedBatch.deductions?.length > 0 && (
+                <div>
+                  <p className="text-xs font-black text-ink">
+                    本期扣除
+                  </p>
+                  <div className="mt-3 rounded-xl border border-edge">
+                    <DeductionList items={selectedBatch.deductions} />
+                  </div>
+                  {selectedBatch.fee_invoice && (
+                    <p className="mt-2 text-[10px] text-muted">
+                      手續費發票：
+                      {selectedBatch.fee_invoice.status === 'issued'
+                        ? `${selectedBatch.fee_invoice.invoice_number}（${money(selectedBatch.fee_invoice.total_amount)}）`
+                        : '平台開立中'}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div>
                 <p className="text-xs font-black text-ink">
                   本期訂單明細
@@ -927,6 +1026,8 @@ export default function Finance() {
                                 item.eligible_at
                               )}
                             </p>
+
+                            <ReceivableItems items={item.items} />
                           </div>
 
                           <p className="text-xs font-black text-ink">

@@ -32,16 +32,16 @@ def send_koc_approval_email(user):
 
 def send_invoice_notification_email(order):
     """
-    廠商回填發票號碼後，寄信通知消費者。
+    平台開立銷售發票後，寄信通知消費者（綠界也會寄電子發票通知到同一個信箱）。
 
-    寄信失敗不應該讓上傳流程跟著失敗或卡住 API 回應，
+    寄信失敗不應該讓開發票流程跟著失敗或卡住 API 回應，
     呼叫端要自己包 try/except，這裡只負責寄信本身。
     """
     user = order.user
     subject = "您的訂單發票已開立"
     message = (
         f"{user.display_name or user.name} 您好，\n\n"
-        f"您的訂單（訂單編號：{order.order_id}）發票已由廠商開立完成。\n"
+        f"您的訂單（訂單編號：{order.order_id}）電子發票已由 ShareBuy 開立完成，存在綠界電子發票載具。\n"
         f"發票號碼：{order.invoice_number}\n\n"
         "請妥善保存此發票號碼，作為報稅或退換貨之憑證。\n\n"
         "KOC Platform 團隊"

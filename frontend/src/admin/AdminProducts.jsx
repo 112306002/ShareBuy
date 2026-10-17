@@ -51,7 +51,7 @@ function mapProductFromApi(product) {
         ? null
         : Number(product.discounted_price),
     stock: Number(product.stock || 0),
-    // 收貨成本價：平台端才有（廠商端看不到），null 代表還沒設定
+    // 收貨成本價：由平台設定（廠商端只能看、不能改），null 代表還沒設定
     costPrice:
       product.cost_price === null || product.cost_price === undefined
         ? null
@@ -319,7 +319,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
             <p className={`mt-2 text-[10px] sm:text-[11px] font-bold ${costAboveSale ? 'text-red-600' : 'text-muted'}`}>
               {costAboveSale
                 ? '成本價高於售價，平台每賣出一件都會虧損，請再確認一次'
-                : '每月撥給廠商的貨款 = 賣出件數 × 成本價；廠商端看不到這個欄位'}
+                : '每月撥給廠商的貨款 = 賣出件數 × 成本價；廠商看得到但不能修改'}
             </p>
           </div>
 

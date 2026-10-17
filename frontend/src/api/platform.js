@@ -216,6 +216,55 @@ export const getAdminOverview = () => {
   return api.get('/platform/overview')
 }
 
+// ======================================================
+// 平台客服：退貨處理（退貨由平台處理，商品寄回廠商或平台門市）
+// ======================================================
+
+// 客服工作台：待確認收貨、待退款、待人工退款、逆物流失敗、發票失敗、未讀訊息
+export const getSupportDashboard = () => {
+  return api.get('/platform/support/dashboard')
+}
+
+// 退貨列表；params: { status: 'received' 或 'approved,returning', method: 'home' | 'cvs' }
+export const getPlatformReturns = (params = {}) => {
+  return api.get('/platform/returns', { params })
+}
+
+// 確認退款（帳務＋手續費＋綠界退刷；沒開自動退款時變成待人工退款）
+export const refundPlatformReturn = (data) => {
+  return api.post('/platform/returns/refund', data)
+}
+
+// 人工退款完成後回填綠界退款單號 { return_id, ecpay_refund_trade_no }
+export const markPlatformReturnRefunded = (data) => {
+  return api.post('/platform/returns/manual-refunded', data)
+}
+
+// 商品有問題、不予退款 { return_id, note }
+export const rejectPlatformReturn = (data) => {
+  return api.post('/platform/returns/reject', data)
+}
+
+// 重新建立逆物流 { return_id }
+export const retryPlatformReturnLogistics = (data) => {
+  return api.post('/platform/returns/retry-logistics', data)
+}
+
+// 銷售發票開立失敗的訂單
+export const getFailedInvoices = () => {
+  return api.get('/platform/orders/invoice/failed')
+}
+
+// 重開銷售發票 { order_id }
+export const retryOrderInvoice = (data) => {
+  return api.post('/platform/orders/invoice/retry', data)
+}
+
+// 重開手續費發票 { batch_id }
+export const retryFeeInvoice = (data) => {
+  return api.post('/platform/vendor/fee-invoice/retry', data)
+}
+
 // 審核工作台：各類待處理事項的數量與等最久的前幾筆（審核員／super_admin）
 export const getReviewDashboard = () => {
   return api.get('/platform/review/dashboard')
