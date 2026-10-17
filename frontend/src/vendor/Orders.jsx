@@ -11,7 +11,9 @@ import {
   AlertTriangle,
   MapPin,
   Store,
-  MessageCircle
+  MessageCircle,
+  Download,
+  Info
 } from 'lucide-react'
 
 import OrderChatModal from './OrderChatModal'
@@ -30,7 +32,10 @@ import {
   raiseVendorReturnDispute,
   uploadVendorImage,
   uploadVendorInvoice,
-  getVendorOrderChatList
+  getVendorOrderChatList,
+  fillVendorShipment,
+  downloadVendorReportCsv,
+  toDateInputValue
 } from '../api/vendor'
 
 import { formatCurrency, cn } from './lib/utils'
@@ -56,6 +61,25 @@ const shippingLabels = {
   delivered: '已送達',
   cancelled: '已取消'
 }
+
+// 出貨回填的物流商選項；選「其他」可以自己輸入
+const CARRIER_OPTIONS = [
+  '黑貓宅急便',
+  '新竹物流',
+  '中華郵政',
+  '嘉里大榮',
+  '宅配通',
+  '7-ELEVEN 交貨便',
+  '全家店到店',
+  '萊爾富',
+  'OK 超商'
+]
+const OTHER_CARRIER = '__other__'
+
+const TRACKING_NUMBER_PATTERN = /^[A-Za-z0-9-]{4,50}$/
+
+// 匯出 CSV 時，日期區間後端最多 366 天
+const EXPORT_MAX_DAYS = 366
 
 const paymentLabels = {
   pending: '待付款',
@@ -172,6 +196,8 @@ function OrderDetailModal({
   onCreateLogistics,
   onQueryLogistics,
   onUploadInvoice,
+  onFillShipment,
+  shipmentSaving,
   vendorId
 }) {
   const [nextShippingStatus, setNextShippingStatus] = useState('')
@@ -179,11 +205,78 @@ function OrderDetailModal({
   const [invoiceUploading, setInvoiceUploading] = useState(false)
   const [invoiceUploadMsg, setInvoiceUploadMsg] = useState('')
 
+  // 出貨回填
+  const [carrierChoice, setCarrierChoice] = useState('')
+  const [carrierOther, setCarrierOther] = useState('')
+  const [trackingInput, setTrackingInput] = useState('')
+  const [shipmentMsg, setShipmentMsg] = useState('')
+
   useEffect(() => {
     setNextShippingStatus(order?.shippingStatus || '')
     setInvoiceNumberInput(order?.invoiceNumber || '')
     setInvoiceUploadMsg('')
+
+    const savedCarrier = order?.shippingCarrier || ''
+    if (!savedCarrier) {
+      setCarrierChoice('')
+      setCarrierOther('')
+    } else if (CARRIER_OPTIONS.includes(savedCarrier)) {
+      setCarrierChoice(savedCarrier)
+      setCarrierOther('')
+    } else {
+      setCarrierChoice(OTHER_CARRIER)
+      setCarrierOther(savedCarrier)
+    }
+    setTrackingInput(order?.trackingNumber || '')
+    setShipmentMsg('')
   }, [order])
+
+  const carrierValue =
+    carrierChoice === OTHER_CARRIER ? carrierOther.trim() : carrierChoice
+  const trackingValue = trackingInput.trim()
+  const hasEcpayLogistics = Boolean(order?.shipment?.ecpayLogisticsId)
+  const canEditShipment =
+    order &&
+    order.orderStatus !== 'cancelled' &&
+    order.shippingStatus !== 'cancelled'
+  const isPaid = ['paid', 'completed'].includes(order?.paymentStatus)
+
+  function validateShipmentInput(requireTracking) {
+    if (carrierChoice === OTHER_CARRIER && !carrierOther.trim()) {
+      return '請輸入物流商名稱'
+    }
+    if (requireTracking && !trackingValue) {
+      return '請填寫物流單號'
+    }
+    if (trackingValue && !TRACKING_NUMBER_PATTERN.test(trackingValue)) {
+      return '物流單號只能包含英文、數字與「-」，長度 4～50 字'
+    }
+    return ''
+  }
+
+  async function submitShipment(markShipped) {
+    const message = validateShipmentInput(markShipped)
+    setShipmentMsg(message)
+    if (message) return
+
+    await onFillShipment({
+      shippingCarrier: carrierValue,
+      trackingNumber: trackingValue,
+      markShipped
+    })
+  }
+
+  function handleSaveStatus() {
+    if (
+      nextShippingStatus === 'shipped' &&
+      !order.trackingNumber &&
+      !hasEcpayLogistics
+    ) {
+      setShipmentMsg('標記為已出貨前，請先在上方「出貨回填」填寫物流單號')
+      return
+    }
+    onUpdateShipping(nextShippingStatus)
+  }
 
   if (!open) return null
 
@@ -363,11 +456,16 @@ function OrderDetailModal({
 
                 <div className="flex items-end justify-between">
                   <span className="text-xs sm:text-sm font-bold text-muted">
-                    訂單總金額
+                    本店商品小計
                   </span>
                   <span className="text-xl sm:text-2xl font-black text-brand">
-                    {formatCurrency(order.totalAmount)}
+                    {formatCurrency(order.vendorAmount)}
                   </span>
+                </div>
+
+                <div className="text-[10px] sm:text-xs text-muted mt-2">
+                  只計算您的商品，不含運費
+                  {order.isMultiVendor ? '與同一張訂單中其他賣家的商品' : ''}
                 </div>
               </Card>
             </div>
@@ -722,9 +820,120 @@ function OrderDetailModal({
             </Card>
 
             <Card className="p-5 sm:p-6">
+              <div className="flex items-center gap-2 text-sm font-bold text-ink mb-1">
+                <Truck size={17} />
+                出貨回填
+              </div>
+              <div className="text-[10px] sm:text-xs text-muted mb-4">
+                自行寄送（不透過上方建立綠界物流單）時，填寫物流商與物流單號；按「填入並標記已出貨」會一併通知買家單號。
+              </div>
+
+              {order.shippedAt && (
+                <div className="text-[10px] sm:text-xs font-bold text-muted mb-3">
+                  出貨時間：{new Date(order.shippedAt).toLocaleString('zh-TW')}
+                </div>
+              )}
+
+              {canEditShipment ? (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <select
+                      value={carrierChoice}
+                      onChange={event => setCarrierChoice(event.target.value)}
+                      className="bg-mist border border-edge rounded-xl px-4 py-3 text-sm font-bold text-ink outline-none focus:border-brand"
+                    >
+                      <option value="">選擇物流商（選填）</option>
+                      {CARRIER_OPTIONS.map(name => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                      <option value={OTHER_CARRIER}>其他</option>
+                    </select>
+
+                    {carrierChoice === OTHER_CARRIER && (
+                      <input
+                        type="text"
+                        value={carrierOther}
+                        maxLength={30}
+                        onChange={event => setCarrierOther(event.target.value)}
+                        placeholder="輸入物流商名稱"
+                        className="bg-mist border border-edge rounded-xl px-4 py-3 text-sm font-bold text-ink outline-none focus:border-brand"
+                      />
+                    )}
+
+                    <input
+                      type="text"
+                      value={trackingInput}
+                      maxLength={50}
+                      onChange={event => setTrackingInput(event.target.value)}
+                      placeholder="物流單號（英數字與 -）"
+                      className={cn(
+                        'bg-mist border border-edge rounded-xl px-4 py-3 text-sm font-mono font-bold text-ink outline-none focus:border-brand',
+                        carrierChoice === OTHER_CARRIER ? 'sm:col-span-2' : ''
+                      )}
+                    />
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-3 mt-3">
+                    <Button
+                      variant="outline"
+                      disabled={shipmentSaving}
+                      onClick={() => submitShipment(false)}
+                      className="gap-2 w-full sm:w-auto"
+                    >
+                      儲存單號
+                    </Button>
+
+                    {!['shipped', 'delivered'].includes(order.shippingStatus) && (
+                      <Button
+                        variant="brand"
+                        disabled={shipmentSaving || !isPaid}
+                        onClick={() => submitShipment(true)}
+                        className="gap-2 w-full sm:w-auto"
+                      >
+                        {shipmentSaving ? (
+                          <Loader2 size={15} className="animate-spin" />
+                        ) : (
+                          <Truck size={15} />
+                        )}
+                        填入並標記已出貨
+                      </Button>
+                    )}
+                  </div>
+
+                  {!isPaid && (
+                    <div className="text-[10px] sm:text-xs font-bold text-brand mt-2">
+                      訂單需完成付款後才能標記已出貨
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="text-xs sm:text-sm font-bold text-muted">
+                  {order.trackingNumber
+                    ? `${order.shippingCarrier || ''} ${order.trackingNumber}`
+                    : '此訂單已取消，無法回填出貨資料'}
+                </div>
+              )}
+
+              {shipmentMsg && (
+                <div className="text-[10px] sm:text-xs font-bold text-brand mt-2">
+                  {shipmentMsg}
+                </div>
+              )}
+            </Card>
+
+            <Card className="p-5 sm:p-6">
               <div className="text-sm font-bold text-ink mb-4">
                 更新出貨狀態
               </div>
+
+              {order.isMultiVendor && (
+                <div className="flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 mb-3 text-[11px] sm:text-xs font-bold text-amber-700">
+                  <Info size={14} className="mt-0.5 shrink-0" />
+                  這張訂單還有其他賣家的商品，出貨狀態與物流單號是整張訂單共用的。
+                </div>
+              )}
 
               <div className="flex flex-col sm:flex-row gap-3">
                 <select
@@ -746,7 +955,7 @@ function OrderDetailModal({
                     !nextShippingStatus ||
                     nextShippingStatus === order.shippingStatus
                   }
-                  onClick={() => onUpdateShipping(nextShippingStatus)}
+                  onClick={handleSaveStatus}
                   className="px-7 gap-2 w-full sm:w-auto"
                 >
                   {updating && <Loader2 size={15} className="animate-spin" />}
@@ -1452,6 +1661,12 @@ export default function Orders() {
   const [cancelRespondingId, setCancelRespondingId] = useState(null)
   const [logisticsCreating, setLogisticsCreating] = useState(false)
   const [logisticsQuerying, setLogisticsQuerying] = useState(false)
+  const [shipmentSaving, setShipmentSaving] = useState(false)
+
+  // 下單日期篩選（空字串 = 不限）
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
+  const [exporting, setExporting] = useState(false)
 
   const [chatOrder, setChatOrder] =
     useState(null)
@@ -1511,11 +1726,18 @@ export default function Orders() {
             guestId: order.guest_id,
             promotionCode: order.promotion_code || '',
             totalAmount: Number(order.total_amount || 0),
+            // 廠商端顯示與加總一律用自家商品小計（舊後端沒有這個欄位時退回 total_amount）
+            vendorAmount: Number(order.vendor_amount ?? order.total_amount ?? 0),
+            isMultiVendor: Boolean(order.is_multi_vendor),
             orderStatus: order.order_status,
             cancelReason: order.cancel_reason,
             paymentStatus: order.payment_status,
             shippingStatus: order.shipping_status,
             invoiceNumber: order.invoice_number || '',
+            shippingCarrier: order.shipping_carrier || '',
+            trackingNumber: order.tracking_number || '',
+            shippedAt: order.shipped_at || null,
+            ecpayLogisticsId: order.ecpay_logistics_id || '',
             hasAddress: Boolean(order.has_address),
             hasShippingInfo: Boolean(order.has_shipping_info),
             logisticsType: order.logistics_type || '',
@@ -1555,27 +1777,92 @@ export default function Orders() {
 
   useEffect(() => {
     setSelectedOrderIds([])
-  }, [filter])
+  }, [filter, startDate, endDate])
 
   const filteredOrders = useMemo(() => {
-    const base =
-      filter === 'all'
-        ? orders
-        : orders.filter(order => order.shippingStatus === filter)
+    const base = orders.filter(order => {
+      if (filter !== 'all' && order.shippingStatus !== filter) return false
+
+      if (startDate || endDate) {
+        if (!order.createdAt) return false
+        // 用瀏覽器本地日期比對（台灣時間），跟日期輸入框一致
+        const day = toDateInputValue(new Date(order.createdAt))
+        if (startDate && day < startDate) return false
+        if (endDate && day > endDate) return false
+      }
+
+      return true
+    })
 
     return [...base].sort(
       (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
     )
-  }, [orders, filter])
+  }, [orders, filter, startDate, endDate])
 
   const totalAmount = useMemo(
     () =>
       filteredOrders.reduce(
-        (sum, order) => sum + Number(order.totalAmount || 0),
+        (sum, order) => sum + Number(order.vendorAmount || 0),
         0
       ),
     [filteredOrders]
   )
+
+  // 匯出範圍：沒選日期時，從最早一筆訂單到今天（後端上限 366 天，超過就只匯最近 366 天）
+  function resolveExportRange() {
+    const today = toDateInputValue(new Date())
+    const end = endDate || today
+
+    let start = startDate
+    if (!start) {
+      const earliest = orders.reduce((min, order) => {
+        if (!order.createdAt) return min
+        const day = toDateInputValue(new Date(order.createdAt))
+        return !min || day < min ? day : min
+      }, '')
+      start = earliest || end
+    }
+
+    const endTime = new Date(`${end}T00:00:00`).getTime()
+    const startTime = new Date(`${start}T00:00:00`).getTime()
+    const spanDays = Math.round((endTime - startTime) / 86400000) + 1
+
+    let clipped = false
+    if (spanDays > EXPORT_MAX_DAYS) {
+      const limited = new Date(endTime - (EXPORT_MAX_DAYS - 1) * 86400000)
+      start = toDateInputValue(limited)
+      clipped = true
+    }
+
+    return { start, end, clipped }
+  }
+
+  async function handleExportCsv() {
+    if (startDate && endDate && startDate > endDate) {
+      toast.error('開始日期不能晚於結束日期')
+      return
+    }
+
+    const { start, end, clipped } = resolveExportRange()
+
+    try {
+      setExporting(true)
+      await downloadVendorReportCsv(vendorId, 'orders', {
+        startDate: start,
+        endDate: end,
+        shippingStatus: filter === 'all' ? '' : filter
+      })
+      toast.success(
+        clipped
+          ? `已匯出 ${start} ～ ${end} 的訂單（單次最多 ${EXPORT_MAX_DAYS} 天）`
+          : '訂單 CSV 已下載'
+      )
+    } catch (error) {
+      toast.error(getErrorMessage(error, 'CSV 匯出失敗'))
+    } finally {
+      setExporting(false)
+    }
+  }
 
   async function handleOpenOrder(order) {
     try {
@@ -1597,11 +1884,17 @@ export default function Orders() {
         guestId: detail.guest_id,
         promotionCode: detail.promotion_code || '',
         totalAmount: Number(detail.total_amount || 0),
+        vendorAmount: Number(detail.vendor_amount ?? detail.total_amount ?? 0),
+        isMultiVendor: Boolean(detail.is_multi_vendor),
         orderStatus: detail.order_status,
         cancelReason: detail.cancel_reason,
         paymentStatus: detail.payment_status,
         shippingStatus: detail.shipping_status,
         invoiceNumber: detail.invoice_number || '',
+        shippingCarrier: detail.shipping_carrier || '',
+        trackingNumber: detail.tracking_number || '',
+        shippedAt: detail.shipped_at || null,
+        deliveredAt: detail.delivered_at || null,
         addressId: detail.address_id,
         shippingInfo: detail.shipping_info
           ? {
@@ -1695,11 +1988,16 @@ export default function Orders() {
       }
 
       const updatedStatus = response.data?.shipping_status || shippingStatus
+      const updatedShippedAt = response.data?.shipped_at
 
       setOrders(previous =>
         previous.map(order =>
           order.orderId === selectedOrder.orderId
-            ? { ...order, shippingStatus: updatedStatus }
+            ? {
+                ...order,
+                shippingStatus: updatedStatus,
+                shippedAt: updatedShippedAt ?? order.shippedAt
+              }
             : order
         )
       )
@@ -1709,6 +2007,7 @@ export default function Orders() {
           ? {
               ...previous,
               shippingStatus: updatedStatus,
+              shippedAt: updatedShippedAt ?? previous.shippedAt,
               shipment: previous.shipment
                 ? {
                     ...previous.shipment,
@@ -1728,6 +2027,71 @@ export default function Orders() {
       )
     } finally {
       setShippingUpdating(false)
+    }
+  }
+
+  // 出貨回填：存物流商／物流單號；markShipped 時同時把狀態改成已出貨
+  async function handleFillShipment({ shippingCarrier, trackingNumber, markShipped }) {
+    if (!selectedOrder) return
+
+    if (markShipped) {
+      const confirmed = await confirm({
+        title: '填入物流單號並標記為已出貨？',
+        description: `物流單號：${shippingCarrier ? `${shippingCarrier} ` : ''}${trackingNumber}，買家會收到出貨通知。`,
+        confirmText: '確認出貨'
+      })
+      if (!confirmed) return
+    }
+
+    try {
+      setShipmentSaving(true)
+
+      const response = await fillVendorShipment({
+        vendorId,
+        orderId: selectedOrder.orderId,
+        shippingStatus: markShipped ? 'shipped' : undefined,
+        shippingCarrier,
+        trackingNumber
+      })
+
+      const data = response.data || {}
+
+      if (data.success === false) {
+        throw new Error(data.err || '出貨資料更新失敗')
+      }
+
+      const patch = {
+        shippingStatus: data.shipping_status || selectedOrder.shippingStatus,
+        shippingCarrier: data.shipping_carrier || '',
+        trackingNumber: data.tracking_number || '',
+        shippedAt: data.shipped_at || null
+      }
+
+      setOrders(previous =>
+        previous.map(order =>
+          order.orderId === selectedOrder.orderId
+            ? { ...order, ...patch }
+            : order
+        )
+      )
+
+      setSelectedOrder(previous =>
+        previous
+          ? {
+              ...previous,
+              ...patch,
+              shipment: previous.shipment && data.shipment_status
+                ? { ...previous.shipment, shippingStatus: data.shipment_status }
+                : previous.shipment
+            }
+          : previous
+      )
+
+      toast.success(markShipped ? '已回填物流單號並標記為已出貨' : '物流單號已儲存')
+    } catch (error) {
+      toast.error(getErrorMessage(error, '出貨資料更新失敗'))
+    } finally {
+      setShipmentSaving(false)
     }
   }
 
@@ -2124,11 +2488,62 @@ export default function Orders() {
         <div className="bg-white border border-edge px-4 sm:px-6 py-2 sm:py-2.5 rounded-full shadow-sm text-xs sm:text-sm font-bold text-muted flex items-center justify-center gap-2 w-full sm:w-auto">
           共 <span className="text-ink">{filteredOrders.length}</span> 筆訂單
           <span className="w-1 h-1 bg-edge rounded-full mx-1 sm:mx-2" />
-          總計{' '}
+          本店商品{' '}
           <span className="text-brand text-base sm:text-lg tracking-tight ml-1">
             {formatCurrency(totalAmount)}
           </span>
         </div>
+      </div>
+
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 w-full">
+        <span className="text-xs sm:text-sm font-bold text-muted shrink-0">
+          下單日期
+        </span>
+        <div className="flex items-center gap-2 flex-1 sm:flex-none">
+          <input
+            type="date"
+            value={startDate}
+            max={endDate || undefined}
+            onChange={event => setStartDate(event.target.value)}
+            className="flex-1 sm:flex-none bg-white border border-edge rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-ink outline-none focus:border-brand"
+          />
+          <span className="text-muted text-xs">～</span>
+          <input
+            type="date"
+            value={endDate}
+            min={startDate || undefined}
+            onChange={event => setEndDate(event.target.value)}
+            className="flex-1 sm:flex-none bg-white border border-edge rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-ink outline-none focus:border-brand"
+          />
+        </div>
+
+        {(startDate || endDate) && (
+          <button
+            type="button"
+            onClick={() => {
+              setStartDate('')
+              setEndDate('')
+            }}
+            className="text-xs font-bold text-muted hover:text-ink"
+          >
+            清除日期
+          </button>
+        )}
+
+        <Button
+          variant="outline"
+          disabled={exporting || orders.length === 0}
+          onClick={handleExportCsv}
+          className="gap-2 sm:ml-auto"
+          title="依目前的出貨狀態頁籤與日期區間匯出（每個商品一列）"
+        >
+          {exporting ? (
+            <Loader2 size={15} className="animate-spin" />
+          ) : (
+            <Download size={15} />
+          )}
+          匯出 CSV
+        </Button>
       </div>
 
       {selectedOrderIds.length > 0 && (
@@ -2160,6 +2575,12 @@ export default function Orders() {
             {bulkUpdating && <Loader2 size={15} className="animate-spin" />}
             套用
           </Button>
+
+          {bulkStatus === 'shipped' && (
+            <span className="text-[11px] font-bold text-brand w-full sm:w-auto">
+              還沒有物流單號的訂單會更新失敗，請先個別回填單號
+            </span>
+          )}
 
           <button
             type="button"
@@ -2199,7 +2620,7 @@ export default function Orders() {
                   '顧客',
                   '優惠碼',
                   '商品',
-                  '金額',
+                  '本店金額',
                   '付款狀態',
                   '出貨狀態',
                   '日期',
@@ -2290,7 +2711,15 @@ export default function Orders() {
                       </td>
 
                       <td className="p-4 sm:p-5 text-xs sm:text-sm font-black text-ink whitespace-nowrap">
-                        {formatCurrency(order.totalAmount)}
+                        {formatCurrency(order.vendorAmount)}
+                        {order.isMultiVendor && (
+                          <div
+                            className="text-[10px] font-bold text-muted mt-1"
+                            title="這張訂單還有其他賣家的商品，這裡只算您的商品"
+                          >
+                            含其他賣家商品
+                          </div>
+                        )}
                       </td>
 
                       <td className="p-4 sm:p-5">
@@ -2310,6 +2739,16 @@ export default function Orders() {
                               </span>
                             )}
                         </div>
+
+                        {order.trackingNumber && (
+                          <div
+                            className="text-[10px] font-mono font-bold text-muted mt-1.5 max-w-[180px] truncate"
+                            title={`${order.shippingCarrier || ''} ${order.trackingNumber}`}
+                          >
+                            {order.shippingCarrier ? `${order.shippingCarrier}・` : ''}
+                            {order.trackingNumber}
+                          </div>
+                        )}
 
                         {order.orderStatus === 'cancel_requested' && (
                           <div
@@ -2417,6 +2856,8 @@ export default function Orders() {
         onCreateLogistics={handleCreateLogistics}
         onQueryLogistics={handleQueryLogistics}
         onUploadInvoice={handleUploadInvoice}
+        onFillShipment={handleFillShipment}
+        shipmentSaving={shipmentSaving}
         vendorId={vendorId}
       />
 
@@ -2425,7 +2866,7 @@ export default function Orders() {
         orderId={chatOrder?.orderId}
         vendorId={vendorId}
         items={chatOrder?.items}
-        totalAmount={chatOrder?.totalAmount}
+        totalAmount={chatOrder?.vendorAmount}
         onClose={() => {
           setChatOrder(null)
           refreshChatUnread()

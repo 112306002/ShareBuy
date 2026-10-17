@@ -653,11 +653,11 @@ export default function ProductAnalytics() {
       {/* KPI */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatCard
-          label="商品銷售額"
+          label="淨銷售額"
           value={formatCurrency(
             totals.totalSales
           )}
-          sub="目前篩選條件累計"
+          sub="已扣除退款，不含已取消訂單"
           icon={TrendingUp}
           accent
         />
@@ -682,7 +682,7 @@ export default function ProductAnalytics() {
           value={formatCurrency(
             totals.totalCommission
           )}
-          sub="優惠碼相關分潤"
+          sub="這段期間優惠碼訂單的 KOC 分潤"
           icon={Wallet}
         />
       </div>
@@ -692,7 +692,7 @@ export default function ProductAnalytics() {
       <Card className="p-4 sm:p-6 overflow-hidden">
         <div className="mb-4 sm:mb-6">
           <h2 className="text-base sm:text-lg font-display font-bold text-ink">
-            商品銷售額排行
+            商品淨銷售額排行
           </h2>
 
           <p className="text-[10px] sm:text-xs text-muted mt-1">
@@ -757,7 +757,7 @@ export default function ProductAnalytics() {
                 <Tooltip
                   formatter={value => [
                     formatCurrency(value),
-                    '銷售額'
+                    '淨銷售額'
                   ]}
                   labelFormatter={(
                     label,
@@ -834,7 +834,7 @@ export default function ProductAnalytics() {
                   '商品',
                   '銷售量',
                   '訂單數',
-                  '銷售額',
+                  '淨銷售額',
                   '優惠碼訂單',
                   '優惠碼占比',
                   '累積分潤'

@@ -120,6 +120,7 @@ export default function VendorHeader() {
     { label: '審核管理', path: '/vendor/review' },
     { label: 'KOC管理', path: '/vendor/koc' },
     { label: '成效分析', path: '/vendor/analytics' },
+    { label: '報表', path: '/vendor/reports' },
     { label: '金流管理', path: '/vendor/finance' }
   ];
 

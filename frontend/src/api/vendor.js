@@ -476,3 +476,91 @@ export const requestVendorPayout = (data) => {
 export const getVendorKocHistory = (vendorId, kocId) => {
   return api.get('/vendor/koc/history', { params: { vendor_id: vendorId, koc_id: kocId } })
 }
+
+// ======================================================
+// 報表（銷售／訂單／結算）、CSV 匯出、出貨回填
+// ======================================================
+
+// 報表：銷售／訂單／結算一次回來
+export const getVendorReportSummary = (vendorId, { startDate, endDate } = {}) => {
+  return api.get('/vendor/report/summary', {
+    params: {
+      vendor_id: vendorId,
+      start_date: startDate || undefined,
+      end_date: endDate || undefined,
+    },
+  })
+}
+
+// 出貨回填：shippingStatus 可省略（只存單號、不改狀態）
+export const fillVendorShipment = ({
+  vendorId,
+  orderId,
+  shippingStatus,
+  shippingCarrier,
+  trackingNumber,
+}) => {
+  const data = { vendor_id: vendorId, order_id: orderId }
+  if (shippingStatus) data.shipping_status = shippingStatus
+  if (shippingCarrier !== undefined) data.shipping_carrier = shippingCarrier
+  if (trackingNumber !== undefined) data.tracking_number = trackingNumber
+  return api.post('/vendor/order/updateShipping', data)
+}
+
+// CSV 匯出並直接觸發下載。type：sales_daily / sales_products / orders / settlement
+export const downloadVendorReportCsv = async (
+  vendorId,
+  type,
+  { startDate, endDate, shippingStatus } = {}
+) => {
+  let response
+  try {
+    response = await api.get('/vendor/report/export', {
+      params: {
+        vendor_id: vendorId,
+        type,
+        start_date: startDate || undefined,
+        end_date: endDate || undefined,
+        shipping_status: shippingStatus || undefined,
+      },
+      responseType: 'blob',
+    })
+  } catch (error) {
+    // responseType 是 blob 時，後端回的 {success, err} 也會變成 Blob，
+    // 轉回 JSON，getErrorMessage 才讀得到 err
+    const blob = error?.response?.data
+    if (blob instanceof Blob) {
+      try {
+        error.response.data = JSON.parse(await blob.text())
+      } catch {
+        // 不是 JSON（例如 500 的 HTML 頁），交給 getErrorMessage 用預設訊息
+      }
+    }
+    throw error
+  }
+
+  const disposition = response.headers?.['content-disposition'] || ''
+  const match = disposition.match(/filename="?([^";]+)"?/)
+  const dateSuffix = [startDate, endDate].filter(Boolean).join('_').replaceAll('-', '')
+  const filename = match
+    ? match[1]
+    : `${type}${dateSuffix ? `_${dateSuffix}` : ''}.csv`
+
+  const url = URL.createObjectURL(response.data)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  return filename
+}
+
+// 給日期輸入框用：本地日期 YYYY-MM-DD
+export const toDateInputValue = (date) => {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}

@@ -1,4 +1,4 @@
-import random, string
+import random, string, re
 from django.contrib.auth.hashers import make_password, check_password
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
@@ -58,6 +58,11 @@ from api.views.shipping import (
     query_ecpay_logistics_order
 )
 
+
+from api.views.vendor_reports import parse_optional_date_range, build_product_performance
+
+# 出貨回填的物流單號：各家物流單號只會有英數字與「-」
+TRACKING_NUMBER_PATTERN = re.compile(r"[A-Za-z0-9-]{4,50}")
 
 VENDOR_VERIFICATION_CODE_TTL_MINUTES = 10
 VENDOR_PASSWORD_RESET_CODE_TTL_MINUTES = 10
@@ -2768,16 +2773,42 @@ def vendor_order_getlist(request):
             "err": "vendor_id is required"
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    order_items = list(
-        OrderItem.objects.filter(
-            product__vendor_id=vendor_id
-        ).select_related("order", "product")
-    )
+    # 可選的下單日期區間（YYYY-MM-DD，台灣時間，含頭含尾）
+    try:
+        created_from, created_to = parse_optional_date_range(
+            request.GET.get("start_date"),
+            request.GET.get("end_date"),
+        )
+    except ValueError as exc:
+        return Response({
+            "success": False,
+            "err": str(exc)
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    # 只撈這個廠商自己的商品；同一張訂單裡其他廠商的品項一律不會出現在這裡
+    order_items_qs = OrderItem.objects.filter(
+        product__vendor_id=vendor_id
+    ).select_related("order", "product")
+
+    if created_from:
+        order_items_qs = order_items_qs.filter(order__created_at__gte=created_from)
+    if created_to:
+        order_items_qs = order_items_qs.filter(order__created_at__lt=created_to)
+
+    order_items = list(order_items_qs)
 
     order_ids = {
         item.order_id
         for item in order_items
     }
+
+    # 訂單裡還有別家廠商的商品：前端要提示「出貨狀態是整張訂單共用」
+    multi_vendor_order_ids = set(
+        OrderItem.objects
+        .filter(order_id__in=order_ids)
+        .exclude(product__vendor_id=vendor_id)
+        .values_list("order_id", flat=True)
+    )
 
     # 付款失敗（或形同失敗）的訂單不該出現在廠商的訂單管理裡，
     # 跟消費者「我的訂單」用同一套判斷（is_payment_effectively_failed）。
@@ -2819,12 +2850,36 @@ def vendor_order_getlist(request):
                 "user_id": order.user_id,
                 "guest_id": order.guest_id,
                 "promotion_code": order.promotion_code,
+                # total_amount 是消費者整張訂單付的金額（含運費、含其他廠商商品），
+                # 廠商端畫面請用 vendor_amount（只算自家商品小計，下面逐項累加）
                 "total_amount": str(order.total_amount),
+                "vendor_amount": Decimal("0.00"),
+                "is_multi_vendor": order.order_id in multi_vendor_order_ids,
                 "order_status": order.order_status,
                 "payment_status": order.payment_status,
                 "shipping_status": order.shipping_status,
                 "cancel_reason": order.cancel_reason,
                 "invoice_number": order.invoice_number,
+                "shipping_carrier": (
+                    shipment.carrier
+                    if shipment
+                    else None
+                ),
+                "tracking_number": (
+                    shipment.tracking_number
+                    if shipment
+                    else None
+                ),
+                "shipped_at": (
+                    shipment.shipped_at.isoformat()
+                    if shipment and shipment.shipped_at
+                    else None
+                ),
+                "ecpay_logistics_id": (
+                    shipment.ecpay_logistics_id
+                    if shipment
+                    else None
+                ),
 
                 # 宅配才需要實際地址。
                 # CVS 即使 detail_address 是空字串，也不能被視為「缺少配送資訊」。
@@ -2863,6 +2918,8 @@ def vendor_order_getlist(request):
                 "items": []
             }
 
+        order_map[order.order_id]["vendor_amount"] += Decimal(str(item.subtotal or 0))
+
         order_map[order.order_id]["items"].append({
             "order_item_id": str(item.order_item_id),
             "product_id": item.product.product_id,
@@ -2875,10 +2932,14 @@ def vendor_order_getlist(request):
             "bundle_items": _order_item_bundle_contents(item, bundle_map),
         })
 
+    orders = list(order_map.values())
+    for order_data in orders:
+        order_data["vendor_amount"] = str(order_data["vendor_amount"])
+
     return Response({
         "success": True,
         "err": "",
-        "orders": list(order_map.values())
+        "orders": orders
     }, status=status.HTTP_200_OK)
 
 @api_view(["POST"])
@@ -3209,9 +3270,18 @@ def vendor_order_get_detail(request):
 
     bundle_map = _bundle_contents_map([item.product_id for item in order_items])
 
+    is_multi_vendor = (
+        OrderItem.objects
+        .filter(order_id=order_id)
+        .exclude(product__vendor_id=vendor_id)
+        .exists()
+    )
+
     items = []
+    vendor_amount = Decimal("0.00")
 
     for item in order_items:
+        vendor_amount += Decimal(str(item.subtotal or 0))
         items.append({
             "order_item_id": str(item.order_item_id),
             "product_id": item.product.product_id,
@@ -3256,12 +3326,35 @@ def vendor_order_get_detail(request):
             "guest_id": order.guest_id,
             "promotion_code": order.promotion_code,
             "total_amount": str(order.total_amount),
+            # 只算這個廠商自己的商品小計（不含運費、不含其他廠商商品）
+            "vendor_amount": str(vendor_amount),
+            "is_multi_vendor": is_multi_vendor,
             "order_status": order.order_status,
             "payment_status": order.payment_status,
             "shipping_status": order.shipping_status,
             "cancel_reason": order.cancel_reason,
             "address_id": order.address_id,
             "invoice_number": order.invoice_number,
+            "shipping_carrier": (
+                shipment.carrier
+                if shipment
+                else None
+            ),
+            "tracking_number": (
+                shipment.tracking_number
+                if shipment
+                else None
+            ),
+            "shipped_at": (
+                shipment.shipped_at.isoformat()
+                if shipment and shipment.shipped_at
+                else None
+            ),
+            "delivered_at": (
+                order.delivered_at.isoformat()
+                if order.delivered_at
+                else None
+            ),
 
             # 原本收件資料保留
             "shipping_info": shipping_info,
@@ -3281,12 +3374,47 @@ def vendor_order_get_detail(request):
 
 
 
+def _create_manual_shipment(order):
+    """
+    早期訂單在 create_order 補上 ShipmentInfo 之前建立，沒有物流資料。
+    廠商回填單號時才補建一筆：有宅配地址就記成 HOME；沒有地址就記成 MANUAL，
+    不能用模型預設的 CVS，否則畫面會把它當成超商取貨、去找不存在的門市。
+    """
+    if order.address_id:
+        logistics_type, logistics_sub_type = "HOME", "TCAT"
+    else:
+        logistics_type, logistics_sub_type = "MANUAL", ""
+
+    return ShipmentInfo.objects.create(
+        order=order,
+        logistics_type=logistics_type,
+        logistics_sub_type=logistics_sub_type,
+        shipping_status="pending",
+    )
+
+
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_order_update_shipping(request):
+    """
+    更新出貨狀態，同時可回填物流商與物流單號。
+    URL: /vendor/order/updateShipping
+    body: {
+        vendor_id, order_id,
+        shipping_status,            # 可省略：只回填單號、不改狀態
+        shipping_carrier,           # 可省略
+        tracking_number,            # 可省略；改成「已出貨」時必須有單號（或已建立綠界物流單）
+    }
+    """
     vendor_id = request.data.get("vendor_id")
     order_id = request.data.get("order_id")
     shipping_status = request.data.get("shipping_status")
+
+    # None 代表這次沒帶這個欄位（維持原值）；空字串代表要清掉
+    raw_carrier = request.data.get("shipping_carrier")
+    raw_tracking = request.data.get("tracking_number")
+    carrier = None if raw_carrier is None else str(raw_carrier).strip()
+    tracking_number = None if raw_tracking is None else str(raw_tracking).strip()
 
     if not vendor_id:
         return Response({
@@ -3300,10 +3428,22 @@ def vendor_order_update_shipping(request):
             "err": "order_id is required"
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    if not shipping_status:
+    if not shipping_status and carrier is None and tracking_number is None:
         return Response({
             "success": False,
             "err": "shipping_status is required"
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    if carrier is not None and len(carrier) > 30:
+        return Response({
+            "success": False,
+            "err": "物流商名稱最多 30 個字"
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    if tracking_number is not None and tracking_number and not TRACKING_NUMBER_PATTERN.fullmatch(tracking_number):
+        return Response({
+            "success": False,
+            "err": "物流單號只能包含英文、數字與「-」，長度 4～50 字"
         }, status=status.HTTP_400_BAD_REQUEST)
 
     valid_status = [
@@ -3314,7 +3454,7 @@ def vendor_order_update_shipping(request):
         "cancelled"
     ]
 
-    if shipping_status not in valid_status:
+    if shipping_status and shipping_status not in valid_status:
         return Response({
             "success": False,
             "err": "Invalid shipping_status"
@@ -3333,6 +3473,48 @@ def vendor_order_update_shipping(request):
 
     order = order_items[0].order
 
+    # 沒帶 shipping_status 代表只回填單號，狀態維持不變
+    previous_shipping_status = order.shipping_status
+    if not shipping_status:
+        shipping_status = previous_shipping_status
+
+    if order.order_status == "cancelled" and shipping_status != "cancelled":
+        return Response({
+            "success": False,
+            "err": "此訂單已取消，無法更新出貨資料"
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    if (
+        shipping_status in ("shipped", "delivered")
+        and order.payment_status not in ("paid", "completed")
+    ):
+        return Response({
+            "success": False,
+            "err": "訂單尚未完成付款，不能標記為已出貨或已送達"
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    existing_shipment = ShipmentInfo.objects.filter(order=order).first()
+    has_ecpay_logistics = bool(
+        existing_shipment and existing_shipment.ecpay_logistics_id
+    )
+    effective_tracking = (
+        tracking_number
+        if tracking_number is not None
+        else ((existing_shipment.tracking_number if existing_shipment else "") or "")
+    )
+
+    # 改成「已出貨」一定要能追蹤：自行出貨要填單號，走綠界的已經有綠界物流編號
+    if (
+        shipping_status == "shipped"
+        and previous_shipping_status != "shipped"
+        and not effective_tracking
+        and not has_ecpay_logistics
+    ):
+        return Response({
+            "success": False,
+            "err": "標記為已出貨前，請先填寫物流單號"
+        }, status=status.HTTP_400_BAD_REQUEST)
+
     # Order 與 ShipmentInfo 使用不同的初始狀態名稱：
     # Order: unshipped
     # ShipmentInfo: pending
@@ -3343,6 +3525,11 @@ def vendor_order_update_shipping(request):
         "delivered": "delivered",
         "cancelled": "cancelled",
     }
+
+    status_changed = shipping_status != previous_shipping_status
+    needs_shipped_at = shipping_status in ("shipped", "delivered") and not (
+        existing_shipment and existing_shipment.shipped_at
+    )
 
     with transaction.atomic():
         order.shipping_status = shipping_status
@@ -3357,32 +3544,59 @@ def vendor_order_update_shipping(request):
 
         order.save(update_fields=update_fields)
 
-        shipment = ShipmentInfo.objects.filter(
-            order=order
-        ).first()
+        shipment = existing_shipment
+        shipment_created = False
 
-        if shipment:
-            shipment.shipping_status = shipment_status_map[
-                shipping_status
-            ]
-            shipment.save(
-                update_fields=[
-                    "shipping_status",
-                    "updated_at"
-                ]
-            )
+        # 物流資料統一存在 ShipmentInfo。要寫單號／出貨時間但這張訂單沒有
+        # ShipmentInfo（早期建立的舊訂單）時才補建一筆。
+        if shipment is None and (
+            carrier is not None or tracking_number is not None or needs_shipped_at
+        ):
+            shipment = _create_manual_shipment(order)
+            shipment_created = True
+
+        if shipment is not None:
+            shipment_fields = []
+
+            # 補建的那筆也要跟訂單目前的出貨狀態對齊
+            if status_changed or shipment_created:
+                shipment.shipping_status = shipment_status_map[shipping_status]
+                shipment_fields.append("shipping_status")
+
+            if carrier is not None:
+                shipment.carrier = carrier or None
+                shipment_fields.append("carrier")
+
+            if tracking_number is not None:
+                shipment.tracking_number = tracking_number or None
+                shipment_fields.append("tracking_number")
+
+            # 第一次轉成 shipped 才寫入 shipped_at（報表與匯出用），之後不覆蓋。
+            # 直接從待出貨跳到已送達也補一個出貨時間，報表才不會缺。
+            if needs_shipped_at:
+                shipment.shipped_at = timezone.now()
+                shipment_fields.append("shipped_at")
+
+            if shipment_fields:
+                shipment.save(update_fields=shipment_fields + ["updated_at"])
 
     shipping_status_labels = {
         "preparing": "備貨中",
         "shipped": "已出貨",
         "delivered": "已送達",
     }
-    if shipping_status in shipping_status_labels:
+    # 只有狀態真的有變才通知消費者；單純回填/修正單號不重複推播
+    if status_changed and shipping_status in shipping_status_labels:
+        body = f"您的訂單出貨狀態已更新為「{shipping_status_labels[shipping_status]}」。"
+        if shipping_status == "shipped" and shipment and shipment.tracking_number:
+            carrier_text = f"{shipment.carrier} " if shipment.carrier else ""
+            body += f"物流單號：{carrier_text}{shipment.tracking_number}"
+
         create_notification(
             user=order.user,
             category="order",
             title=f"訂單{shipping_status_labels[shipping_status]}",
-            body=f"您的訂單出貨狀態已更新為「{shipping_status_labels[shipping_status]}」。",
+            body=body,
             reference_type="order",
             reference_id=order.order_id,
         )
@@ -3392,6 +3606,13 @@ def vendor_order_update_shipping(request):
         "err": "",
         "order_id": str(order.order_id),
         "shipping_status": order.shipping_status,
+        "shipping_carrier": shipment.carrier if shipment else None,
+        "tracking_number": shipment.tracking_number if shipment else None,
+        "shipped_at": (
+            shipment.shipped_at.isoformat()
+            if shipment and shipment.shipped_at
+            else None
+        ),
         "shipment_status": (
             shipment.shipping_status
             if shipment
@@ -4278,10 +4499,15 @@ def vendor_analytics_overview(request):
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def vendor_product_performance(request):
+    """
+    成效分析：各商品銷售與 KOC 優惠碼成效
+    URL: /vendor/analytics/productPerformance?vendor_id=&campaign_id=&start_date=&end_date=
+
+    銷售量、訂單數、銷售額跟報表（vendor_reports.py）共用同一套定義：
+    已取消的訂單不算、退款要扣掉，total_sales 是淨銷售額。
+    total_commission 只算日期區間內、這些訂單實際產生的 KOC 分潤，依小計攤到各商品。
+    """
     vendor_id = request.GET.get("vendor_id")
-    campaign_id = request.GET.get("campaign_id")
-    start_date = request.GET.get("start_date")
-    end_date = request.GET.get("end_date")
 
     if not vendor_id:
         return Response({
@@ -4289,82 +4515,23 @@ def vendor_product_performance(request):
             "err": "vendor_id is required"
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    order_items = OrderItem.objects.filter(
-        product__vendor_id=vendor_id,
-        order__payment_status__in=["paid", "completed"]
-    ).select_related("order", "product")
-
-    if start_date:
-        order_items = order_items.filter(order__created_at__date__gte=start_date)
-
-    if end_date:
-        order_items = order_items.filter(order__created_at__date__lte=end_date)
-
-    if campaign_id:
-        campaign_product_ids = CampaignProduct.objects.filter(
-            campaign_id=campaign_id
-        ).values_list("product_id", flat=True)
-
-        order_items = order_items.filter(
-            product_id__in=campaign_product_ids
+    try:
+        start_dt, end_dt = parse_optional_date_range(
+            request.GET.get("start_date"),
+            request.GET.get("end_date"),
         )
+    except ValueError as exc:
+        return Response({
+            "success": False,
+            "err": str(exc)
+        }, status=status.HTTP_400_BAD_REQUEST)
 
-    product_data = (
-        order_items
-        .values(
-            "product__product_id",
-            "product__product_name"
-        )
-        .annotate(
-            quantity_sold=Sum("quantity"),
-            total_sales=Sum("subtotal"),
-            total_orders=Count("order", distinct=True),
-        )
-        .order_by("-total_sales")
+    products = build_product_performance(
+        vendor_id,
+        start_dt=start_dt,
+        end_dt=end_dt,
+        campaign_id=request.GET.get("campaign_id") or None,
     )
-
-    products = []
-
-    for item in product_data:
-        product_id = item["product__product_id"]
-
-        product_order_items = order_items.filter(
-            product__product_id=product_id
-        )
-
-        coupon_codes = product_order_items.filter(
-            order__promotion_code__isnull=False
-        ).exclude(
-            order__promotion_code=""
-        ).values_list(
-            "order__promotion_code",
-            flat=True
-        ).distinct()
-
-        coupon_orders = product_order_items.filter(
-            order__promotion_code__in=coupon_codes
-        ).values(
-            "order_id"
-        ).distinct().count()
-
-        # 不用 coupon.total_commission 這個快取欄位，直接從 Earnings 帳本算才準
-        kocmission_ids_for_coupons = CouponNew.objects.filter(
-            promotion_code__in=coupon_codes
-        ).values_list("kocmission_id", flat=True)
-
-        commission_result = Earnings.objects.filter(
-            kocmission_id__in=kocmission_ids_for_coupons
-        ).aggregate(total=Sum("amount"))
-
-        products.append({
-            "product_id": str(product_id),
-            "product_name": item["product__product_name"],
-            "quantity_sold": item["quantity_sold"] or 0,
-            "total_sales": int(item["total_sales"] or 0),
-            "total_orders": item["total_orders"] or 0,
-            "coupon_orders": coupon_orders,
-            "total_commission": commission_result["total"] or 0
-        })
 
     return Response({
         "success": True,

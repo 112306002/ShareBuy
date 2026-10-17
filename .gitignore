@@ -9,6 +9,7 @@ __pycache__/
 *.pyo
 *.sqlite3
 venv/
+.venv/
 .env
 
 # 系統暫存檔

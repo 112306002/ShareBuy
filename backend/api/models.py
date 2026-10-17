@@ -2481,6 +2481,26 @@ class ShipmentInfo(models.Model):
         null=True
     )
 
+    # 出貨回填：廠商自行寄送（不透過綠界建立物流單）時填的物流商與物流單號。
+    # 跟上面綠界那組欄位分開存，查詢綠界物流時不會被覆蓋；兩組可以同時有值。
+    carrier = models.CharField(
+        max_length=30,
+        blank=True,
+        null=True
+    )
+
+    tracking_number = models.CharField(
+        max_length=50,
+        blank=True,
+        null=True
+    )
+
+    # 訂單第一次轉成「已出貨」的時間（報表與匯出用），之後不覆蓋
+    shipped_at = models.DateTimeField(
+        blank=True,
+        null=True
+    )
+
     shipping_status = models.CharField(
         max_length=30,
         default='pending'

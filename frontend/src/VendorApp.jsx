@@ -11,6 +11,7 @@ import Chat          from './vendor/Chat'
 import Support       from './vendor/Support'
 import Settings      from './vendor/Settings'
 import ProductAnalytics from './vendor/ProductAnalytics'
+import Reports       from './vendor/Reports'
 
 export default function VendorApp() {
   return (
@@ -23,6 +24,7 @@ export default function VendorApp() {
         <Route path="koc"          element={<KocManagement />} />
         <Route path="orders"       element={<Orders />}        />
         <Route path="analytics"    element={<ProductAnalytics />} />
+        <Route path="reports"      element={<Reports />}       />
         <Route path="review"       element={<ContentReview />} />
         <Route path="chat"         element={<Chat />}          />
         <Route path="support"      element={<Support />}       />

@@ -108,6 +108,7 @@ from .views import support
 from .views import order_chat
 from .views import inquiry
 from .views import notifications as notification_views
+from .views import vendor_reports
 
 urlpatterns = [
     # KOC 帶貨戰報短連結：故意用短路徑、公開不需驗證，因為這是要貼到社群
@@ -290,6 +291,10 @@ urlpatterns = [
     path('vendor/order/respondCancelRequest', vendor.vendor_order_respond_cancel_request, name='vendor-order-respond-cancel-request'),
     path('vendor/order/uploadInvoice', vendor.vendor_order_upload_invoice, name='vendor-order-upload-invoice'),
     path('vendor/analytics/funnel', vendor.vendor_analytics_funnel, name='vendor-analytics-funnel'),
+
+    # Vendor 報表（銷售／訂單／結算）與 CSV 匯出
+    path('vendor/report/summary', vendor_reports.vendor_report_summary, name='vendor-report-summary'),
+    path('vendor/report/export', vendor_reports.vendor_report_export, name='vendor-report-export'),
 
     # Vendor 退貨退款 API
     path('vendor/return/getlist', vendor.vendor_return_getlist, name='vendor-return-getlist'),
