@@ -38,7 +38,7 @@ export default function AdminLogs() {
   useEffect(() => {
     const fetchLogs = async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/platform/audit/logs`, {
+        const res = await fetch(`${API_BASE_URL}/api/platform/audit/logs?Admin_id=${encodeURIComponent(localStorage.getItem('admin_id') || '')}`, {
           headers: { Authorization: `Bearer ${token}` },
         });
         const data = await res.json().catch(() => null);

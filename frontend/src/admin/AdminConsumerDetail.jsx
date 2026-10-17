@@ -20,7 +20,7 @@ export default function AdminConsumerDetail() {
       try {
         // 拉使用者資料
         const userRes = await fetch(
-          `${API_BASE_URL}/api/platform/consumers?User_id=${id}`,
+          `${API_BASE_URL}/api/platform/consumers?User_id=${id}&Admin_id=${encodeURIComponent(localStorage.getItem('admin_id') || '')}`,
           { headers: { Authorization: `Bearer ${token}` } }
         );
         const userData = await userRes.json();
@@ -41,7 +41,7 @@ export default function AdminConsumerDetail() {
 
         // 拉訂單資料
         const orderRes = await fetch(
-          `${API_BASE_URL}/api/platform/consumer/orders?User_id=${id}`,
+          `${API_BASE_URL}/api/platform/consumer/orders?User_id=${id}&Admin_id=${encodeURIComponent(localStorage.getItem('admin_id') || '')}`,
           { headers: { Authorization: `Bearer ${token}` } }
         );
         const orderData = await orderRes.json();
