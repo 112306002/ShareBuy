@@ -143,9 +143,9 @@ function Thumb({ emoji, size = 'md' }) {
 // 收貨成本價：每月平台依「賣出件數 × 成本價」撥款給您
 function CostTag({ costPrice }) {
   if (costPrice === null || costPrice === undefined) {
-    return <div className="mt-1 text-[10px] font-bold text-muted">成本價：待平台設定</div>
+    return <div className="mt-1 text-[10px] font-bold text-muted whitespace-nowrap">成本價：待平台設定</div>
   }
-  return <div className="mt-1 text-[10px] font-bold text-muted">成本價 {formatCurrency(costPrice)}</div>
+  return <div className="mt-1 text-[10px] font-bold text-muted whitespace-nowrap">成本價 {formatCurrency(costPrice)}</div>
 }
 
 
@@ -617,8 +617,8 @@ export default function Products() {
                   </div>
                 </div>
 
-                <div className="flex items-end justify-between mt-2">
-                  <div>
+                <div className="flex items-end justify-between gap-3 mt-2">
+                  <div className="min-w-0">
                     <div className="flex items-baseline gap-2">
                       <div className={cn('text-lg font-black', p.discountedPrice !== null && p.discountedPrice < p.price ? 'text-muted line-through text-sm' : 'text-ink')}>
                         {formatCurrency(p.price)}
@@ -626,11 +626,11 @@ export default function Products() {
                       {p.discountedPrice !== null && p.discountedPrice < p.price && (
                         <div className="text-lg font-black text-brand">{formatCurrency(p.discountedPrice)}</div>
                       )}
-                      <CostTag costPrice={p.costPrice} />
                     </div>
+                    <CostTag costPrice={p.costPrice} />
                     <div className="text-[11px] font-bold text-muted mt-0.5">{displayCategory(p.category)}</div>
                   </div>
-                  <ProductBadge status={p.status}/>
+                  <div className="shrink-0"><ProductBadge status={p.status}/></div>
                 </div>
 
                 <div className="mt-auto pt-2">

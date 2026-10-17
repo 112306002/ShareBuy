@@ -23,16 +23,50 @@ import {
 } from '../taiwanAddress'
 
 
-function Card({ children, className = '' }) {
+function Card({ children, className = '', id }) {
   return (
     <div
+      id={id}
       className={cn(
-        'bg-white rounded-[1.5rem] sm:rounded-[2rem] border border-edge shadow-sm p-5 sm:p-8 md:p-10',
+        'bg-white rounded-[1.5rem] sm:rounded-[2rem] border border-edge shadow-sm p-5 sm:p-8 md:p-10 scroll-mt-4',
         className
       )}
     >
       {children}
     </div>
+  )
+}
+
+
+// 設定頁太長，用側欄（手機是上方一排按鈕）跳到各區塊
+const SETTINGS_SECTIONS = [
+  { id: 'settings-company', label: '公司資訊' },
+  { id: 'settings-shipping', label: '寄件資訊' },
+  { id: 'settings-return-store', label: '退貨門市' },
+  { id: 'settings-erp', label: 'ERP 串接' },
+  { id: 'settings-bank', label: '收款帳戶' },
+  { id: 'settings-security', label: '登入與安全性' },
+]
+
+function SettingsNav({ active, onJump, className = '' }) {
+  return (
+    <nav className={className}>
+      {SETTINGS_SECTIONS.map(section => (
+        <button
+          key={section.id}
+          type="button"
+          onClick={() => onJump(section.id)}
+          className={cn(
+            'whitespace-nowrap rounded-full px-3.5 py-2 text-left text-[13px] font-bold transition-colors',
+            active === section.id
+              ? 'bg-brand-soft text-brand'
+              : 'text-muted hover:bg-white hover:text-ink'
+          )}
+        >
+          {section.label}
+        </button>
+      ))}
+    </nav>
   )
 }
 
@@ -127,6 +161,8 @@ export default function Settings() {
     bank_account_name: '',
   })
   const storeWindowRef = useRef(null)
+  const pageRef = useRef(null)
+  const [activeSection, setActiveSection] = useState(SETTINGS_SECTIONS[0].id)
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -264,6 +300,30 @@ export default function Settings() {
       return
     }
     storeWindowRef.current = popup
+  }
+
+
+  // 目前捲到哪一區：設定頁在後台的 <main> 裡捲動，用它當 IntersectionObserver 的 root
+  useEffect(() => {
+    if (loading) return
+    const root = pageRef.current?.closest('main') || null
+    const observer = new IntersectionObserver(
+      entries => {
+        const visible = entries.filter(entry => entry.isIntersecting)
+        if (visible.length) setActiveSection(visible[0].target.id)
+      },
+      { root, rootMargin: '0px 0px -65% 0px' }
+    )
+    SETTINGS_SECTIONS.forEach(section => {
+      const element = document.getElementById(section.id)
+      if (element) observer.observe(element)
+    })
+    return () => observer.disconnect()
+  }, [loading])
+
+  const jumpTo = id => {
+    setActiveSection(id)
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
 
@@ -449,7 +509,25 @@ export default function Settings() {
 
 
   return (
-    <div className="mx-auto w-full max-w-4xl pb-12 font-sans animate-in fade-in duration-500 p-4 sm:p-0">
+    <div ref={pageRef} className="mx-auto w-full max-w-6xl pb-12 font-sans animate-in fade-in duration-500 p-4 sm:p-0 lg:flex lg:gap-8">
+
+      {/* 桌面：左側目錄，跟著捲動 */}
+      <aside className="hidden lg:block w-44 shrink-0">
+        <SettingsNav
+          active={activeSection}
+          onJump={jumpTo}
+          className="sticky top-2 flex flex-col gap-1"
+        />
+      </aside>
+
+      <div className="min-w-0 flex-1 max-w-4xl">
+
+      {/* 手機、平板：上方一排按鈕 */}
+      <SettingsNav
+        active={activeSection}
+        onJump={jumpTo}
+        className="lg:hidden -mx-1 mb-4 flex gap-1.5 overflow-x-auto px-1 pb-1"
+      />
 
       {(message || error) && (
         <div className="mb-6">
@@ -475,7 +553,7 @@ export default function Settings() {
             公司資訊
         ====================================================== */}
 
-        <Card className="space-y-6 sm:space-y-8">
+        <Card id="settings-company" className="space-y-6 sm:space-y-8">
           <div className="flex flex-col gap-1 border-b border-edge/60 pb-3 sm:pb-4">
             <h2 className="text-base sm:text-lg font-bold text-ink flex items-center gap-2">
               <Building
@@ -563,7 +641,7 @@ export default function Settings() {
             寄件資訊
         ====================================================== */}
 
-        <Card className="space-y-6 sm:space-y-8">
+        <Card id="settings-shipping" className="space-y-6 sm:space-y-8">
 
           <div className="flex flex-col gap-1 border-b border-edge/60 pb-3 sm:pb-4">
             <h2 className="text-base sm:text-lg font-bold text-ink flex items-center gap-2">
@@ -719,7 +797,7 @@ export default function Settings() {
             7-ELEVEN 退貨收件門市
         ====================================================== */}
 
-        <Card className="space-y-6 sm:space-y-8">
+        <Card id="settings-return-store" className="space-y-6 sm:space-y-8">
 
           <div className="flex flex-col gap-1 border-b border-edge/60 pb-3 sm:pb-4">
             <h2 className="text-base sm:text-lg font-bold text-ink flex items-center gap-2">
@@ -824,14 +902,16 @@ export default function Settings() {
             ERP 串接金鑰
         ====================================================== */}
 
-        <ErpApiKeys vendorId={vendorId} />
+        <div id="settings-erp" className="scroll-mt-4">
+          <ErpApiKeys vendorId={vendorId} />
+        </div>
 
 
         {/* ======================================================
             商品款收款銀行帳戶
         ====================================================== */}
 
-        <Card className="space-y-6 sm:space-y-8">
+        <Card id="settings-bank" className="space-y-6 sm:space-y-8">
 
           <div className="flex flex-col gap-1 border-b border-edge/60 pb-3 sm:pb-4">
 
@@ -953,7 +1033,7 @@ export default function Settings() {
             Security
         ====================================================== */}
 
-        <Card className="space-y-6 sm:space-y-8">
+        <Card id="settings-security" className="space-y-6 sm:space-y-8">
 
           <div className="flex flex-col gap-1 border-b border-edge/60 pb-3 sm:pb-4">
 
@@ -1002,6 +1082,7 @@ export default function Settings() {
 
         </Card>
 
+      </div>
       </div>
     </div>
   )
