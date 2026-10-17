@@ -26,6 +26,12 @@ function InputField({ label, ...props }) {
 }
 
 // 接收從 AdminApp 傳來的 currentRole 屬性
+const ADMIN_ROLE_LABELS = {
+  super_admin: '超級管理員',
+  finance: '財務管理',
+  reviewer: '審核員',
+};
+
 export default function AdminOverview({ currentRole }) {
   
   // 平台數據狀態 (對應 API: GET /admin/overview)
@@ -160,7 +166,7 @@ export default function AdminOverview({ currentRole }) {
           <h1 className="text-2xl md:text-3xl font-serif font-black text-[#1A1A18] tracking-tight flex items-center gap-2 sm:gap-3">
             平台營運總覽
             <span className="text-[10px] md:text-xs font-bold bg-[#FDF0ED] text-[#C8522A] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-md tracking-wider font-sans border border-[#C8522A]/20">
-              {currentRole || 'Admin'}
+              {ADMIN_ROLE_LABELS[currentRole] || currentRole || 'Admin'}
             </span>
           </h1>
           <p className="text-[#8C8880] mt-1.5 md:mt-2 text-xs md:text-sm font-medium">歡迎回來！以下是今日的系統數據與最新操作紀錄。</p>

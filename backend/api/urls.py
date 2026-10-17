@@ -34,13 +34,6 @@ from .views.platform import (
     admin_performance,
     get_all_missions,
     get_earnings_tracking,
-    admin_settle_campaign_earnings,
-    admin_generate_vendor_settlement,
-    admin_list_vendor_invoices,
-    admin_confirm_vendor_settlement_remittance,
-    admin_list_settleable_vendors,
-    admin_list_vendor_settlements,
-    admin_confirm_vendor_settlement_payment,
     admin_list_vendor_receivables,
     admin_list_monthly_payout_ready_vendors,
     admin_generate_vendor_payout_batch,
@@ -50,10 +43,12 @@ from .views.platform import (
     admin_list_koc_payouts,
     admin_generate_koc_payouts,
     admin_confirm_koc_payout,
+    admin_list_product_costs,
+    admin_koc_performance,
+    admin_update_product_cost,
     admin_list_payout_signatures,
     admin_get_payout_signature,
     admin_get_earnings,
-    admin_list_settleable_campaigns,
     admin_list_return_disputes,
     admin_resolve_return_dispute,
     admin_get_tax_forms,
@@ -154,15 +149,8 @@ urlpatterns = [
     path('platform/kocmission/revertStage', admin_revert_mission_stage, name='platform-kocmission-revert-stage'),
     path('platform/mission/getAll', get_all_missions, name='platform-mission-get-all'),
     path('platform/mission/getEarningsTracking', get_earnings_tracking, name='platform-mission-get-earnings-tracking'),
-    path('platform/campaign/settle-earnings', admin_settle_campaign_earnings, name='platform-campaign-settle-earnings'),
 
-    # Vendor 新制結算：Vendor 商品款自行收取，再向平台繳交 15% 服務費
-    path('platform/vendor/settlement/generate', admin_generate_vendor_settlement, name='platform-vendor-settlement-generate'),
-    path('platform/vendor/settlements', admin_list_vendor_settlements, name='platform-vendor-settlements'),
-    path('platform/vendor/settlement/confirm', admin_confirm_vendor_settlement_payment, name='platform-vendor-settlement-confirm'),
-    path('platform/vendor/invoices', admin_list_vendor_invoices, name='platform-vendor-invoices'),
-    path('platform/vendor/settlement/payment/confirm', admin_confirm_vendor_settlement_remittance, name='platform-vendor-settlement-payment-confirm'),
-    path('platform/vendors/settleable', admin_list_settleable_vendors, name='platform-vendors-settleable'),
+    # Vendor 貨款月結：ShareBuy 依成本價每月撥款給廠商
     path('platform/vendor/receivables', admin_list_vendor_receivables, name='platform-vendor-receivables'),
     path('platform/vendor/payout-batches/ready', admin_list_monthly_payout_ready_vendors, name='platform-vendor-payout-batches-ready'),
     path('platform/vendor/payout-batch/generate', admin_generate_vendor_payout_batch, name='platform-vendor-payout-batch-generate'),
@@ -170,19 +158,17 @@ urlpatterns = [
     path('platform/vendor/payout-batch/confirm', admin_confirm_vendor_payout_batch, name='platform-vendor-payout-batch-confirm'),
 
     # 舊路徑暫時保留，避免第 8～10 步前端尚未更新時直接 404；內容已經走新結算流程。
-    path('platform/vendor/settle-earnings', admin_generate_vendor_settlement, name='platform-vendor-settle-earnings-legacy'),
-    path('platform/vendor/payouts', admin_list_vendor_settlements, name='platform-vendor-payouts-legacy'),
-    path('platform/vendor/payout/confirm', admin_confirm_vendor_settlement_payment, name='platform-vendor-payout-confirm-legacy'),
-    path('platform/vendor/run-monthly-payouts', admin_generate_vendor_settlement, name='platform-vendor-run-monthly-payouts-legacy'),
 
     path('platform/koc/payouts', admin_list_koc_payouts, name='platform-koc-payouts'),
     path('platform/koc/payouts/generate', admin_generate_koc_payouts, name='platform-koc-payouts-generate'),
     path('platform/koc/payout/confirm', admin_confirm_koc_payout, name='platform-koc-payout-confirm'),
+    path('platform/koc/performance', admin_koc_performance, name='platform-koc-performance'),
+    path('platform/products/costs', admin_list_product_costs, name='platform-product-costs'),
+    path('platform/products/cost', admin_update_product_cost, name='platform-product-cost-update'),
     path('platform/payouts/export', admin_export_payout_transfers, name='platform-payouts-export'),
     path('platform/payout-signatures', admin_list_payout_signatures, name='platform-payout-signatures'),
     path('platform/payout-signatures/detail', admin_get_payout_signature, name='platform-payout-signature-detail'),
     path('platform/earnings', admin_get_earnings, name='platform-earnings'),
-    path('platform/campaigns/settleable', admin_list_settleable_campaigns, name='platform-campaigns-settleable'),
     path('platform/returns/disputes', admin_list_return_disputes, name='platform-returns-disputes'),
     path('platform/returns/disputes/resolve', admin_resolve_return_dispute, name='platform-returns-disputes-resolve'),
 
@@ -300,16 +286,11 @@ urlpatterns = [
     path('vendor/coupon/getUsageList', vendor.vendor_coupon_get_usage_list, name='vendor-coupon-get-usage-list'),
     path('vendor/coupon/updateStatus', vendor.vendor_coupon_update_status, name='vendor-coupon-update-status'),
 
-    # Vendor 結算 API（新制：Vendor 向平台繳交服務費，不再向平台申請撥款）
+    # Vendor 貨款 API（ShareBuy 依成本價月結撥款，廠商不用自行申請）
     path('vendor/receivable/overview', vendor.get_vendor_receivable_overview, name='vendor-receivable-overview'),
     path('vendor/receivable/list', vendor.get_vendor_receivables, name='vendor-receivable-list'),
-    path('vendor/settlement/overview', vendor.get_vendor_finance_overview, name='vendor-settlement-overview'),
-    path('vendor/settlement/list', vendor.get_vendor_finance_transactions, name='vendor-settlement-list'),
-    path('vendor/settlement/payment/report', vendor.vendor_report_settlement_payment, name='vendor-settlement-payment-report'),
 
     # 舊路徑暫時保留給尚未更新的前端；requestPayout 會回 410 Gone。
-    path('vendor/finance/getOverview', vendor.get_vendor_finance_overview, name='vendor-finance-get-overview-legacy'),
-    path('vendor/finance/getTransactions', vendor.get_vendor_finance_transactions, name='vendor-finance-get-transactions-legacy'),
     path('vendor/finance/requestPayout', vendor.vendor_request_payout, name='vendor-finance-request-payout-legacy'),
 
     # Vendor 聊天室 API
