@@ -792,6 +792,27 @@ def reverse_earning_and_vendor_income_for_return(return_request):
                         earning.item_quantity = new_quantity
                         update_fields += ['commission_base', 'item_quantity']
                     earning.save(update_fields=update_fields)
+
+                # 這筆分潤如果已經掛在某張勞報單上，單上的金額也要跟著往下調，不然會變成
+                # 跟 578 vs 559 那次同一種問題：單上寫的金額比錢包裡真的能撥款的還多。
+                form = earning.remuneration_form
+                if form:
+                    if form.status == 'approved':
+                        # 已核准的單等於 KOC 已經簽名送出的正式文件，不能默默改掉金額；
+                        # 錢包這邊已經正確扣款、不會多撥，這裡只標記起來讓財務人工覆核
+                        # （比照上面 Vendor 貨款「已撥款不直接改寫、列入人工覆核」的做法）。
+                        results['needs_manual_review'].append({
+                            'remuneration_form_id': form.form_id,
+                            'koc_id': form.koc_id,
+                            'reason': (
+                                f'分潤已因退貨收回 {delta} 元，但掛在已核准的勞報單（單號 '
+                                f'{form.form_id}，原金額 {form.amount}）上，金額未自動調整，'
+                                f'需人工確認是否要在下一期撥款扣抵'
+                            ),
+                        })
+                    else:
+                        form.amount = max(0, form.amount - delta)
+                        form.save(update_fields=['amount'])
             results['earning_adjustment'] = {'earnings_id': earning.earnings_id, 'deducted': delta, 'status': earning.status}
 
     # 同步調整「平台應撥 Vendor 的貨款」：單品項退貨扣「退貨件數 × 當時的成本價」。

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import api from '../api/index';
-import { Wallet, FileText, FileSignature, Receipt, CheckCircle2, Loader2 } from 'lucide-react';
+import { Wallet, FileText, FileSignature, Receipt, CheckCircle2 } from 'lucide-react';
 import TaxFormModal from './TaxFormModal';
 
 export default function EarningsPage({ onDetail, onTaxFormRecords, onPayoutRecords }) {
@@ -98,7 +98,6 @@ export default function EarningsPage({ onDetail, onTaxFormRecords, onPayoutRecor
 
               {isReviewing ? (
                 <div className="w-full mb-2 flex items-center justify-center gap-2 bg-cream text-muted px-6 py-3.5 md:py-4 rounded-xl md:rounded-2xl text-xs md:text-sm font-bold tracking-widest">
-                  <Loader2 size={16} className="animate-spin" />
                   有一張勞報單審核中，請等候結果
                 </div>
               ) : (
@@ -114,13 +113,6 @@ export default function EarningsPage({ onDetail, onTaxFormRecords, onPayoutRecor
               {isResubmit && openForm.reject_reason && (
                 <p className="text-xs font-bold text-brand mb-4">上一張勞報單被退回：{openForm.reject_reason}</p>
               )}
-              {submitNotice && (
-                <div className="flex items-start justify-between gap-2 bg-brand-soft border border-brand/20 rounded-xl md:rounded-2xl px-4 py-3 mb-4 text-xs text-brand leading-relaxed">
-                  <span>{submitNotice}</span>
-                  <button onClick={() => setSubmitNotice('')} className="shrink-0 font-bold hover:opacity-70">✕</button>
-                </div>
-              )}
-
               <div className="flex items-start gap-2 bg-cream rounded-xl md:rounded-2xl px-4 py-3 mb-6 mt-4 text-xs text-ink leading-relaxed">
                 <CheckCircle2 size={15} className="shrink-0 mt-0.5 text-brand" />
                 <span>
@@ -179,6 +171,23 @@ export default function EarningsPage({ onDetail, onTaxFormRecords, onPayoutRecor
             );
           }}
         />
+      )}
+
+      {submitNotice && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/40 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white rounded-2xl md:rounded-[2rem] shadow-2xl border border-edge p-6 md:p-8 max-w-sm w-full text-center animate-in zoom-in-95 duration-300">
+            <div className="w-12 h-12 mx-auto mb-4 bg-brand-soft rounded-full flex items-center justify-center">
+              <CheckCircle2 size={24} className="text-brand" />
+            </div>
+            <p className="text-sm text-ink leading-relaxed mb-6">{submitNotice}</p>
+            <button
+              onClick={() => setSubmitNotice('')}
+              className="w-full bg-brand text-white px-6 py-3 rounded-xl font-bold text-sm tracking-widest hover:bg-brand-dark transition-colors"
+            >
+              確認
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );
