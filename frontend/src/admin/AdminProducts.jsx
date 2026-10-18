@@ -250,13 +250,15 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
         || (!form.hasOptions && form.stock === '' ? '請填寫庫存' : '')
         || validateOptions(form)
         || costPriceError
-      if (validationError) { setError(validationError); return; }
+      if (validationError) { setError(validationError); toast.error(validationError); return; }
       setSaving(true)
       await onComplete(form)
       setForm(emptyForm)
       onClose()
     } catch (err) {
-      setError(getErrorMessage(err, '商品儲存失敗'))
+      const message = getErrorMessage(err, '商品儲存失敗')
+      setError(message)
+      toast.error(message)
     } finally {
       setSaving(false)
     }
@@ -304,6 +306,9 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
           <Input label="商品描述" value={form.description} onChange={set('description')} placeholder="輸入商品介紹" />
 
           <Input label="廠商料號" value={form.vendorSku} onChange={set('vendorSku')} placeholder="廠商 ERP 裡的料號（選填，串接 ERP 時用來對庫存）" />
+
+          {/* 先決定有沒有多種選項：有的話庫存改成各選項分開填，下面的庫存數量會自動加總 */}
+          <ProductOptionsField form={form} setForm={setForm} />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input label="商品價格 *" type="number" value={form.price} onChange={set('price')} />
@@ -397,11 +402,13 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
             </div>
           </div>
 
-          <ProductOptionsField form={form} setForm={setForm} />
 
-          {error && <p className="text-sm font-bold text-red-600">{error}</p>}
         </div>
 
+        {/* 錯誤訊息放在按鈕正上方：以前放在表單最底下，表單長的時候看不到，按了像沒反應 */}
+        {error && (
+          <p className="px-4 sm:px-8 py-2.5 border-t border-red-100 bg-red-50 text-sm font-bold text-red-600 shrink-0">{error}</p>
+        )}
         <div className="px-4 sm:px-8 py-4 sm:py-5 border-t border-edge flex flex-col sm:flex-row gap-3 sm:gap-4 bg-mist justify-end shrink-0">
           <Button variant="ghost" onClick={onClose} className="w-full sm:w-auto order-2 sm:order-1">取消</Button>
           <Button
