@@ -1,6 +1,6 @@
 import React from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { MessageCircle } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ChevronRight, Headset, MessageCircle } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 import ConversationPanel from '../vendor/ConversationPanel';
 
@@ -32,16 +32,28 @@ export default function MessagesPage() {
 
   return (
     <div className="animate-in fade-in duration-500 max-w-5xl mx-auto">
-      <div className="flex items-center gap-3 mb-5 md:mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5 md:mb-6">
+      <div className="flex items-center gap-3">
         <div className="w-10 h-10 rounded-full bg-brand-soft flex items-center justify-center shrink-0">
           <MessageCircle size={20} className="text-brand" />
         </div>
         <div>
           <h2 className="text-2xl md:text-[28px] font-display font-bold text-ink">我的訊息</h2>
           <p className="text-xs text-muted">
-            {isKoc ? '跟廠商的商品詢問與訂單對話都在這裡；任務有疑問請找客服' : '跟每家廠商的對話都在這裡，商品詢問和訂單訊息不再分開'}
+            {isKoc ? '與廠商間的商品諮詢皆可於此查看；如有任務相關疑問，請洽平台客服協助。' : '跟每家廠商的對話都在這裡，商品詢問和訂單訊息不再分開'}
           </p>
         </div>
+      </div>
+
+        {/* 客服對話不放在這裡（客服有自己的入口），只放一個捷徑，找不到客服的人點這裡就到 */}
+        <Link
+          to="/support"
+          className="inline-flex items-center gap-1.5 rounded-full border border-edge bg-white px-4 py-2 text-xs font-bold text-muted transition-colors hover:border-brand hover:text-brand"
+        >
+          <Headset size={14} />
+          {isKoc ? '任務或訂單有問題？前往客服諮詢' : '訂單有問題？前往客服諮詢'}
+          <ChevronRight size={14} />
+        </Link>
       </div>
 
       {/* 只有一種對話（非 KOC）時不用顯示分頁列 */}

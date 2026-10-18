@@ -457,7 +457,7 @@ export default function TaskDetailPage({ task, onBack }) {
               className="flex items-center gap-1.5 text-xs xl:text-sm font-bold text-muted hover:text-brand transition-colors bg-white border border-edge px-4 py-2 rounded-full"
             >
               <MessageCircle size={14} />
-              對任務有疑問？詢問客服
+              發送訊息給客服
             </button>
           </div>
         </div>
