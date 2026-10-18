@@ -703,6 +703,12 @@ export default function CheckoutPage({
             item.quantity ??
             item.Quantity ??
             1,
+
+          // 有選項的商品（例如顏色）要帶選的選項
+          Option_id:
+            item.optionId ??
+            item.Option_id ??
+            null,
         })
       );
 

@@ -646,6 +646,7 @@ function MainSystem() {
 
               const checkoutItem = {
                 productId: item.productId,
+                optionId: item.optionId || null,
                 name: item.name,
                 price,
                 qty,

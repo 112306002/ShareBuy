@@ -380,9 +380,11 @@ def create_ecpay_logistics_order(order):
             "尚未設定 ECPAY_LOGISTICS_REPLY_URL"
         )
 
+    from api.product_options import item_display_name
+
     goods_names = [
         sanitize_ecpay_goods_name(
-            item.product.product_name
+            item_display_name(item)
         )
         for item in order_items
     ]
@@ -906,7 +908,8 @@ def create_ecpay_return_c2c_order(return_request):
     if len(sender_phone) != 10 or not sender_phone.startswith("09") or not sender_phone.isdigit():
         raise ValueError("寄件人手機必須為 09 開頭的 10 碼手機號碼")
 
-    goods_names = [sanitize_ecpay_goods_name(item.product.product_name) for item in order_items]
+    from api.product_options import item_display_name
+    goods_names = [sanitize_ecpay_goods_name(item_display_name(item)) for item in order_items]
     goods_name = truncate_ecpay_goods_name(",".join(name for name in goods_names if name), 50) or "退貨商品"
     goods_amount = int(return_request.requested_amount)
     if goods_amount <= 0 or goods_amount > 20000:
@@ -1014,7 +1017,8 @@ def create_ecpay_return_home_order(return_request):
     if not (receiver_name and receiver_phone and vendor.sender_postal_code and 6 < len(warehouse_address) < 60):
         raise ValueError("廠商尚未設定完整的退貨倉庫（寄件人姓名、電話、郵遞區號與地址），請廠商到設定頁補齊")
 
-    goods_names = [sanitize_ecpay_goods_name(item.product.product_name) for item in order_items]
+    from api.product_options import item_display_name
+    goods_names = [sanitize_ecpay_goods_name(item_display_name(item)) for item in order_items]
     goods_name = truncate_ecpay_goods_name(",".join(name for name in goods_names if name), 50) or "退貨商品"
     goods_amount = int(return_request.requested_amount)
     if goods_amount <= 0 or goods_amount > 20000:

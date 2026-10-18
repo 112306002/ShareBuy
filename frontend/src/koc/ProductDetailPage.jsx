@@ -1,7 +1,7 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Heart, ShoppingBag, Star, Store, ChevronRight, MessageCircle } from 'lucide-react';
+import { ArrowLeft, Heart, ShoppingBag, Star, Store, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
 
 export default function ProductDetailPage({
   onBack, onGoCart, onBuyNow, onAddToCart, userRole, onNavigate, product,
@@ -16,6 +16,18 @@ export default function ProductDetailPage({
   const [isFavorited, setIsFavorited] = useState(false);
 
   const [productDetail, setProductDetail] = useState(null);
+  // 商品頁輪播照片與選項（例如顏色）：從商品詳情 API 拿，列表傳進來的資料沒有這些
+  const [images, setImages] = useState([]);
+  const [activeImage, setActiveImage] = useState(0);
+  const [optionLabel, setOptionLabel] = useState("");
+  const [options, setOptions] = useState([]);
+  const [selectedOptionId, setSelectedOptionId] = useState(null);
+  const selectedOption = options.find(option => option.option_id === selectedOptionId) || null;
+  const hasOptions = options.length > 0;
+  // 有選項時，庫存看選到的那個選項；還沒選就看全部加總
+  const availableStock = hasOptions
+    ? (selectedOption ? selectedOption.stock : options.reduce((sum, option) => sum + option.stock, 0))
+    : (productDetail?.stock ?? 0);
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -61,6 +73,40 @@ export default function ProductDetailPage({
       });
     }
   }, [product]);
+
+  useEffect(() => {
+    setImages(product?.image_url ? [product.image_url] : []);
+    setActiveImage(0);
+    setOptions([]);
+    setOptionLabel("");
+    setSelectedOptionId(null);
+    if (!product?.Product_id) return;
+
+    let cancelled = false;
+    fetch(`${API_BASE_URL}/api/consumer/product/detail?Product_id=${product.Product_id}`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (cancelled || !data) return;
+        if (Array.isArray(data.image_urls) && data.image_urls.length) setImages(data.image_urls);
+        setOptions(Array.isArray(data.options) ? data.options : []);
+        setOptionLabel(data.option_label || "");
+        setProductDetail(prev => (prev ? { ...prev, stock: Number(data.stock ?? prev.stock) } : prev));
+      })
+      .catch(() => { });
+    return () => { cancelled = true; };
+  }, [product?.Product_id, product?.image_url]);
+
+  const requireOption = () => {
+    if (hasOptions && !selectedOption) {
+      showToast(`請先選擇${optionLabel || "商品選項"}`);
+      return false;
+    }
+    if (selectedOption && selectedOption.stock < (Number(quantity) || 1)) {
+      showToast(`${selectedOption.name} 庫存只剩 ${selectedOption.stock} 件`);
+      return false;
+    }
+    return true;
+  };
 
   // 依實際登入的使用者，向後端查詢這個商品是否已在收藏清單內
   useEffect(() => {
@@ -130,6 +176,8 @@ export default function ProductDetailPage({
       return;
     }
 
+    if (!requireOption()) return;
+
     const userId = localStorage.getItem("userId");
 
     try {
@@ -147,7 +195,8 @@ export default function ProductDetailPage({
         body: JSON.stringify({
           Cart_id: cartId,
           Product_id: productDetail.id,
-          Quantity: 1,
+          Quantity: Number(quantity) || 1,
+          Option_id: selectedOption?.option_id || null,
         }),
       });
 
@@ -164,7 +213,7 @@ export default function ProductDetailPage({
               item_id: String(productDetail.id),
               item_name: productDetail.name,
               price: productDetail.rawPrice || 0,
-              quantity: 1,
+              quantity: Number(quantity) || 1,
             }],
           });
         }
@@ -201,9 +250,12 @@ export default function ProductDetailPage({
       return;
     }
 
+    if (!requireOption()) return;
+
     onBuyNow?.({
       productId,
-      name: productDetail.name,
+      optionId: selectedOption?.option_id || null,
+      name: selectedOption ? `${productDetail.name}（${selectedOption.name}）` : productDetail.name,
       price,
       qty,
       imageUrl: productDetail.imageUrl || "",
@@ -299,11 +351,47 @@ export default function ProductDetailPage({
 
         <div className={`flex flex-col md:flex-row gap-5 md:gap-12 lg:gap-16 mb-10 md:mb-16 transition-opacity duration-300 ${isLoading ? 'opacity-30' : 'opacity-100'}`}>
 
-          <div className="w-full md:w-[45%] aspect-square rounded-2xl md:rounded-3xl flex items-center justify-center shadow-sm relative overflow-hidden transition-all duration-500" style={productDetail.imageUrl ? undefined : { background: productDetail.gradient }}>
-            {productDetail.imageUrl ? (
-              <img src={productDetail.imageUrl} alt={productDetail.name} className="w-full h-full object-cover" />
-            ) : (
-              <svg className="h-16 w-16 md:h-24 md:w-24 text-black/10" fill="currentColor" viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 4c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zm-3 8.5h9V19H5l5.5-7 3.5 4.5z" /></svg>
+          <div className="w-full md:w-[45%] flex flex-col gap-2 md:gap-3">
+            <div className="w-full aspect-square rounded-2xl md:rounded-3xl flex items-center justify-center shadow-sm relative overflow-hidden transition-all duration-500" style={images[activeImage] ? undefined : { background: productDetail.gradient }}>
+              {images[activeImage] ? (
+                <img src={images[activeImage]} alt={productDetail.name} className="w-full h-full object-cover" />
+              ) : (
+                <svg className="h-16 w-16 md:h-24 md:w-24 text-black/10" fill="currentColor" viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 4c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zm-3 8.5h9V19H5l5.5-7 3.5 4.5z" /></svg>
+              )}
+              {images.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveImage((activeImage - 1 + images.length) % images.length)}
+                    className="absolute left-2 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-full bg-white/80 text-ink shadow hover:bg-white"
+                    aria-label="上一張"
+                  >
+                    <ChevronLeft size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveImage((activeImage + 1) % images.length)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-full bg-white/80 text-ink shadow hover:bg-white"
+                    aria-label="下一張"
+                  >
+                    <ChevronRight size={18} />
+                  </button>
+                </>
+              )}
+            </div>
+            {images.length > 1 && (
+              <div className="flex gap-2 overflow-x-auto hide-scrollbar">
+                {images.map((url, index) => (
+                  <button
+                    key={url}
+                    type="button"
+                    onClick={() => setActiveImage(index)}
+                    className={`h-14 w-14 md:h-16 md:w-16 shrink-0 overflow-hidden rounded-lg md:rounded-xl border-2 ${index === activeImage ? 'border-ink' : 'border-transparent opacity-70 hover:opacity-100'}`}
+                  >
+                    <img src={url} alt={`${productDetail.name} ${index + 1}`} className="h-full w-full object-cover" />
+                  </button>
+                ))}
+              </div>
             )}
           </div>
 
@@ -340,12 +428,41 @@ export default function ProductDetailPage({
 
             <div className="font-black text-xl md:text-2xl text-ink mb-4 md:mb-6">{productDetail.price}</div>
 
+            {hasOptions && (
+              <div className="mb-4 md:mb-6">
+                <label className="block text-[11px] md:text-xs font-bold text-muted mb-2 uppercase">
+                  {optionLabel || "選項"}{selectedOption ? `：${selectedOption.name}` : ""}
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {options.map(option => {
+                    const soldOut = option.stock <= 0;
+                    const active = option.option_id === selectedOptionId;
+                    return (
+                      <button
+                        key={option.option_id}
+                        type="button"
+                        disabled={soldOut}
+                        onClick={() => { setSelectedOptionId(option.option_id); setQuantity(1); }}
+                        className={`rounded-full border px-4 py-2 text-xs md:text-sm font-bold transition-colors ${
+                          active ? 'border-ink bg-ink text-white'
+                            : soldOut ? 'border-edge bg-mist text-muted/60 line-through cursor-not-allowed'
+                              : 'border-edge bg-white text-ink hover:border-ink'
+                        }`}
+                      >
+                        {option.name}{soldOut ? '（售完）' : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="mb-6 md:mb-8">
               <label className="block text-[11px] md:text-xs font-bold text-muted mb-2 uppercase">數量</label>
               <div className="flex items-center bg-white border border-edge rounded-full w-fit overflow-hidden h-10 md:h-12">
                 <button onClick={() => setQuantity(Math.max(1, quantity - 1))} className="w-10 md:w-12 h-full text-muted hover:bg-cream hover:text-ink transition-colors flex items-center justify-center font-bold text-base md:text-lg">-</button>
                 <span className="w-8 md:w-10 text-center font-bold text-ink text-sm md:text-base">{quantity}</span>
-                <button onClick={() => setQuantity(quantity + 1)} className="w-10 md:w-12 h-full text-muted hover:bg-cream hover:text-ink transition-colors flex items-center justify-center font-bold text-base md:text-lg">+</button>
+                <button onClick={() => setQuantity(Math.min(Math.max(availableStock, 1), quantity + 1))} className="w-10 md:w-12 h-full text-muted hover:bg-cream hover:text-ink transition-colors flex items-center justify-center font-bold text-base md:text-lg">+</button>
               </div>
             </div>
 
@@ -354,7 +471,7 @@ export default function ProductDetailPage({
                 <div className="flex-1 bg-gray-200 text-gray-500 py-3.5 md:py-4 rounded-xl md:rounded-full font-bold tracking-wide text-center text-sm md:text-base">
                   此商品已下架
                 </div>
-              ) : productDetail.stock <= 0 ? (
+              ) : availableStock <= 0 ? (
                 <div className="flex-1 bg-gray-200 text-gray-500 py-3.5 md:py-4 rounded-xl md:rounded-full font-bold tracking-wide text-center text-sm md:text-base">
                   已售完
                 </div>

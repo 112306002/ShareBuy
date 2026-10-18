@@ -20,6 +20,7 @@ from .constants import restore_order_stock, find_stock_shortage, deduct_stock_fo
 from payments.models import PaymentTransaction
 from payments.services import is_payment_effectively_failed, pick_relevant_payment, get_order_payment_status, mark_payment_refund_pending
 from api.auth_tokens import current_user_id
+from api.product_options import active_options, product_image_urls, serialize_options
 
 
 def _has_active_campaign(product_id):
@@ -268,6 +269,8 @@ def _serialize_shop_product(p, vendor_name=None, bundle_map=None):
         'status': p.status,
         'is_bundle': p.is_bundle,
         'bundle_items': (bundle_map or {}).get(p.product_id, []),
+        # 有選項（例如顏色）的商品不能從列表直接加入購物車，要到商品頁選
+        'option_label': p.option_label,
     }
 
 
@@ -363,9 +366,14 @@ def get_product_detail(request):
         'stock': p.stock,
         'category': p.category,
         'image_url': p.image_url,
+        # 商品頁輪播的所有照片（第一張是封面）
+        'image_urls': product_image_urls(p),
         'status': p.status,
         'is_bundle': p.is_bundle,
         'bundle_items': bundle_items,
+        # 商品選項（例如顏色）：有選項時一定要選一個才能加入購物車，stock 是各選項自己的庫存
+        'option_label': p.option_label,
+        'options': serialize_options(p),
     }, status=status.HTTP_200_OK)
 
 ## 建立購物車
@@ -438,10 +446,15 @@ def add_cart_item(request):
             status=status.HTTP_404_NOT_FOUND
         )
 
+    # 有選項的商品（例如顏色）一定要選一個，同一個商品不同選項是不同的購物車品項
+    option, option_err = _resolve_product_option(product, request.data.get('Option_id'))
+    if option_err:
+        return option_err
+
     unit_price = product.discounted_price if product.discounted_price else product.price
     subtotal = unit_price * quantity
 
-    existing_item = CartItem.objects.filter(cart=cart, product=product).first()
+    existing_item = CartItem.objects.filter(cart=cart, product=product, option=option).first()
     
     if existing_item:
         existing_item.quantity += quantity
@@ -452,6 +465,7 @@ def add_cart_item(request):
         item = CartItem.objects.create(
             cart=cart,
             product=product,
+            option=option,
             quantity=quantity,
             unit_price=unit_price,
             subtotal=subtotal,
@@ -461,10 +475,36 @@ def add_cart_item(request):
     'Cart_item_id': item.cart_item_id,
     'Cart_id': item.cart.cart_id,
     'Product_id': item.product.product_id,
+    'Option_id': option.option_id if option else None,
+    'option_name': option.name if option else None,
     'quantity': item.quantity,
     'Unit_price': item.unit_price,
     'subtotal': item.subtotal,
     }, status=status.HTTP_201_CREATED)
+
+
+def _resolve_product_option(product, option_id):
+    """
+    下單／加入購物車時確認選的選項：有選項的商品一定要選、而且要是這個商品還在賣的選項；
+    沒有選項的商品不能帶選項。回傳 (ProductOption 或 None, 錯誤 Response 或 None)。
+    """
+    options = active_options(product)
+    if not options:
+        if option_id:
+            return None, Response({'success': False, 'err': '這個商品沒有選項'}, status=status.HTTP_400_BAD_REQUEST)
+        return None, None
+    if not option_id:
+        return None, Response(
+            {'success': False, 'err': f'請選擇{product.option_label or "商品選項"}'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    option = next((o for o in options if str(o.option_id) == str(option_id)), None)
+    if not option:
+        return None, Response(
+            {'success': False, 'err': f'{product.product_name} 的這個選項已經沒有販售，請重新選擇'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return option, None
 
 
 # 查看購物車
@@ -496,7 +536,7 @@ def view_cart(request):
         return Response({'Cart_id': None, 'items': []}, status=status.HTTP_200_OK)
 
     cart = carts.first()
-    items = CartItem.objects.filter(cart=cart).select_related('product')
+    items = CartItem.objects.filter(cart=cart).select_related('product', 'option')
 
     vendor_ids = {item.product.vendor_id for item in items if item.product}
     vendor_name_by_id = {
@@ -527,7 +567,14 @@ def view_cart(request):
             'subtotal': item.subtotal,
             'Vendor_id': item.product.vendor_id,
             'Vendor_name': vendor_name_by_id.get(item.product.vendor_id, item.product.vendor_id),
-            'product_status': 'active' if is_active else 'inactive',
+            # 選的商品選項（例如「藍色」）；選項被廠商拿掉就視為下架，要重新選
+            'Option_id': item.option_id,
+            'option_label': item.product.option_label,
+            'option_name': item.option.name if item.option else None,
+            'stock': item.option.stock if item.option else item.product.stock,
+            'product_status': (
+                'active' if is_active and (not item.option or item.option.is_active) else 'inactive'
+            ),
         })
 
     return Response({
@@ -686,6 +733,7 @@ def view_wishlist(request):
             'price': w.product.discounted_price or w.product.price,
             'image_url': w.product.image_url,
             'stock': w.product.stock,
+            'option_label': w.product.option_label,
             'product_status': 'active' if is_active else 'inactive',
         })
 
@@ -1029,7 +1077,7 @@ def create_order(request):
 
     products_by_id = {
         p.product_id: p
-        for p in Product.objects.filter(
+        for p in Product.objects.prefetch_related('options').filter(
             product_id__in=product_ids
         )
     }
@@ -1075,16 +1123,35 @@ def create_order(request):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        if product.stock < quantity:
+        # 有選項的商品（例如顏色）要帶 Option_id，庫存看選項自己的
+
+        option, option_err = _resolve_product_option(product, item.get('Option_id'))
+
+        if option_err:
+
+            return option_err
+
+        available = option.stock if option else product.stock
+
+        if available < quantity:
+
             return Response(
+
                 {
+
                     'success': False,
-                    'err': f'{product.product_name} 庫存不足'
+
+                    'err': f'{product.product_name}{f"（{option.name}）" if option else ""} 庫存不足'
+
                 },
+
                 status=status.HTTP_400_BAD_REQUEST
+
             )
 
-        stock_lines.append((product, quantity))
+        stock_lines.append((product, quantity, option.option_id if option else None))
+
+        item['_option'] = option
 
     # 單項都夠，但「組合 + 組合裡的單品」一起買時，組成商品的總需求可能超過庫存
     shortages = find_stock_shortage(stock_lines)
@@ -1125,6 +1192,7 @@ def create_order(request):
 
         line_items.append({
             'product': product,
+            'option': item.get('_option'),
             'quantity': quantity,
             'unit_price': unit_price,
             'base_subtotal': base_subtotal,
@@ -1407,6 +1475,8 @@ def create_order(request):
                     subtotal=line[
                         'final_subtotal'
                     ],
+                    option=line['option'],
+                    option_name=line['option'].name if line['option'] else None,
                 )
             )
 
@@ -1416,7 +1486,7 @@ def create_order(request):
 
         # 扣庫存：組合商品展開扣組成商品，並更新組合的可售組數
         deduct_stock_for_lines([
-            (line['product'], line['quantity'])
+            (line['product'], line['quantity'], line['option'].option_id if line['option'] else None)
             for line in line_items
         ])
 
@@ -1620,6 +1690,7 @@ def view_order(request):
                     'Order_item_id': str(item.order_item_id),
                     'Product_id': item.product_id,
                     'product_name': item.product.product_name,
+                    'option_name': item.option_name,
                     'image_url': item.product.image_url,
                     'quantity': item.quantity,
                     'Unit_price': float(item.unit_price),

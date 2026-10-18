@@ -33,6 +33,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from api.product_options import item_vendor_sku
 from api.models import Order, OrderItem, ReturnRequest, ShipmentInfo, Vendor, VendorApiKey, VendorReceivable
 
 API_KEY_PREFIX = 'sbk_'
@@ -231,8 +232,10 @@ def serialize_erp_order(order, items, shipment, returns, receivable, bundle_map,
         rows.append({
             'order_item_id': str(item.order_item_id),
             'product_id': item.product_id,
-            'vendor_sku': item.product.vendor_sku,
+            # 有選項時優先帶選項自己的 ERP 料號（廠商 ERP 通常每個顏色是不同料號）
+            'vendor_sku': item_vendor_sku(item),
             'product_name': item.product.product_name,
+            'option_name': item.option_name,
             'quantity': item.quantity,
             'returned_quantity': _returned_quantity(item, vendor_returns),
             'unit_cost': _money(unit_cost),
@@ -306,7 +309,7 @@ def _serialize_orders(orders, vendor_id):
     for item in (
         OrderItem.objects
         .filter(order_id__in=order_ids, product__vendor_id=vendor_id)
-        .select_related('product')
+        .select_related('product', 'option')
         .order_by('order_item_id')
     ):
         items_by_order.setdefault(item.order_id, []).append(item)

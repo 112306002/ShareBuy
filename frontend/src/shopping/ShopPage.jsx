@@ -657,7 +657,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                       bundleItems={p.bundle_items || []}
                       gradient={p.gradient}
                       imageUrl={p.image_url}
-                      onAdd={() => handleAdd(p.Product_id)}
+                      onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id))}
                       onClick={() => onNavigate?.("product_detail", p)}
                     />
                   ))}
@@ -680,7 +680,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                       bundleItems={p.bundle_items || []}
                       gradient={p.gradient}
                       imageUrl={p.image_url}
-                      onAdd={() => handleAdd(p.Product_id)}
+                      onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id))}
                       onClick={() => onNavigate?.("product_detail", p)}
                     />
                   ))}
@@ -719,7 +719,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                     bundleItems={p.bundle_items || []}
                     gradient={p.gradient}
                     imageUrl={p.image_url}
-                    onAdd={() => handleAdd(p.Product_id)}
+                    onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id))}
                     onClick={() => onNavigate?.("product_detail", p)}
                   />
                 ))}

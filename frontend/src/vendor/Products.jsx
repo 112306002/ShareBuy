@@ -1,12 +1,15 @@
 import { API_BASE_URL } from '../config';
-import React, { useEffect, useState, useRef } from 'react'
-import { Plus, Search, LayoutGrid, List, Edit3, Trash2, X, Upload, Package, ShoppingCart, TrendingUp, Archive } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { Plus, Search, LayoutGrid, List, Edit3, Trash2, X, Package, ShoppingCart, TrendingUp, Archive } from 'lucide-react'
 import { formatCurrency, cn } from './lib/utils'
 import { getVendorProducts, createVendorProduct, deleteVendorProduct, updateVendorProduct} from '../api/vendor'
 import { useToast } from './components/ui/Toast'
 import { useConfirm } from './components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
 import { vendorAuthHeaders } from '../vendorSession'
+import {
+  ProductImagesField, ProductOptionsField, imagesFromApi, imagesOptionsPayload, optionsFromApi, optionsStockTotal, validateOptions,
+} from './components/ProductImagesOptionsEditor'
 
 const statusCfg = {
   active:   { label: '推廣中', cls: 'bg-brand-soft text-brand', dot: 'bg-brand' }, // 掛在一個進行中的活動
@@ -62,6 +65,10 @@ function mapProductFromApi(product) {
     totalSales: Number(product.total_sales || 0),
     thumbnail: product.image_url || '📦',
     imageUrl: product.image_url || '',
+    // 多張照片（第一張是封面）與商品選項，見 components/ProductImagesOptionsEditor.jsx
+    imageUrls: imagesFromApi(product),
+    optionLabel: product.option_label || '',
+    options: optionsFromApi(product),
     description: product.description || '',
     apiStatus: product.status,
     isPromoting: Boolean(product.is_promoting),
@@ -155,26 +162,21 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
   const { toast } = useToast()
   const emptyForm = {
     name: '', sku: '', vendorSku: '', category: '', adCategory: 'other', isReturnable: true, nonReturnableReason: '', price: '', discountedPrice: '',
-    stock: '', description: '', imageUrl: '', thumbnail: '📦'
+    stock: '', description: '', imageUrl: '', thumbnail: '📦',
+    imageUrls: [], hasOptions: false, optionLabel: '', options: []
   }
   
   const [form, setForm] = useState(emptyForm)
-  const [uploading, setUploading] = useState(false);
-  const fileInputRef = useRef(null);
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   const productNameError = validateProductNameForEcpay(form.name)
   const set = k => e => setForm(f => ({ ...f, [k]: e.target.value }))
 
-  const handleImageUpload = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-
-    setUploading(true);
+  // 上傳一張照片，回傳網址（多張照片元件會逐張呼叫）
+  const uploadImage = async file => {
     const formData = new FormData();
     formData.append('image', file);
-
     try {
       const res = await fetch(`${API_BASE_URL}/api/vendor/product/upload-image`, {
         method: "POST",
@@ -182,16 +184,12 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
         body: formData,
       });
       const data = await res.json();
-      if (data.success) {
-        setForm(prev => ({ ...prev, imageUrl: data.image_url, thumbnail: data.image_url }));
-      } else {
-        toast.error(formatApiError(data.err) || "上傳失敗");
-      }
+      if (data.success) return data.image_url;
+      toast.error(formatApiError(data.err) || "上傳失敗");
     } catch (err) {
       toast.error("上傳失敗，請確認後端是否正常運作");
-    } finally {
-      setUploading(false);
     }
+    return null;
   };
 
   useEffect(() => {
@@ -209,7 +207,11 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
         stock: editingProduct.stock ?? '',
         description: editingProduct.description || '',
         imageUrl: editingProduct.imageUrl || '',
-        thumbnail: editingProduct.thumbnail || '📦'
+        thumbnail: editingProduct.thumbnail || '📦',
+        imageUrls: editingProduct.imageUrls || [],
+        hasOptions: Boolean(editingProduct.optionLabel && editingProduct.options?.length),
+        optionLabel: editingProduct.optionLabel || '',
+        options: editingProduct.options || []
       })
     } else {
       setForm(emptyForm)
@@ -220,8 +222,12 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
   async function finish() {
     try {
       setError('')
-      const nameError = validateProductNameForEcpay(form.name)
-      if (nameError) { setError(nameError); return; }
+      // 按鈕不再因為欄位不完整就變灰（以前按不下去也不知道原因），改成按下去時說明哪裡要修正
+      const validationError = validateProductNameForEcpay(form.name)
+        || (!form.price ? '請填寫售價' : '')
+        || (!form.hasOptions && form.stock === '' ? '請填寫庫存' : '')
+        || validateOptions(form)
+      if (validationError) { setError(validationError); return; }
       setSaving(true)
       await onComplete(form)
       setForm(emptyForm)
@@ -250,19 +256,11 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
         </div>
 
         <div className="px-4 sm:px-8 py-4 sm:py-6 overflow-y-auto flex-1 space-y-4 sm:space-y-5">
-          <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-5 p-4 sm:p-5 bg-mist border border-dashed border-edge rounded-2xl text-center sm:text-left">
-            <Thumb emoji={form.thumbnail} size="lg" />
-            <div className="flex-1 w-full">
-              <input type="file" accept="image/*" ref={fileInputRef} onChange={handleImageUpload} className="hidden" />
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploading}
-                className="inline-flex items-center justify-center w-full sm:w-auto gap-2 text-xs font-bold text-ink bg-white border border-edge hover:border-brand px-4 py-2 rounded-full transition-all disabled:opacity-50"
-              >
-                <Upload size={14} />{uploading ? "上傳中..." : "上傳圖片"}
-              </button>
-            </div>
-          </div>
+          <ProductImagesField
+            imageUrls={form.imageUrls}
+            onChange={urls => setForm(prev => ({ ...prev, imageUrls: urls, imageUrl: urls[0] || '', thumbnail: urls[0] || '📦' }))}
+            uploadImage={uploadImage}
+          />
 
           <div>
             <Input label="商品名稱 *" value={form.name} onChange={set('name')} placeholder="例：深層保濕精華液" />
@@ -293,7 +291,11 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Input label="庫存數量 *" type="number" value={form.stock} onChange={set('stock')} />
+            {form.hasOptions ? (
+              <Input label="庫存數量（各選項加總）" type="number" value={optionsStockTotal(form.options)} disabled />
+            ) : (
+              <Input label="庫存數量 *" type="number" value={form.stock} onChange={set('stock')} />
+            )}
             <div className="flex flex-col gap-1.5 w-full">
               <label className="text-xs font-bold text-muted uppercase tracking-wider">類別</label>
               <select value={form.category} onChange={set('category')} className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm outline-none">
@@ -359,7 +361,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
             </div>
           </div>
 
-          <Input label="商品圖片網址" value={form.imageUrl} onChange={set('imageUrl')} placeholder="https://..." />
+          <ProductOptionsField form={form} setForm={setForm} />
           
           {error && <p className="text-sm font-bold text-red-600">{error}</p>}
         </div>
@@ -369,7 +371,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
           <Button
             variant="brand"
             onClick={finish}
-            disabled={saving || Boolean(productNameError) || !form.price || form.stock === ''}
+            disabled={saving}
             className="w-full sm:w-auto order-1 sm:order-2"
           >
             {saving ? '儲存中...' : editingProduct ? '儲存修改' : '新增商品'}
@@ -475,31 +477,21 @@ export default function Products() {
     const payload = {
       vendor_id: vendorId, product_name: form.name.trim(), description: form.description.trim(),
       price: Number(form.price), discounted_price: form.discountedPrice === '' ? null : Number(form.discountedPrice),
-      stock: Number(form.stock), category: form.category || '', ad_category: form.adCategory || 'other',
+      stock: form.hasOptions ? optionsStockTotal(form.options) : Number(form.stock),
+      category: form.category || '', ad_category: form.adCategory || 'other',
       is_returnable: form.isReturnable, non_returnable_reason: form.isReturnable ? null : (form.nonReturnableReason || null),
-      image_url: form.imageUrl.trim(), status: editingProduct?.apiStatus || 'active',
-      vendor_sku: form.vendorSku.trim()
+      status: editingProduct?.apiStatus || 'active',
+      vendor_sku: form.vendorSku.trim(),
+      ...imagesOptionsPayload(form),
     }
     if (editingProduct) {
       await updateVendorProduct({ ...payload, product_id: editingProduct.id })
-      setProds(previous => previous.map(product => product.id === editingProduct.id ? {
-        ...product, name: form.name, vendorSku: form.vendorSku.trim(), category: form.category || '未分類', adCategory: form.adCategory || 'other',
-        price: Number(form.price), discountedPrice: form.discountedPrice === '' ? null : Number(form.discountedPrice),
-        stock: Number(form.stock), description: form.description, imageUrl: form.imageUrl, thumbnail: form.imageUrl || '📦',
-        status: payload.status !== 'active' ? 'delisted' : Number(form.stock) === 0 ? 'empty' : product.isPromoting ? 'active' : 'idle'
-      } : product))
-      return
+    } else {
+      await createVendorProduct(payload)
     }
-    const response = await createVendorProduct(payload)
-    const newProduct = {
-      id: response.data.product_id, name: form.name, vendorSku: form.vendorSku.trim(),
-      sku: form.sku || `PRODUCT-${String(response.data.product_id).padStart(5, '0')}`,
-      category: form.category || '未分類', adCategory: form.adCategory || 'other',
-      price: Number(form.price), discountedPrice: form.discountedPrice === '' ? null : Number(form.discountedPrice),
-      stock: Number(form.stock), sold: 0, totalSales: 0, thumbnail: form.imageUrl || '📦', imageUrl: form.imageUrl,
-      description: form.description, apiStatus: 'active', isPromoting: false, status: Number(form.stock) === 0 ? 'empty' : 'idle'
-    }
-    setProds(previous => [newProduct, ...previous])
+    // 重新讀一次商品列表，拿到後端算好的庫存加總與選項編號
+    const response = await getVendorProducts(vendorId)
+    setProds(response.data.products.map(mapProductFromApi))
   }
 
   const handleToggleStatus = async product => {

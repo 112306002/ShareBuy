@@ -315,7 +315,7 @@ export default function OrdersPage({
     orderStatus: o.order_status,
     totalAmount: o.total_amount,
     items: (o.items || []).map((item) => ({
-      name: item.product_name || `商品 ${item.Product_id}`,
+      name: `${item.product_name || `商品 ${item.Product_id}`}${item.option_name ? `（${item.option_name}）` : ''}`,
       image: item.image_url,
     })),
   });
@@ -334,7 +334,7 @@ export default function OrdersPage({
     time: new Date(o.created_at).toLocaleTimeString("zh-TW"),
     items: (o.items || []).map(item => ({
       qty: item.quantity,
-      name: item.product_name || `商品 ${item.Product_id}`,
+      name: `${item.product_name || `商品 ${item.Product_id}`}${item.option_name ? `（${item.option_name}）` : ''}`,
     })),
     detail: {
       address: o.Address_id || "未填寫",

@@ -364,6 +364,27 @@ def sync_submission_deadline_reminders():
 #   = min(組成商品 stock // 所需數量)，任一組成商品下架則為 0。
 #   商城列表、商品頁、加入購物車讀的都是 product.stock，所以這個快取要在
 #   組成商品庫存或狀態變動後呼叫 resync_bundle_stock() 更新。
+#
+# 有選項的商品（ProductOption）：每個選項各自記庫存，product.stock 是選項庫存加總。
+# 下單／取消時選項跟商品的庫存一起扣、一起加回，兩邊維持一致。
+# 有選項的商品不能放進組合商品（組合不知道要扣哪個選項）。
+# lines 裡每一筆可以是 (Product, 數量) 或 (Product, 數量, option_id)。
+
+
+def _line_parts(line):
+    product, quantity = line[0], line[1]
+    option_id = line[2] if len(line) > 2 else None
+    return product, quantity, option_id
+
+
+def expand_option_demand(lines):
+    """回傳 {option_id: 需要的總數量}，只算有選項的品項。"""
+    demand = {}
+    for line in lines:
+        _product, quantity, option_id = _line_parts(line)
+        if option_id:
+            demand[option_id] = demand.get(option_id, 0) + quantity
+    return demand
 
 
 def expand_stock_demand(lines):
@@ -374,6 +395,7 @@ def expand_stock_demand(lines):
     """
     from api.models import ProductBundleItem
 
+    lines = [_line_parts(line)[:2] for line in lines]
     bundle_ids = [product.product_id for product, _ in lines if product.is_bundle]
     components = {}
 
@@ -396,16 +418,23 @@ def expand_stock_demand(lines):
 
 
 def find_stock_shortage(lines):
-    """回傳庫存不足的實體商品名稱清單；都夠的話回傳空清單。"""
-    from api.models import Product
+    """回傳庫存不足的實體商品名稱清單（有選項的寫成「商品（選項）」）；都夠的話回傳空清單。"""
+    from api.models import Product, ProductOption
 
     demand = expand_stock_demand(lines)
+    option_demand = expand_option_demand(lines)
 
-    return [
+    shortages = [
         product.product_name
         for product in Product.objects.filter(product_id__in=list(demand))
         if product.stock < demand[product.product_id]
     ]
+    shortages += [
+        f'{option.product.product_name}（{option.name}）'
+        for option in ProductOption.objects.filter(option_id__in=list(option_demand)).select_related('product')
+        if not option.is_active or option.stock < option_demand[option.option_id]
+    ]
+    return shortages
 
 
 def resync_bundle_stock(component_ids=None, bundle_ids=None):
@@ -462,7 +491,10 @@ def deduct_stock_for_lines(lines):
     """
     from api.models import Product
 
+    from api.models import ProductOption
+
     demand = expand_stock_demand(lines)
+    option_demand = expand_option_demand(lines)
 
     if not demand:
         return
@@ -472,6 +504,10 @@ def deduct_stock_for_lines(lines):
         product.stock = max(0, product.stock - demand[product.product_id])
         product.save(update_fields=['stock'])
 
+    for option in ProductOption.objects.select_for_update().filter(option_id__in=list(option_demand)):
+        option.stock = max(0, option.stock - option_demand[option.option_id])
+        option.save(update_fields=['stock'])
+
     resync_bundle_stock(component_ids=demand.keys())
 
 
@@ -480,11 +516,12 @@ def restore_order_stock(order):
     訂單取消時（不論是消費者直接取消還是廠商核准取消申請）把商品庫存加回去，
     對稱於 consumer.create_order 下單當下扣庫存的邏輯；組合商品加回組成商品。
     """
-    from api.models import OrderItem, Product
+    from api.models import OrderItem, Product, ProductOption
 
     items = OrderItem.objects.filter(order=order).select_related('product')
-    lines = [(item.product, item.quantity) for item in items if item.product]
+    lines = [(item.product, item.quantity, item.option_id) for item in items if item.product]
     demand = expand_stock_demand(lines)
+    option_demand = expand_option_demand(lines)
 
     if not demand:
         return
@@ -492,6 +529,10 @@ def restore_order_stock(order):
     for product in Product.objects.select_for_update().filter(product_id__in=list(demand)):
         product.stock = product.stock + demand[product.product_id]
         product.save(update_fields=['stock'])
+
+    for option in ProductOption.objects.select_for_update().filter(option_id__in=list(option_demand)):
+        option.stock = option.stock + option_demand[option.option_id]
+        option.save(update_fields=['stock'])
 
     resync_bundle_stock(component_ids=demand.keys())
 
