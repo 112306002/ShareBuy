@@ -297,6 +297,10 @@ class OrderItem(models.Model):
     # 之後平台調整 Product.cost_price 不會影響已經賣出的訂單；
     # null 代表當時商品還沒設定成本價，貨款會停在「待設定成本價」。
     unit_cost = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, db_column='unit_cost')
+    # 下單時選的商品選項；option_name 是當下的選項名稱快照（之後商品改名或拿掉選項，訂單上照舊顯示）
+    option = models.ForeignKey('ProductOption', on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name='order_items', db_column='option_id')
+    option_name = models.CharField(max_length=30, blank=True, null=True, db_column='option_name')
 
     class Meta:
         db_table = 'OrderItem'
@@ -657,8 +661,14 @@ class Product(models.Model):
     # 廠商自己 ERP 裡的料號，讓廠商串接 ERP 時對得上庫存；由上架人員填，廠商可以改
     vendor_sku = models.CharField(max_length=64, blank=True, null=True, db_column='vendor_sku')
     category = models.CharField(max_length=100, blank=True, null=True)
+    # 封面圖（商品卡片、購物車、訂單用）；固定是 image_urls 的第一張
     image_url = models.CharField(max_length=500, blank=True, null=True)
+    # 商品頁輪播的所有照片網址（最多 MAX_PRODUCT_IMAGES 張，第一張是封面）
+    image_urls = models.JSONField(default=list, blank=True, db_column='image_urls')
     status = models.CharField(max_length=50)
+    # 商品選項的名稱（例如「顏色」）；有選項時每個選項各自記庫存（ProductOption），
+    # 這裡的 stock 是所有選項庫存的加總快取，商品列表、售完判斷照舊看 stock
+    option_label = models.CharField(max_length=20, blank=True, null=True, db_column='option_label')
 
     # 組合商品：本身不記實體庫存，stock 是由組成商品換算出來的「可售組數」快取值
     # （見 constants.resync_bundle_stock），組成內容記在 ProductBundleItem。
@@ -752,10 +762,34 @@ class Cart(models.Model):
         return f"Cart {self.cart_id}"
 
 
+class ProductOption(models.Model):
+    """
+    商品選項（例如水壺的粉色／藍色／黑色）：每個選項各自記庫存，價格跟商品共用。
+    商品編輯時拿掉的選項不刪除、改成 is_active=False，已經下過單的訂單仍查得到選項名稱。
+    """
+    option_id = models.AutoField(primary_key=True)
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='options', db_column='product_id')
+    name = models.CharField(max_length=30)
+    stock = models.IntegerField(default=0)
+    # 廠商 ERP 裡這個選項的料號（選填）；ERP 訂單 API 會優先帶這個，沒有才帶商品的料號
+    vendor_sku = models.CharField(max_length=64, blank=True, null=True, db_column='vendor_sku')
+    sort_order = models.IntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = 'ProductOption'
+        ordering = ['sort_order', 'option_id']
+
+    def __str__(self):
+        return f"{self.product_id}:{self.name}"
+
+
 class CartItem(models.Model):
     cart_item_id = models.AutoField(primary_key=True)
     cart = models.ForeignKey(Cart, on_delete=models.CASCADE, db_column='cart_id')
     product = models.ForeignKey(Product, on_delete=models.CASCADE, db_column='product_id')
+    # 有選項的商品，同一個商品不同選項是不同的購物車品項
+    option = models.ForeignKey(ProductOption, on_delete=models.SET_NULL, null=True, blank=True, db_column='option_id')
     quantity = models.IntegerField(default=1)
     unit_price = models.IntegerField()
     subtotal = models.IntegerField()

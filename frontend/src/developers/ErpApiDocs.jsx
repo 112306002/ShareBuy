@@ -67,6 +67,7 @@ const SAMPLE_RESPONSE = `{
           "product_id": 12,
           "vendor_sku": "SUN-001",
           "product_name": "防曬乳",
+          "option_name": null,
           "quantity": 2,
           "returned_quantity": 0,
           "unit_cost": 300.0,
@@ -463,8 +464,9 @@ export default function ErpApiDocs() {
             <Table
               head={['欄位', '說明']}
               rows={[
-                ['vendor_sku', '您在 ShareBuy 填的廠商料號，用來對應 ERP 的庫存；沒填時是 null。'],
+                ['vendor_sku', '您在 ShareBuy 填的廠商料號，用來對應 ERP 的庫存；有選項的商品優先帶選項的料號。沒填時是 null。'],
                 ['product_id / product_name', 'ShareBuy 商品編號與品名。'],
+                ['option_name', '消費者選的商品選項（例如「藍色」）；商品沒有選項時是 null。'],
                 ['quantity', '購買數量。'],
                 ['returned_quantity', '已完成退款的退貨件數。'],
                 ['unit_cost / cost_amount', '單件成本價／這個品項的貨款（成本價 × 數量）。訂單完成時的成本價會鎖定，之後調整不影響。'],

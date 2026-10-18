@@ -952,7 +952,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
                 </div>
                 <div className="flex-1 flex flex-col justify-between">
                   <div className="text-[13px] font-bold text-ink leading-snug line-clamp-2">
-                    {item.product_name || `商品 ${item.Product_id}`}
+                    {item.product_name || `商品 ${item.Product_id}`}{item.option_name ? `（${item.option_name}）` : ''}
                   </div>
                   <div className="flex justify-between items-end">
                     <div className="text-xs font-mono font-bold text-muted">
@@ -1008,7 +1008,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
                         </div>
 
                         <div className="text-sm font-bold text-ink max-w-sm leading-relaxed">
-                          {item.product_name || `商品 ${item.Product_id}`}
+                          {item.product_name || `商品 ${item.Product_id}`}{item.option_name ? `（${item.option_name}）` : ''}
                         </div>
                       </div>
                     </td>
@@ -1110,7 +1110,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
               <option value="">請選擇商品</option>
               {(orderData.items || []).map((item) => (
                 <option key={item.Order_item_id} value={item.Order_item_id}>
-                  {item.product_name}（已購買 {item.quantity} 件）
+                  {item.product_name}{item.option_name ? `（${item.option_name}）` : ''}（已購買 {item.quantity} 件）
                 </option>
               ))}
             </select>

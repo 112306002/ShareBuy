@@ -8,6 +8,8 @@ from rest_framework import status
 from django.utils import timezone
 from datetime import datetime, time, timedelta
 from django.db import transaction
+
+from api.product_options import item_display_name, item_vendor_sku
 from django.db.models import Sum, Count, Min
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from api.error_messages import internal_error_message, serializer_error_message
@@ -627,6 +629,8 @@ def _vendor_product_create_impl(request):
     新增商品
     URL: /vendor/product/create
     """
+    from api.product_options import ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options
+
     data = request.data.copy()
 
     if not data.get("status"):
@@ -648,7 +652,21 @@ def _vendor_product_create_impl(request):
             "err": "Vendor not found"
         }, status=status.HTTP_404_NOT_FOUND)
 
-    product = serializer.save()
+    # 多張照片與選項（見 api/product_options.py）：先全部驗證，有錯就不建立商品
+    try:
+        image_urls = parse_image_urls(request.data)
+        parsed_options = parse_options(request.data)
+    except ProductOptionError as error:
+        return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+    if image_urls is None and data.get("image_url"):
+        image_urls = [data.get("image_url")]
+
+    with transaction.atomic():
+        product = serializer.save()
+        if image_urls is not None:
+            apply_images(product, image_urls)
+        if parsed_options is not None:
+            apply_options(product, *parsed_options)
 
     return Response({
         "success": True,
@@ -699,6 +717,8 @@ def _vendor_product_update_impl(request):
             "err": "組合商品請到「組合商品」頁面修改"
         }, status=status.HTTP_400_BAD_REQUEST)
 
+    from api.product_options import ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options
+
     serializer = VendorProductUpdateSerializer(
         product,
         data=request.data,
@@ -711,7 +731,21 @@ def _vendor_product_update_impl(request):
             "err": serializer_error_message(serializer.errors)
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    serializer.save()
+    try:
+        image_urls = parse_image_urls(request.data)
+        parsed_options = parse_options(request.data)
+    except ProductOptionError as error:
+        return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        with transaction.atomic():
+            serializer.save()
+            if image_urls is not None:
+                apply_images(product, image_urls)
+            if parsed_options is not None:
+                apply_options(product, *parsed_options)
+    except ProductOptionError as error:
+        return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
     # 單品庫存變了，用到它的組合可售組數也要跟著更新
     resync_bundle_stock(component_ids=[product.product_id])
@@ -922,9 +956,11 @@ def _vendor_product_getlist_impl(request):
 
     bound_campaign_map = _bound_campaigns_by_product(vendor_id)
 
+    from api.product_options import product_image_urls, serialize_options
+
     product_list = []
 
-    for product in products:
+    for product in products.prefetch_related('options'):
         sold_info = sold_map.get(
             product.product_id,
             {"quantity_sold": 0, "total_sales": 0}
@@ -948,6 +984,10 @@ def _vendor_product_getlist_impl(request):
             "vendor_sku": product.vendor_sku,
             "category": product.category,
             "status": product.status,
+            "image_urls": product_image_urls(product),
+            # 商品選項（例如顏色），每個選項各自的庫存；沒有選項是 null／[]
+            "option_label": product.option_label,
+            "options": serialize_options(product, include_sku=True),
         })
 
     return Response({
@@ -1150,6 +1190,11 @@ def _validate_bundle_components(vendor_id, items):
 
     if len(components) != len(product_ids):
         return "組合只能選擇自己商品庫中的一般商品（不能放入其他組合）", components
+
+    # 有選項的商品各選項分開記庫存，組合不知道要扣哪個選項
+    with_options = [p.product_name for p in components.values() if p.option_label]
+    if with_options:
+        return f"有選項的商品不能放進組合：{'、'.join(with_options)}", components
 
     return None, components
 
@@ -2994,8 +3039,9 @@ def vendor_order_getlist(request):
         order_map[order.order_id]["items"].append({
             "order_item_id": str(item.order_item_id),
             "product_id": item.product.product_id,
-            "vendor_sku": item.product.vendor_sku,
+            "vendor_sku": item_vendor_sku(item),
             "product_name": item.product.product_name,
+            "option_name": item.option_name,
             "quantity": item.quantity,
             "unit_cost": str(unit_cost) if unit_cost is not None else None,
             "cost_amount": str(cost_amount) if cost_amount is not None else None,
@@ -3363,8 +3409,9 @@ def vendor_order_get_detail(request):
         items.append({
             "order_item_id": str(item.order_item_id),
             "product_id": item.product.product_id,
-            "vendor_sku": item.product.vendor_sku,
+            "vendor_sku": item_vendor_sku(item),
             "product_name": item.product.product_name,
+            "option_name": item.option_name,
             "quantity": item.quantity,
             "unit_cost": str(unit_cost) if unit_cost is not None else None,
             "cost_amount": str(cost_amount) if cost_amount is not None else None,
@@ -4967,7 +5014,7 @@ def _vendor_receivable_items(receivable):
         quantity = max(0, (item.quantity or 0) - refunded)
         unit_cost = item.unit_cost
         rows.append({
-            "product_name": item.product.product_name,
+            "product_name": item_display_name(item),
             "quantity": item.quantity or 0,
             "refunded_quantity": refunded,
             "unit_cost": float(unit_cost) if unit_cost is not None else None,

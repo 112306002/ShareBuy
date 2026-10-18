@@ -106,7 +106,8 @@ def order_invoice_items(order):
     items = []
     for item in order.items.select_related('product').all():
         amount = _money_int(item.subtotal)
-        name = (item.product.product_name if item.product else '商品')[:100]
+        from api.product_options import item_display_name
+        name = item_display_name(item)[:100]
         quantity = item.quantity or 1
         if amount % quantity == 0:
             items.append({'name': name, 'count': quantity, 'word': '件', 'price': amount // quantity, 'amount': amount})

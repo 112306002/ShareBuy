@@ -48,6 +48,7 @@ from api.models import (
 from api.erp_api import item_cost_amount, item_unit_cost
 from api.views.constants import has_unresolved_return_request
 from payments.services import is_payment_effectively_failed, pick_relevant_payment
+from api.product_options import item_display_name, item_vendor_sku
 
 
 REPORT_DEFAULT_DAYS = 30
@@ -932,8 +933,8 @@ def _export_orders(vendor, start_day, end_day, start_dt, end_dt, request):
             _local_text(shipment.shipped_at) if shipment else "",
             _local_text(order.delivered_at),
             item.product_id,
-            item.product.vendor_sku or "",
-            item.product.product_name,
+            item_vendor_sku(item) or "",
+            item_display_name(item),
             bundle_text,
             item.quantity,
             # 平台買進再賣：廠商看到的是成本價與貨款，不是消費者付的售價（見 api/erp_api.py）

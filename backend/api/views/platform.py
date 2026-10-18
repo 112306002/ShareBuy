@@ -2365,6 +2365,7 @@ def _serialize_platform_return(r):
         'items': [
             {
                 'product_name': item.product.product_name if item.product else '',
+                'option_name': item.option_name,
                 'quantity': (r.quantity if r.order_item_id else item.quantity) or 0,
                 'subtotal': float(item.subtotal or 0),
             }
@@ -2597,6 +2598,7 @@ def _serialize_admin_order(order, vendor_names):
         'items': [
             {
                 'product_name': item.product.product_name if item.product else '',
+                'option_name': item.option_name,
                 'quantity': item.quantity,
                 'unit_price': float(item.unit_price or 0),
                 'subtotal': float(item.subtotal or 0),

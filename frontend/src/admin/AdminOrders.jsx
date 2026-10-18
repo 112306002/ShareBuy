@@ -100,7 +100,7 @@ function OrderCard({ order }) {
             {dateText(order.created_at)}・{order.consumer_name || '—'}・{order.vendors.map(v => v.name).join('、') || '—'}
           </div>
           <div className="text-xs font-bold text-ink truncate">
-            {order.items.map(item => `${item.product_name} × ${item.quantity}`).join('、') || '—'}
+            {order.items.map(item => `${item.product_name}${item.option_name ? `（${item.option_name}）` : ''} × ${item.quantity}`).join('、') || '—'}
           </div>
         </div>
         <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
@@ -125,7 +125,7 @@ function OrderCard({ order }) {
             <div className="rounded-2xl border border-edge divide-y divide-edge">
               {order.items.map((item, index) => (
                 <div key={index} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
-                  <span className="font-bold text-ink">{item.product_name}</span>
+                  <span className="font-bold text-ink">{item.product_name}{item.option_name ? `（${item.option_name}）` : ''}</span>
                   <span className="text-muted whitespace-nowrap">
                     {formatCurrency(item.unit_price)} × {item.quantity}
                     <span className="ml-3 font-bold text-ink">{formatCurrency(item.subtotal)}</span>

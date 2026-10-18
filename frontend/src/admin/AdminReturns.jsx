@@ -106,7 +106,7 @@ function ReturnCard({ item, busy, onAction }) {
             )}
           </div>
           <div className="mt-2 text-sm font-bold text-ink">
-            {item.items.map(row => `${row.product_name} × ${row.quantity}`).join('、') || '—'}
+            {item.items.map(row => `${row.product_name}${row.option_name ? `（${row.option_name}）` : ''} × ${row.quantity}`).join('、') || '—'}
           </div>
           <div className="text-[11px] text-muted">
             訂單 {item.order_id}・{item.consumer_name}・{item.vendor_name || item.vendor_id}

@@ -38,6 +38,7 @@ export default function FavoritesPage({ onNavigate }) {
             gradient: GRADIENTS[i % GRADIENTS.length],
             imageUrl: isValidImageUrl(item.image_url) ? item.image_url : "",
             isDelisted: item.product_status !== "active",
+            hasOptions: Boolean(item.option_label),
             // 商品詳情頁需要的是原始商品欄位格式（Product_id / Product_name / price），
             // 跟這個畫面自己顯示用的格式不一樣，點進商品詳情時要傳這個而不是整個 item
             raw: {
@@ -84,6 +85,11 @@ export default function FavoritesPage({ onNavigate }) {
   // 加入購物車
   const handleAddToCart = async (product) => {
     if (product.isDelisted) return;
+    // 有選項（例如顏色）的商品要到商品頁選好再加入
+    if (product.hasOptions) {
+      onNavigate?.('product_detail', product.raw);
+      return;
+    }
     try {
       const cartRes = await fetch(`${API_BASE_URL}/api/consumer/cart/create`, {
         method: "POST",

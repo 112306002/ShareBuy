@@ -105,7 +105,9 @@ export default function CartPage({
             id: item.Cart_item_id,
             cartItemId: item.Cart_item_id,
             productId: item.Product_id,
-            name: item.product_name || `商品 ${item.Product_id}`,
+            // 有選項的商品（例如顏色）把選項接在名稱後面，下單時帶 Option_id
+            optionId: item.Option_id || null,
+            name: `${item.product_name || `商品 ${item.Product_id}`}${item.option_name ? `（${item.option_name}）` : ''}`,
             imageUrl: item.image_url || "",
             price: parseFloat(item.Unit_price),
             qty: item.Quantity,

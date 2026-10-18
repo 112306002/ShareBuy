@@ -232,7 +232,7 @@ export default function VendorStorePage({ userRole, onAddToCart }) {
                     price={formatNTD(p.discounted_price || p.price)}
                     stock={p.stock}
                     imageUrl={p.image_url}
-                    onAdd={() => handleAdd(p.Product_id)}
+                    onAdd={() => (p.option_label ? openProduct(p) : handleAdd(p.Product_id))}
                     onClick={() => openProduct(p)}
                   />
                 ))}

@@ -1321,7 +1321,7 @@ export default function Orders() {
             items: (order.items || []).map(item => ({
               orderItemId: item.order_item_id,
               productId: item.product_id,
-              productName: item.product_name,
+              productName: `${item.product_name}${item.option_name ? `（${item.option_name}）` : ''}`,
               isBundle: Boolean(item.is_bundle),
               bundleItems: (item.bundle_items || []).map(component => ({
                 productId: component.product_id,
@@ -1503,7 +1503,7 @@ export default function Orders() {
         items: (detail.items || []).map(item => ({
           orderItemId: item.order_item_id,
           productId: item.product_id,
-          productName: item.product_name,
+          productName: `${item.product_name}${item.option_name ? `（${item.option_name}）` : ''}`,
           isBundle: Boolean(item.is_bundle),
           bundleItems: (item.bundle_items || []).map(component => ({
             productId: component.product_id,
