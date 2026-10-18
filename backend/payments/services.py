@@ -567,3 +567,38 @@ def reconcile_payment_from_query(payment: PaymentTransaction) -> PaymentTransact
         payment.merchant_trade_no, trade_status, payment.status,
     )
     return payment
+
+# ── 沒有排程時的對帳 ──
+# 綠界付款通知（ReturnURL）沒送到時，交易會一直卡在 pending。平台目前不設排程跑
+# reconcile_pending_payments，改成消費者看付款結果頁、訂單列表時順便向綠界查詢自己的交易。
+# 同一筆交易在 min_interval_seconds 秒內只查一次（付款結果頁每 2 秒輪詢一次，不能每次都打綠界）。
+PENDING_RECONCILE_LOOKBACK = timedelta(days=3)
+
+
+def reconcile_if_due(payment: PaymentTransaction, min_interval_seconds=10) -> PaymentTransaction:
+    """pending 的交易查一次綠界並更新；查詢失敗只記 log，回傳最新的交易。"""
+    from django.core.cache import cache
+
+    if payment.status != PaymentTransaction.STATUS_PENDING:
+        return payment
+    if not cache.add(f"payment_reconcile:{payment.pk}", 1, min_interval_seconds):
+        return payment
+    try:
+        return reconcile_payment_from_query(payment)
+    except Exception:
+        logger.exception("付款對帳查詢失敗: MerchantTradeNo=%s", payment.merchant_trade_no)
+        return payment
+
+
+def reconcile_user_pending_payments(user_id, limit=3, min_interval_seconds=10 * 60):
+    """消費者打開訂單列表時，查一下他最近幾天卡在 pending 的交易（最多 limit 筆）。"""
+    if not user_id:
+        return
+    since = timezone.now() - PENDING_RECONCILE_LOOKBACK
+    pending = (
+        PaymentTransaction.objects
+        .filter(order__user_id=user_id, status=PaymentTransaction.STATUS_PENDING, created_at__gte=since)
+        .order_by("-created_at")[:limit]
+    )
+    for payment in pending:
+        reconcile_if_due(payment, min_interval_seconds=min_interval_seconds)

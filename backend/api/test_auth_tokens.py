@@ -209,10 +209,10 @@ class AdminAndUserTokenTest(TestCase):
 
     # ---- KOC ----
 
-    def test_koc_mission_and_chat_are_owner_only(self):
+    def test_koc_mission_is_owner_only_and_mission_chat_is_gone(self):
         from django.utils import timezone
 
-        from api.models import KOC, Application, Campaigns, ChatRoom, KOCMissionNew, Message
+        from api.models import KOC, Application, Campaigns, ChatRoom, KOCMissionNew
 
         koc_user, other_user = self.buyer, self.stranger
         koc = KOC.objects.create(user=koc_user)
@@ -228,16 +228,9 @@ class AdminAndUserTokenTest(TestCase):
 
         res = self.client.get('/api/koc/mission/getDetail', {'KOCMission_id': mission.pk}, **self._auth(other_user))
         self.assertEqual(res.status_code, 404)
-        res = self.client.get('/api/koc/chat/getHistory', {'room_id': room.pk}, **self._auth(other_user))
-        self.assertEqual(res.status_code, 404)
-
-        # 寄件人一律是登入的 KOC，不能冒用廠商
-        res = self.client.post('/api/koc/chat/sendMessage', {
-            'room_id': room.pk, 'sender_role': 'vendor', 'sender_id': 'V00008', 'content': '嗨'},
-            content_type='application/json', **self._auth(koc_user))
-        self.assertEqual(res.status_code, 200, res.content)
-        message = Message.objects.get(room=room)
-        self.assertEqual((message.sender_role, message.sender_id), ('koc', koc_user.user_id))
+        # 廠商-KOC 任務聊天室已停用（任務問題改找客服）
+        res = self.client.get('/api/koc/chat/getHistory', {'room_id': room.pk}, **self._auth(koc_user))
+        self.assertEqual(res.status_code, 410)
 
     def test_koc_id_must_belong_to_logged_in_user(self):
         from api.models import KOC

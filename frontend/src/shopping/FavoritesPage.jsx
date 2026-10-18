@@ -1,6 +1,7 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect } from 'react';
 import { Heart, ShoppingBag, ArrowRight } from 'lucide-react';
+import { trackAddToCart } from '../analytics';
 
 const GRADIENTS = [
   "linear-gradient(135deg,#D8D4CC,#C4BDB4)",
@@ -102,7 +103,7 @@ export default function FavoritesPage({ onNavigate }) {
       const cartData = await cartRes.json();
       const cartId = cartData.Cart_id;
 
-      await fetch(`${API_BASE_URL}/api/consumer/cart/item/add`, {
+      const addRes = await fetch(`${API_BASE_URL}/api/consumer/cart/item/add`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -114,6 +115,9 @@ export default function FavoritesPage({ onNavigate }) {
           Quantity: 1,
         }),
       });
+      if (addRes.ok) {
+        trackAddToCart({ id: product.productId, name: product.raw?.Product_name || product.name, price: product.raw?.price });
+      }
     } catch (err) {
       console.error("加入購物車失敗", err);
     }

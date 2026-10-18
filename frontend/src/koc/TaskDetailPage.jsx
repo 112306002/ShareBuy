@@ -452,11 +452,12 @@ export default function TaskDetailPage({ task, onBack }) {
 
           <div className="flex justify-end mt-3">
             <button
-              onClick={() => navigate(`/chat?mission=${task.id}`)}
+              // 任務有疑問找平台客服（不再有跟廠商的任務聊天室），客服聊天會預先選好這個任務
+              onClick={() => navigate(`/support?topic_type=mission&topic_id=${task.id}`)}
               className="flex items-center gap-1.5 text-xs xl:text-sm font-bold text-muted hover:text-brand transition-colors bg-white border border-edge px-4 py-2 rounded-full"
             >
               <MessageCircle size={14} />
-              發送訊息給廠商
+              對任務有疑問？詢問客服
             </button>
           </div>
         </div>

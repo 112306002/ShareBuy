@@ -167,18 +167,31 @@ def get_payment_status(request):
     if not payment:
         return Response({"success": False, "err": "此訂單尚無付款紀錄"}, status=status.HTTP_404_NOT_FOUND)
 
-    # 付款成功時一併回傳金額與商品明細，讓前端能組出完整的 GA4 purchase 事件
+    # 還在 pending：可能是綠界付款通知沒送到，直接向綠界查一次（同一筆 10 秒內只查一次）
+    if payment.status == PaymentTransaction.STATUS_PENDING:
+        from .services import reconcile_if_due
+
+        payment = reconcile_if_due(payment)
+        order.refresh_from_db()
+
+    # 付款成功時一併回傳金額與商品明細，讓前端能組出完整的 GA4 purchase 事件。
+    # GA4 的營收（value）只算商品實付金額，運費另外給；每個商品的 price 是扣掉優惠碼後的單價
+    # （小計 ÷ 件數），加起來才會等於 value。
     items = []
+    items_total = None
     if payment.status == "paid":
+        order_items = list(order.items.select_related("product").all())
         items = [
             {
                 "product_id": item.product_id,
                 "product_name": item.product.product_name if item.product else "",
-                "price": float(item.unit_price),
+                "option_name": item.option_name,
+                "price": round(float(item.subtotal) / (item.quantity or 1), 2),
                 "quantity": item.quantity,
             }
-            for item in order.items.select_related("product").all()
+            for item in order_items
         ]
+        items_total = float(sum((item.subtotal for item in order_items), 0))
 
     return Response({
         "success": True,
@@ -186,6 +199,8 @@ def get_payment_status(request):
         "status": payment.status,
         "merchant_trade_no": payment.merchant_trade_no,
         "total_amount": float(order.total_amount) if payment.status == "paid" else None,
+        "items_total": items_total,
+        "shipping_fee": float(order.shipping_fee or 0) if payment.status == "paid" else None,
         "promotion_code": order.promotion_code if payment.status == "paid" else None,
         "items": items,
     }, status=status.HTTP_200_OK)

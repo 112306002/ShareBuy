@@ -15,7 +15,6 @@ import EarningsDetailPage from './koc/EarningsDetailPage';
 import ProductDetailPage from './koc/ProductDetailPage';
 import ApplyKOCPage from './koc/ApplyKOCPage';
 import KocIntroPage from './shopping/KocIntroPage';
-import ChatPage from './koc/ChatPage';
 import TaxFormPrintView from './koc/TaxFormPrintView';
 
 // === Shopping 相關頁面 ===
@@ -55,7 +54,8 @@ const VIEW_TO_PATH = {
   shop: '/shop',
   cart: '/cart',
   checkout: '/checkout',
-  chat: '/chat',
+  // 以前的「接案聊天」頁已停用，任務問題改找客服
+  chat: '/support',
   home: '/home',
   task_detail: '/task',
   profile: '/profile',
@@ -167,6 +167,12 @@ function Sidebar({ currentView, onNavigate, userRole }) {
 
 // 商品詳細頁：從網址拿 productId，優先用路由 state 帶來的完整商品資料（點擊進入時最快），
 // 沒有的話（例如重新整理）就用 id 重新打 API 拿。
+function LegacyKocChatRedirect() {
+  const location = useLocation();
+  const mission = new URLSearchParams(location.search).get('mission');
+  return <Navigate to={mission ? `/support?topic_type=mission&topic_id=${encodeURIComponent(mission)}` : '/support'} replace />;
+}
+
 function ProductDetailRoute({ userRole, onAddToCart, onBuyNow, favorites, onToggleFavorite }) {
   const { id } = useParams();
   const location = useLocation();
@@ -415,7 +421,9 @@ function MainSystem() {
   // 所以每次路由變化時手動送出一次 page_view 事件給 GA4。
   useEffect(() => {
     if (typeof window.gtag === 'function') {
+      // GA4 的 page_view 看 page_location（完整網址）；page_path 是舊版 Universal Analytics 的參數
       window.gtag('event', 'page_view', {
+        page_location: window.location.href,
         page_path: location.pathname + location.search,
         page_title: document.title,
       });
@@ -506,9 +514,9 @@ function MainSystem() {
       return;
     }
 
-    // KOC 接案聊天室：帶 kocmission_id 讓 ChatPage 自動選中該任務的對話
+    // 舊的 KOC 接案聊天通知：接案聊天已停用，改開客服聊天並預先選好這個任務當問題主題
     if (targetView === 'koc_chat') {
-      navigate(`/chat?mission=${data}`);
+      navigate(`/support?topic_type=mission&topic_id=${encodeURIComponent(data)}`);
       return;
     }
 
@@ -647,6 +655,8 @@ function MainSystem() {
               const checkoutItem = {
                 productId: item.productId,
                 optionId: item.optionId || null,
+                optionName: item.optionName || '',
+                productName: item.productName || item.name,
                 name: item.name,
                 price,
                 qty,
@@ -702,7 +712,8 @@ function MainSystem() {
           element={<ECPayStoreResult />}
         />
 
-        <Route path="/chat" element={<ChatPage />} />
+        {/* 舊的接案聊天網址：接案聊天已停用，帶任務的話直接進客服聊天並選好這個任務 */}
+        <Route path="/chat" element={<LegacyKocChatRedirect />} />
 
         <Route path="/tax-form-print" element={<TaxFormPrintView />} />
         <Route path="/tax-form-print/:formId" element={<TaxFormPrintView />} />

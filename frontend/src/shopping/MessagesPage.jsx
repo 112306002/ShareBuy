@@ -3,18 +3,10 @@ import { useSearchParams } from 'react-router-dom';
 import { MessageCircle } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 import ConversationPanel from '../vendor/ConversationPanel';
-import { getKocChatrooms, getChatHistory, markKocChatroomRead, sendChatMessage } from '../api/koc';
 
-// KOC 多一個「接案聊天」（跟廠商的任務對話），排在最前面
-const KOC_TAB = { key: 'task', label: '接案聊天' };
 const TABS = [
   { key: 'inquiry', label: '廠商訊息' },
 ];
-
-const throwIfFailed = (response, fallback) => {
-  if (response.data?.success === false) throw new Error(response.data.err || fallback);
-  return response.data;
-};
 
 async function getJson(url, options) {
   const res = await fetch(url, options);
@@ -26,14 +18,14 @@ async function getJson(url, options) {
 }
 
 // 前台「我的訊息」：跟廠商的所有對話集中在這裡
-// - 接案聊天（只有 KOC）：KOC 接案任務跟廠商的對話
 // - 廠商訊息：每家廠商一個對話，商品詢問（從廠商頁、商品頁發起）和訂單訊息（從訂單頁發起）
 //   都在同一個對話裡，訊息上會標出是在講哪個商品、哪張訂單
-// 網址參數 ?tab=task|inquiry，搭配 room（接案聊天）或 vendor（廠商訊息）直接打開某個對話
+// 以前 KOC 還有「接案聊天」（跟廠商的任務對話），已經拿掉：任務有疑問改找客服（客服聊天可以選是哪個任務）
+// 網址參數 ?vendor= 直接打開某個對話
 export default function MessagesPage() {
   const userId = localStorage.getItem('userId');
   const isKoc = localStorage.getItem('role') === '1';
-  const tabs = isKoc ? [KOC_TAB, ...TABS] : TABS;
+  const tabs = TABS;
   const defaultTab = tabs[0].key;
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = tabs.some((t) => t.key === searchParams.get('tab')) ? searchParams.get('tab') : defaultTab;
@@ -47,7 +39,7 @@ export default function MessagesPage() {
         <div>
           <h2 className="text-2xl md:text-[28px] font-display font-bold text-ink">我的訊息</h2>
           <p className="text-xs text-muted">
-            {isKoc ? '接案聊天、跟廠商的商品詢問與訂單對話都在這裡' : '跟每家廠商的對話都在這裡，商品詢問和訂單訊息不再分開'}
+            {isKoc ? '跟廠商的商品詢問與訂單對話都在這裡；任務有疑問請找客服' : '跟每家廠商的對話都在這裡，商品詢問和訂單訊息不再分開'}
           </p>
         </div>
       </div>
@@ -69,40 +61,6 @@ export default function MessagesPage() {
       </div>
 
       <div className="h-[70vh] rounded-2xl md:rounded-[2rem] border border-edge overflow-hidden shadow-sm bg-white">
-        {tab === 'task' && isKoc && (
-          <ConversationPanel
-            key="task"
-            mineRole="koc"
-            initialKey={searchParams.get('room')}
-            searchPlaceholder="搜尋廠商或活動…"
-            emptyListText="還沒有接案聊天"
-            emptyListHint="接案通過後，可以在這裡跟廠商溝通任務"
-            fetchList={async () => {
-              const data = throwIfFailed(await getKocChatrooms(userId), '接案聊天載入失敗');
-              return (data.chatrooms || []).map((r) => ({
-                key: String(r.room_id),
-                title: r.vendor_name || '廠商',
-                subtitle: r.campaign_name || '',
-                lastMessage: r.last_message || '',
-                lastMessageAt: r.last_message_time || r.created_at,
-                unreadCount: Number(r.unread_count || 0),
-              }));
-            }}
-            fetchMessages={async (conv) => {
-              const data = throwIfFailed(await getChatHistory(conv.key), '訊息載入失敗');
-              await markKocChatroomRead({ user_id: userId, room_id: conv.key }).catch(() => {});
-              return data.messages || [];
-            }}
-            sendMessage={async (conv, content) => {
-              const data = throwIfFailed(
-                await sendChatMessage({ room_id: conv.key, sender_role: 'koc', sender_id: userId, content }),
-                '訊息傳送失敗'
-              );
-              return data.message;
-            }}
-          />
-        )}
-
         {tab === 'inquiry' && (
           <ConversationPanel
             key="inquiry"

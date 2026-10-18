@@ -271,37 +271,7 @@ export const updateVendorCouponStatus = (data) => {
 // 聊天室
 // ======================================================
 
-export const createVendorChatroom = (data) => {
-  return api.post('/vendor/chatroom/create', data)
-}
-
-export const getVendorChatrooms = (vendorId) => {
-  return api.get('/vendor/chatroom/getlist', {
-    params: {
-      vendor_id: vendorId,
-    },
-  })
-}
-
-export const getVendorChatMessages = (
-  vendorId,
-  roomId
-) => {
-  return api.get('/vendor/chatroom/getMessages', {
-    params: {
-      vendor_id: vendorId,
-      room_id: roomId,
-    },
-  })
-}
-
-export const sendVendorChatMessage = (data) => {
-  return api.post('/vendor/chatroom/sendMessage', data)
-}
-
-export const markVendorChatroomRead = (data) => {
-  return api.post('/vendor/chatroom/markRead', data)
-}
+// 廠商-KOC 任務聊天室已停用：任務、活動有疑問改透過客服聊天（可以標記主題）
 
 // ======================================================
 // 客服
@@ -325,6 +295,11 @@ export const getVendorSupportMessages = (vendorId) => {
 
 export const sendVendorSupportMessage = (data) => {
   return api.post('/vendor/support/sendMessage', data)
+}
+
+// 客服聊天可以選的問題主題：自己的活動、KOC 任務、訂單
+export const getVendorSupportTopics = (vendorId) => {
+  return api.get('/vendor/support/topics', { params: { vendor_id: vendorId } })
 }
 
 export const getVendorSupportUnreadCount = (

@@ -3,6 +3,7 @@ import { addProductToCart } from './cartApi';
 import React, { useMemo, useState, useRef, useEffect } from "react";
 import KOCVideo from '../assets/KOC_ad.mp4';
 import { getErrorMessage } from '../errorMessage';
+import { trackAddToCart } from '../analytics';
 
 // 主打區小標籤用：分類清單還沒載到或對不到時，退回這份中文對照（跟後端 PRODUCT_CATEGORY_CHOICES 一致）
 const CATEGORY_LABEL_FALLBACK = {
@@ -398,7 +399,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
     showToast._t = window.setTimeout(() => setToastMsg(""), 3000);
   };
 
-  const handleAdd = async (productId) => {
+  const handleAdd = async (productId, product) => {
     if (userRole === "guest") {
       showToast("需先登入或註冊才能加入購物車喔！");
       return;
@@ -407,6 +408,9 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
     try {
       if (await addProductToCart(productId)) {
         showToast("✓ 已成功加入購物車！");
+        if (product) {
+          trackAddToCart({ id: productId, name: product.Product_name, price: product.discounted_price || product.price });
+        }
         onAddToCart?.();
       } else {
         showToast("加入購物車失敗，請再試一次");
@@ -657,7 +661,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                       bundleItems={p.bundle_items || []}
                       gradient={p.gradient}
                       imageUrl={p.image_url}
-                      onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id))}
+                      onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id, p))}
                       onClick={() => onNavigate?.("product_detail", p)}
                     />
                   ))}
@@ -680,7 +684,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                       bundleItems={p.bundle_items || []}
                       gradient={p.gradient}
                       imageUrl={p.image_url}
-                      onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id))}
+                      onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id, p))}
                       onClick={() => onNavigate?.("product_detail", p)}
                     />
                   ))}
@@ -719,7 +723,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                     bundleItems={p.bundle_items || []}
                     gradient={p.gradient}
                     imageUrl={p.image_url}
-                    onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id))}
+                    onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id, p))}
                     onClick={() => onNavigate?.("product_detail", p)}
                   />
                 ))}

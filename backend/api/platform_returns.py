@@ -573,3 +573,65 @@ def reject_return(return_id, admin, note):
         f'訂單 {return_request.order_id} 的退貨經平台判定不予退款，請將商品寄回給消費者。',
     )
     return return_request
+
+
+# ── 退貨期限處理（寄件逾期自動取消、驗收逾期自動退款） ──
+# 平台目前不設排程（Render Cron Job 要另外付費），改成廠商退貨頁、平台退貨頁、客服工作台、
+# 消費者退貨列表被打開時順便處理，每個伺服器程序最多每 RETURN_DEADLINES_MIN_INTERVAL_SECONDS 秒一次。
+# 之後要準時處理，再用排程跑 python manage.py expire_return_shipments 就好（同一套邏輯）。
+RETURN_DEADLINES_MIN_INTERVAL_SECONDS = 10 * 60
+# 每次最多處理幾筆：7-ELEVEN 退貨取消前要呼叫綠界查詢，一次太多會拖慢打開頁面的速度，剩下的下次再處理
+RETURN_DEADLINES_BATCH_SIZE = 20
+_last_return_deadlines_run_at = None
+
+
+def run_return_deadlines(limit=RETURN_DEADLINES_BATCH_SIZE, log=None):
+    """處理到期的退貨，回傳 {'cancelled': 筆數, 'shipped': 筆數, 'refunded': 筆數}。"""
+    now = timezone.now()
+    log = log or (lambda message: None)
+    counts = {'cancelled': 0, 'shipped': 0, 'refunded': 0}
+
+    overdue_shipping = ReturnRequest.objects.filter(
+        return_ship_deadline__isnull=False, return_ship_deadline__lte=now, status='approved',
+    ).order_by('return_ship_deadline')
+    for return_request in overdue_shipping[:limit] if limit else overdue_shipping:
+        # 消費者其實寄了、只是綠界通知沒送到：查到已寄出就改成退回中，不取消
+        if refresh_return_logistics_status(return_request) == 'shipped':
+            counts['shipped'] += 1
+            log(f'  return_id={return_request.return_id} 綠界查詢已寄出，改成商品退回中、不取消')
+            continue
+        try:
+            cancel_return(return_request.return_id, cancelled_by='system', reason='超過 7 天寄件期限未寄出，系統自動取消')
+            counts['cancelled'] += 1
+        except ReturnFlowError as error:
+            # 處理的同時剛好收到寄件通知（已變成 returning），就不取消
+            log(f'  略過 return_id={return_request.return_id}：{error}')
+
+    overdue_inspection = ReturnRequest.objects.filter(
+        status='returning', vendor_inspection_deadline__isnull=False, vendor_inspection_deadline__lte=now,
+    ).order_by('vendor_inspection_deadline').values_list('return_id', flat=True)
+    for return_id in list(overdue_inspection[:limit] if limit else overdue_inspection):
+        if auto_accept_overdue_inspection(return_id):
+            counts['refunded'] += 1
+    return counts
+
+
+def maybe_run_return_deadlines():
+    """節流版：距離上次處理不到 RETURN_DEADLINES_MIN_INTERVAL_SECONDS 秒就跳過；出錯只記 log，不影響頁面。"""
+    import sys
+    import time
+
+    global _last_return_deadlines_run_at
+    # 跑測試時不節流，測試才看得到結果（跟 consumer.sync_auto_completed_orders 一樣）
+    throttled = 'test' not in sys.argv[1:2]
+    now = time.monotonic()
+    if throttled and _last_return_deadlines_run_at is not None and (
+        now - _last_return_deadlines_run_at < RETURN_DEADLINES_MIN_INTERVAL_SECONDS
+    ):
+        return None
+    _last_return_deadlines_run_at = now
+    try:
+        return run_return_deadlines()
+    except Exception:
+        logger.exception('處理到期退貨失敗')
+        return None

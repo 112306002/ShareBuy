@@ -87,32 +87,4 @@ export const applyKOC = (data) => {
 
 }
 
-// 取得或建立任務對應的聊天室
-export const getOrCreateChatRoom = (kocMissionId) => {
-  return api.post('/koc/chat/getOrCreateRoom', { kocmission_id: kocMissionId })
-}
-
-// 取得聊天室歷史訊息
-export const getChatHistory = (roomId) => {
-  return api.get('/koc/chat/getHistory', {
-    params: { room_id: roomId }
-  })
-}
-
-// 發送聊天室訊息
-export const sendChatMessage = (data) => {
-  return api.post('/koc/chat/sendMessage', data)
-
-}
-
-// 取得 KOC 的聊天室清單（依廠商分組）
-export const getKocChatrooms = (userId) => {
-  return api.get('/koc/chatroom/getlist', {
-    params: { user_id: userId }
-  })
-}
-
-// KOC 開啟聊天室後，將廠商訊息標記為已讀
-export const markKocChatroomRead = (data) => {
-  return api.post('/koc/chatroom/markRead', data)
-}
+// 廠商-KOC 任務聊天室已停用：任務有疑問改透過客服聊天（可以選是哪個任務當問題主題）

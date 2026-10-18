@@ -1,7 +1,9 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
 import {
   ArrowLeft,
+  Headset,
   FileText,
   Box,
   Truck,
@@ -509,9 +511,19 @@ export default function OrderDetailPage({ onBack, orderId }) {
         返回訂單列表
       </button>
 
-      <h2 className="text-2xl md:text-[28px] font-display font-bold text-ink mb-6 md:mb-8">
-        訂單細節
-      </h2>
+      <div className="mb-6 md:mb-8 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-2xl md:text-[28px] font-display font-bold text-ink">
+          訂單細節
+        </h2>
+        {/* 問平台客服：客服聊天會預先選好這張訂單當問題主題，客服點開就看得到訂單資料 */}
+        <Link
+          to={`/support?topic_type=order&topic_id=${encodeURIComponent(orderId)}`}
+          className="inline-flex items-center gap-1.5 rounded-full border border-edge bg-white px-4 py-2 text-xs md:text-sm font-bold text-muted transition-colors hover:border-brand hover:text-brand"
+        >
+          <Headset size={14} />
+          這張訂單有問題？詢問客服
+        </Link>
+      </div>
 
       {/* 第一區塊：進度條 */}
       <div className="mb-6 md:mb-16 rounded-2xl md:rounded-[2rem] border border-edge bg-white px-4 md:px-6 py-6 md:py-8 shadow-sm">

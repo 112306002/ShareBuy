@@ -399,6 +399,13 @@ export const getAdminSupportRooms = (participantType) => {
   })
 }
 
+// 客服點開訊息上的問題主題，看那個任務／活動／訂單的資料（任務會附上舊的廠商-KOC 聊天紀錄）
+export const getAdminSupportTopicContext = (roomId, topic) => {
+  return api.get('/platform/support/topicContext', {
+    params: { room_id: roomId, topic_type: topic.type, topic_id: topic.id },
+  })
+}
+
 // 取得聊天室訊息
 export const getAdminSupportMessages = (roomId) => {
   return api.get('/platform/support/getMessages', {

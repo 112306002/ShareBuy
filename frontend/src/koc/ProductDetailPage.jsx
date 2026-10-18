@@ -2,6 +2,7 @@ import { API_BASE_URL } from '../config';
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Heart, ShoppingBag, Star, Store, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
+import { trackAddToCart } from '../analytics';
 
 export default function ProductDetailPage({
   onBack, onGoCart, onBuyNow, onAddToCart, userRole, onNavigate, product,
@@ -205,18 +206,13 @@ export default function ProductDetailPage({
         showToast("✓ 已成功加入購物車！");
 
         // GA4：加入購物車事件，用於計算「有多少人對商品產生興趣」
-        if (typeof window.gtag === 'function') {
-          window.gtag('event', 'add_to_cart', {
-            currency: 'TWD',
-            value: productDetail.rawPrice || 0,
-            items: [{
-              item_id: String(productDetail.id),
-              item_name: productDetail.name,
-              price: productDetail.rawPrice || 0,
-              quantity: Number(quantity) || 1,
-            }],
-          });
-        }
+        trackAddToCart({
+          id: productDetail.id,
+          name: productDetail.name,
+          price: productDetail.rawPrice || 0,
+          quantity: Number(quantity) || 1,
+          variant: selectedOption?.name,
+        });
       } else {
         showToast("加入購物車失敗，請再試一次");
       }
@@ -255,6 +251,8 @@ export default function ProductDetailPage({
     onBuyNow?.({
       productId,
       optionId: selectedOption?.option_id || null,
+      optionName: selectedOption?.name || '',
+      productName: productDetail.name,
       name: selectedOption ? `${productDetail.name}（${selectedOption.name}）` : productDetail.name,
       price,
       qty,

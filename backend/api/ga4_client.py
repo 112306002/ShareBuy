@@ -149,9 +149,10 @@ def _purchase_stats_by_code(client, property_id, dimension_name, codes, start_da
     return result
 
 
-def _build_funnel(codes, first_step, checkouts, purchases):
+def _build_funnel(codes, first_step, checkouts, purchases, first_step_metric="events"):
     """
-    把三個步驟的查詢結果組成每碼明細與總計。first_step 是漏斗第一步。
+    把三個步驟的查詢結果組成每碼明細與總計。first_step 是漏斗第一步，
+    first_step_metric 決定第一步看次數（events）還是人數（users）。
 
     開始結帳與完成購買同時保留「人數」與「次數」：同一個人付款失敗後重新結帳
     會建立新訂單、多送一次 begin_checkout，所以轉換率用人數計算才不會被重試灌低。
@@ -171,7 +172,7 @@ def _build_funnel(codes, first_step, checkouts, purchases):
         checkout = checkouts.get(code, {})
         purchase = purchases.get(code, {})
         row = {
-            "first_step": first_step.get(code, {}).get("events", 0),
+            "first_step": first_step.get(code, {}).get(first_step_metric, 0),
             "begin_checkout_users": checkout.get("users", 0),
             "begin_checkout_events": checkout.get("events", 0),
             "purchase_users": purchase.get("users", 0),
@@ -232,8 +233,10 @@ def get_coupon_funnel(codes, start_date="30daysAgo", end_date="today"):
     purchases = _purchase_stats_by_code(
         client, property_id, "customEvent:coupon", codes, start_date, end_date,
     )
+    # 優惠碼使用改看人數：推廣連結進站時結帳頁會自動套用優惠碼，同一個人進出結帳頁好幾次
+    # 次數會被灌高；後面的「開始結帳」「完成購買」本來就看人數，第一步也看人數才對得起來
     funnel = _rename_first_step(
-        _build_funnel(codes, uses, checkouts, purchases), "promotion_uses"
+        _build_funnel(codes, uses, checkouts, purchases, first_step_metric="users"), "promotion_uses"
     )
 
     # 連結漏斗獨立查詢：link_ref 是後來才加的自訂維度，GA4 後台還沒註冊時
@@ -261,6 +264,33 @@ def get_coupon_funnel(codes, start_date="30daysAgo", end_date="today"):
     return funnel
 
 
+# 平台後台、廠商後台（含兩個登入頁）和給廠商工程師看的 ERP 文件不是消費者流量，網站流量要排除。
+# 前端只在消費者／KOC 頁面送 page_view（見 frontend/src/App.jsx），但 GA4 的「加強型評估」沒關時
+# 會自動記錄所有頁面，舊資料也已經混在裡面，所以查詢時一律再過濾一次。
+BACKOFFICE_PATH_PREFIXES = ("/admin", "/vendor", "/developers")
+
+
+def _exclude_backoffice_pages():
+    return FilterExpression(
+        not_expression=FilterExpression(
+            or_group=FilterExpressionList(
+                expressions=[
+                    FilterExpression(
+                        filter=Filter(
+                            field_name="pagePath",
+                            string_filter=Filter.StringFilter(
+                                value=prefix,
+                                match_type=Filter.StringFilter.MatchType.BEGINS_WITH,
+                            ),
+                        )
+                    )
+                    for prefix in BACKOFFICE_PATH_PREFIXES
+                ]
+            )
+        )
+    )
+
+
 def get_site_traffic(start_date, end_date):
     """
     全站流量（平台總覽的趨勢圖用）。start_date / end_date 是 datetime.date。
@@ -269,6 +299,7 @@ def get_site_traffic(start_date, end_date):
       "daily": [{"date": "YYYY-MM-DD", "page_views": 瀏覽量, "visitors": 訪客數}, ...],
       "totals": {"page_views": 期間總瀏覽量, "visitors": 期間不重複訪客數}
     }
+    只算消費者看得到的頁面（排除 BACKOFFICE_PATH_PREFIXES）；訪客數是有看過這些頁面的人。
     GA4 不會回傳沒有資料的日期，這裡補 0，讓折線圖的日期是連續的。
     """
     client = _get_client()
@@ -283,6 +314,7 @@ def get_site_traffic(start_date, end_date):
         dimensions=[Dimension(name="date")],
         metrics=metrics,
         date_ranges=[date_range],
+        dimension_filter=_exclude_backoffice_pages(),
     ))
     by_date = {}
     for row in daily_response.rows:
@@ -305,6 +337,7 @@ def get_site_traffic(start_date, end_date):
         property=f"properties/{property_id}",
         metrics=metrics,
         date_ranges=[date_range],
+        dimension_filter=_exclude_backoffice_pages(),
     ))
     total_row = total_response.rows[0] if total_response.rows else None
     totals = {

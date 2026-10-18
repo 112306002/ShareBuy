@@ -2463,6 +2463,22 @@ class SupportMessage(models.Model):
     is_read = models.BooleanField(default=False, db_column='is_read')
     created_at = models.DateTimeField(auto_now_add=True)
 
+    # 問題主題（選填）：這則訊息在問哪個任務／活動／訂單，客服端可以點開看詳細資料。
+    # KOC 對任務有疑問改找客服（不再有廠商-KOC 任務聊天室），廠商可以選任務或活動，消費者可以選訂單。
+    # 一則訊息只會有一種主題；sender 是客服的訊息不帶主題（延續前面的對話）。
+    TOPIC_TYPE_CHOICES = [
+        ('mission', '任務'),
+        ('campaign', '活動'),
+        ('order', '訂單'),
+    ]
+    topic_type = models.CharField(max_length=10, choices=TOPIC_TYPE_CHOICES, blank=True, null=True, db_column='topic_type')
+    kocmission = models.ForeignKey('KOCMissionNew', on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='support_messages', db_column='kocmission_id')
+    campaign = models.ForeignKey('Campaigns', on_delete=models.SET_NULL, null=True, blank=True,
+                                 related_name='support_messages', db_column='campaign_id')
+    order = models.ForeignKey('Order', on_delete=models.SET_NULL, null=True, blank=True,
+                              related_name='support_messages', db_column='order_id')
+
     class Meta:
         db_table = 'SupportMessage'
         ordering = ['created_at']
