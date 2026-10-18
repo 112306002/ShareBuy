@@ -111,7 +111,7 @@ export default function ErpApiKeys({ vendorId }) {
             <button
               type="button"
               onClick={() => copy(newKey)}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-ink px-4 py-2.5 text-xs font-bold text-white"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand hover:bg-brand-dark px-4 py-2.5 text-xs font-bold text-white transition-colors"
             >
               <Copy size={14} /> 複製
             </button>
@@ -186,7 +186,7 @@ export default function ErpApiKeys({ vendorId }) {
             <button
               type="button"
               onClick={() => copy(ordersUrl)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-ink px-3 py-1.5 text-[11px] font-bold text-white hover:bg-ink/85"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-brand px-3 py-1.5 text-[11px] font-bold text-white hover:bg-brand-dark"
             >
               <Copy size={12} /> 複製
             </button>

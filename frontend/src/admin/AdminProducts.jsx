@@ -165,7 +165,7 @@ function VendorPicker({ vendors, loading, value, onChange }) {
 // 商品卡片／列表上的收貨成本價；沒設定時提醒上架人員補上
 function CostTag({ costPrice }) {
   if (costPrice === null || costPrice === undefined) {
-    return <div className="mt-1 text-[10px] font-bold text-[#C8522A] whitespace-nowrap">未設定成本價</div>
+    return <div className="mt-1 text-[10px] font-bold text-brand whitespace-nowrap">未設定成本價</div>
   }
   return <div className="mt-1 text-[10px] font-bold text-muted whitespace-nowrap">成本 {formatCurrency(costPrice)}</div>
 }

@@ -30,7 +30,7 @@ const PAYMENT_STYLES = {
   paid: 'bg-green-50 text-green-700',
   completed: 'bg-green-50 text-green-700',
   failed: 'bg-red-50 text-red-600',
-  refund_pending: 'bg-[#FDF0ED] text-[#C8522A]',
+  refund_pending: 'bg-brand-soft text-brand',
   refunded: 'bg-mist text-muted',
 }
 
@@ -92,7 +92,7 @@ function OrderCard({ order }) {
                 {order.order_status_label}
               </Badge>
             )}
-            {openReturn && <Badge className="bg-[#FDF0ED] text-[#C8522A]">退貨：{openReturn.status_label}</Badge>}
+            {openReturn && <Badge className="bg-brand-soft text-brand">退貨：{openReturn.status_label}</Badge>}
             {order.invoice_status === 'failed' && <Badge className="bg-red-50 text-red-600">發票開立失敗</Badge>}
           </div>
           <div className="text-xs text-muted truncate">
@@ -260,7 +260,7 @@ export default function AdminOrders() {
             className="w-full bg-white border border-edge rounded-full pl-10 pr-4 py-2.5 text-sm outline-none focus:border-brand focus:ring-4 focus:ring-brand/10"
           />
         </div>
-        <button type="submit" className="px-5 py-2.5 rounded-full bg-ink text-white text-xs font-bold whitespace-nowrap">搜尋</button>
+        <button type="submit" className="px-5 py-2.5 rounded-full bg-brand hover:bg-brand-dark text-white text-xs font-bold whitespace-nowrap transition-colors">搜尋</button>
         {query && (
           <button
             type="button"
@@ -280,7 +280,7 @@ export default function AdminOrders() {
             onClick={() => { setTab(item.key); setPage(1) }}
             className={cn(
               'px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors',
-              tab === item.key ? 'bg-ink text-white' : 'bg-white border border-edge text-muted hover:text-ink'
+              tab === item.key ? 'bg-brand text-white' : 'bg-white border border-edge text-muted hover:text-ink'
             )}
           >
             {item.label}
