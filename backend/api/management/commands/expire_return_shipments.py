@@ -20,16 +20,16 @@ approved，沒有進入 returning 之後的階段）的退貨申請，自動取�
     python manage.py expire_return_shipments             # 正式執行
     python manage.py expire_return_shipments --dry-run    # 只列出符合條件的筆數，不實際取消
 
-建議搭配 Render Cron Jobs（或其他排程工具）每天執行一次。
+建議搭配 Render Cron Jobs（或其他排程工具）每小時執行一次。沒有設排程時，
+廠商退貨頁、平台退貨頁、客服工作台、消費者退貨列表被打開時也會順便處理
+（platform_returns.maybe_run_return_deadlines，每 10 分鐘最多一次、每次最多 20 筆）。
 """
 
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from api.models import ReturnRequest
-from api.platform_returns import (
-    ReturnFlowError, auto_accept_overdue_inspection, cancel_return, refresh_return_logistics_status,
-)
+from api.platform_returns import run_return_deadlines
 
 
 class Command(BaseCommand):
@@ -72,27 +72,10 @@ class Command(BaseCommand):
                 )
             return
 
-        cancelled_count = 0
-        shipped_count = 0
-        for return_request in list(overdue):
-            return_id = return_request.return_id
-            if refresh_return_logistics_status(return_request) == "shipped":
-                shipped_count += 1
-                self.stdout.write(f"  return_id={return_id} 綠界查詢已寄出，改成商品退回中、不取消")
-                continue
-            try:
-                cancel_return(return_id, cancelled_by="system", reason="超過 7 天寄件期限未寄出，系統自動取消")
-                cancelled_count += 1
-            except ReturnFlowError as error:
-                # 排程跑的同時剛好收到寄件通知（已變成 returning），就不取消
-                self.stdout.write(f"  略過 return_id={return_id}：{error}")
-
-        accepted_count = sum(
-            1 for return_id in list(inspection_overdue.values_list("return_id", flat=True))
-            if auto_accept_overdue_inspection(return_id)
-        )
+        # 排程不限筆數，一次處理完；跟打開頁面時順便處理的是同一套邏輯
+        counts = run_return_deadlines(limit=None, log=self.stdout.write)
 
         self.stdout.write(self.style.SUCCESS("── 執行結果 ──"))
-        self.stdout.write(f"已自動取消：{cancelled_count} 筆")
-        self.stdout.write(f"查詢後確認已寄出（不取消）：{shipped_count} 筆")
-        self.stdout.write(f"驗收逾期、視為商品正常：{accepted_count} 筆")
+        self.stdout.write(f"已自動取消：{counts['cancelled']} 筆")
+        self.stdout.write(f"查詢後確認已寄出（不取消）：{counts['shipped']} 筆")
+        self.stdout.write(f"驗收逾期、視為商品正常並退款：{counts['refunded']} 筆")

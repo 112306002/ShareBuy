@@ -7,6 +7,7 @@ import {
   getPostalCode,
 } from "../taiwanAddress";
 import { formatApiError, getErrorMessage } from '../errorMessage';
+import { gaItem, trackEvent, trackSelectPromotionOnce } from '../analytics';
 
 function CheckIcon({ className = "" }) {
   return (
@@ -568,14 +569,12 @@ export default function CheckoutPage({
           return;
         }
 
-        // GA4：消費者成功套用 KOC 優惠碼，視為「導流連結點擊/使用」事件
-        if (typeof window.gtag === 'function') {
-          window.gtag('event', 'select_promotion', {
-            promotion_id: data.Promotion_code,
-            promotion_name: data.Campaign_name,
-            creative_slot: auto ? 'koc_promo_link' : 'checkout_coupon_input',
-          });
-        }
+        // GA4：消費者成功套用 KOC 優惠碼，視為「導流連結點擊/使用」事件；
+        // 同一個優惠碼每次造訪只記一次（推廣連結進站會自動套用，每進一次結帳頁就送會灌高）
+        trackSelectPromotionOnce(data.Promotion_code, {
+          promotion_name: data.Campaign_name,
+          creative_slot: auto ? 'koc_promo_link' : 'checkout_coupon_input',
+        });
 
         setAppliedCoupon({
           code: data.Promotion_code,
@@ -811,21 +810,22 @@ export default function CheckoutPage({
         orderData.Order_id ||
         orderData.orderId;
 
-      // GA4：訂單建立成功、即將進入付款流程，視為 begin_checkout
-      if (typeof window.gtag === 'function') {
-        window.gtag('event', 'begin_checkout', {
-          currency: 'TWD',
-          value: grandTotal,
-          coupon: appliedCoupon ? appliedCoupon.code : undefined,
-          link_ref: getKocRef(),
-          items: normalizedCartItems.map((item) => ({
-            item_id: String(item.productId ?? item.Product_id ?? item.product_id ?? item.id),
-            item_name: item.name ?? item.productName ?? '',
-            price: item.price ?? 0,
-            quantity: item.qty ?? item.quantity ?? item.Quantity ?? 1,
-          })),
-        });
-      }
+      // GA4：訂單建立成功、即將進入付款流程，視為 begin_checkout。
+      // value 是商品實付金額（已扣優惠碼、不含運費），運費放 shipping，跟 purchase 同一套算法
+      trackEvent('begin_checkout', {
+        currency: 'TWD',
+        value: itemsTotal,
+        shipping: shippingAmount,
+        coupon: appliedCoupon ? appliedCoupon.code : undefined,
+        link_ref: getKocRef(),
+        items: normalizedCartItems.map((item) => gaItem({
+          id: item.productId ?? item.Product_id ?? item.product_id ?? item.id,
+          name: item.productName ?? item.name ?? '',
+          price: getItemDiscountedSubtotal(item) / (item.qty || 1),
+          quantity: item.qty,
+          variant: item.optionName,
+        })),
+      });
 
       if (method === "card") {
         const paymentRes = await fetch(`${API_BASE_URL}/api/payments/create/`, {

@@ -282,6 +282,16 @@ class EcpayOrderResultViewTests(PaymentsTestCase):
 class PaymentStatusEndpointTests(PaymentsTestCase):
     """GET /api/payments/status/ —— 前端結果頁確認付款成功的唯一依據"""
 
+    def setUp(self):
+        super().setUp()
+        # 查付款狀態／訂單列表時，pending 的交易會順便向綠界對帳（reconcile_if_due）；
+        # 測試不能真的打綠界，預設回「還沒付款」，個別測試要模擬已付款再自己 patch
+        from django.core.cache import cache
+        cache.clear()
+        patcher = patch("payments.services.query_trade_info", return_value={"TradeStatus": "0"})
+        self.mock_query_trade_info = patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_missing_order_id_returns_400(self):
         resp = self.client.get("/api/payments/status/")
         self.assertEqual(resp.status_code, 400)
@@ -581,6 +591,16 @@ class EcpayClientBackViewTests(PaymentsTestCase):
 class ConsumerOrderViewStalePendingTests(PaymentsTestCase):
     """GET /api/consumer/order/view —— 卡住太久的 pending 訂單也該從列表隱藏"""
 
+    def setUp(self):
+        super().setUp()
+        # 查付款狀態／訂單列表時，pending 的交易會順便向綠界對帳（reconcile_if_due）；
+        # 測試不能真的打綠界，預設回「還沒付款」，個別測試要模擬已付款再自己 patch
+        from django.core.cache import cache
+        cache.clear()
+        patcher = patch("payments.services.query_trade_info", return_value={"TradeStatus": "0"})
+        self.mock_query_trade_info = patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_stale_pending_order_is_hidden(self):
         from django.utils import timezone
         from datetime import timedelta
@@ -604,3 +624,38 @@ class ConsumerOrderViewStalePendingTests(PaymentsTestCase):
 
         order_ids = {row["Order_id"] for row in resp.json()}
         self.assertIn(str(order.order_id), order_ids)
+
+
+class LazyReconcileTests(PaymentsTestCase):
+    """沒有排程時，付款結果頁、訂單列表會順便向綠界對帳卡在 pending 的交易"""
+
+    def setUp(self):
+        super().setUp()
+        from django.core.cache import cache
+        cache.clear()
+
+    def _paid_query(self, payment):
+        return {"TradeStatus": "1", "TradeNo": "2026101900000001", "MerchantTradeNo": payment.merchant_trade_no}
+
+    def test_payment_status_reconciles_when_notify_was_missed(self):
+        order = self.make_order(680, [(self.product1, 1, 680)])
+        payment = create_order_payment(order)
+        with patch("payments.services.query_trade_info", return_value=self._paid_query(payment)) as query:
+            resp = self.client.get(f"/api/payments/status/?order_id={order.order_id}")
+            # 同一筆 10 秒內不會再查第二次
+            self.client.get(f"/api/payments/status/?order_id={order.order_id}")
+        self.assertEqual(resp.json()["status"], "paid")
+        self.assertEqual(query.call_count, 1)
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, "paid")
+
+    def test_order_list_reconciles_stale_pending_so_paid_order_is_not_hidden(self):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        order = self.make_order(680, [(self.product1, 1, 680)])
+        payment = create_order_payment(order)
+        PaymentTransaction.objects.filter(pk=payment.pk).update(created_at=timezone.now() - timedelta(minutes=40))
+        with patch("payments.services.query_trade_info", return_value=self._paid_query(payment)):
+            resp = self.client.get(f"/api/consumer/order/view?User_id={self.user.user_id}")
+        self.assertIn(str(order.order_id), {row["Order_id"] for row in resp.json()})

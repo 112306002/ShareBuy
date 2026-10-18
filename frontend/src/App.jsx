@@ -415,7 +415,9 @@ function MainSystem() {
   // 所以每次路由變化時手動送出一次 page_view 事件給 GA4。
   useEffect(() => {
     if (typeof window.gtag === 'function') {
+      // GA4 的 page_view 看 page_location（完整網址）；page_path 是舊版 Universal Analytics 的參數
       window.gtag('event', 'page_view', {
+        page_location: window.location.href,
         page_path: location.pathname + location.search,
         page_title: document.title,
       });
@@ -647,6 +649,8 @@ function MainSystem() {
               const checkoutItem = {
                 productId: item.productId,
                 optionId: item.optionId || null,
+                optionName: item.optionName || '',
+                productName: item.productName || item.name,
                 name: item.name,
                 price,
                 qty,

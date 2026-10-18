@@ -1559,6 +1559,10 @@ def create_order(request):
 def view_order(request):
     # 使用者查看訂單時順便執行一次自動完成同步。
     sync_auto_completed_orders()
+    # 綠界付款通知沒送到、卡在待付款的交易，順便向綠界查一次（每筆 10 分鐘最多一次）；
+    # 不查的話，超過 30 分鐘的 pending 會被當成付款失敗藏起來，付了錢的訂單反而看不到
+    from payments.services import reconcile_user_pending_payments
+    reconcile_user_pending_payments(current_user_id(request))
 
     user_id = request.query_params.get('User_id') or request.query_params.get('user_id')
     guest_id = request.query_params.get('Guest_id', None)
@@ -2354,6 +2358,10 @@ def upload_return_packing_proof(request):
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def get_return_requests(request):
+    # 平台不設排程：有人打開退貨相關頁面時順便處理到期的退貨（節流，見 platform_returns.maybe_run_return_deadlines）
+    from api.platform_returns import maybe_run_return_deadlines
+    maybe_run_return_deadlines()
+
     order_id = request.query_params.get('Order_id')
     user_id = request.query_params.get('User_id')
     guest_id = request.query_params.get('Guest_id')

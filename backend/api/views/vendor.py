@@ -3784,7 +3784,10 @@ def _get_return_request_for_vendor(return_id, vendor_id):
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def vendor_return_getlist(request):
-    from api.platform_returns import can_confirm_after_auto_cancel
+    from api.platform_returns import can_confirm_after_auto_cancel, maybe_run_return_deadlines
+
+    # 平台不設排程：有人打開退貨相關頁面時順便處理到期的退貨（節流，見 platform_returns.maybe_run_return_deadlines）
+    maybe_run_return_deadlines()
 
     vendor_id = request.GET.get("vendor_id")
     status_filter = request.GET.get("status")

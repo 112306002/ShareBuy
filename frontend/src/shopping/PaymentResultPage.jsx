@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { CheckCircle2, XCircle, Loader2, Clock } from "lucide-react";
 import { formatApiError } from '../errorMessage';
+import { gaItem, trackEvent } from '../analytics';
 
 // 綠界 OrderResultURL 只負責把瀏覽器導回這裡、帶上 order_id，不能相信網址上的任何付款結果欄位
 // （OrderResultURL 跟真正決定狀態的 ReturnURL 到達順序沒有保證，且網址參數任何人都能竄改）。
@@ -72,22 +73,24 @@ export default function PaymentResultPage({ onCartCleared }) {
         if (data.status === "paid") {
           setState("paid");
 
-          // GA4：付款確認成功，視為完成購買（purchase）
-          if (typeof window.gtag === 'function') {
-            window.gtag('event', 'purchase', {
-              transaction_id: data.order_id,
-              currency: 'TWD',
-              value: data.total_amount || 0,
-              coupon: data.promotion_code || undefined,
-              link_ref: getKocRef(),
-              items: (data.items || []).map((item) => ({
-                item_id: String(item.product_id),
-                item_name: item.product_name,
-                price: item.price,
-                quantity: item.quantity,
-              })),
-            });
-          }
+          // GA4：付款確認成功，視為完成購買（purchase）。
+          // value 只算商品實付金額（不含運費，運費放 shipping）；同一張訂單重整頁面重送時，
+          // GA4 會依 transaction_id 合併成一筆。
+          trackEvent('purchase', {
+            transaction_id: data.order_id,
+            currency: 'TWD',
+            value: data.items_total ?? Math.max(0, (data.total_amount || 0) - (data.shipping_fee || 0)),
+            shipping: data.shipping_fee || 0,
+            coupon: data.promotion_code || undefined,
+            link_ref: getKocRef(),
+            items: (data.items || []).map((item) => gaItem({
+              id: item.product_id,
+              name: item.product_name,
+              price: item.price,
+              quantity: item.quantity,
+              variant: item.option_name,
+            })),
+          });
           return;
         }
         if (data.status === "failed") {

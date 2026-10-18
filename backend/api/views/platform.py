@@ -969,6 +969,17 @@ def _month_datetime_bounds(period_start, period_end):
     return start_dt, end_dt
 
 
+def _complete_due_orders():
+    """
+    先把送達滿 7 天、該自動完成的訂單完成。訂單完成時才會建立廠商貨款（VendorReceivable）
+    與 KOC 分潤（Earnings），而自動完成平常只在消費者打開「我的訂單」時順便做；
+    月結、KOC 撥款前一定要先做，否則消費者沒回來看過的訂單，貨款與分潤不會算進去。
+    """
+    from api.views.consumer import sync_auto_completed_orders
+
+    sync_auto_completed_orders(force=True)
+
+
 def _sync_monthly_finance_eligibility():
     """
     將已過退貨風險期、無退款／未結退貨的貨款明細同步成 eligible。
@@ -976,6 +987,7 @@ def _sync_monthly_finance_eligibility():
 
     只做資格同步，不建立月結單。
     """
+    _complete_due_orders()
     now = timezone.now()
 
     receivables = (
@@ -2406,6 +2418,10 @@ def _serialize_platform_return(r):
 @permission_classes([AllowAny])
 @admin_role_required(SUPPORT_ADMIN_ROLES)
 def admin_list_returns(request):
+    # 平台不設排程：有人打開退貨相關頁面時順便處理到期的退貨（節流，見 platform_returns.maybe_run_return_deadlines）
+    from api.platform_returns import maybe_run_return_deadlines
+    maybe_run_return_deadlines()
+
     returns = (
         ReturnRequest.objects
         .select_related('order__user', 'order_item__product')
@@ -2501,6 +2517,10 @@ def admin_return_retry_logistics(request):
 @permission_classes([AllowAny])
 @admin_role_required(SUPPORT_ADMIN_ROLES)
 def admin_support_dashboard(request):
+    # 平台不設排程：有人打開退貨相關頁面時順便處理到期的退貨（節流，見 platform_returns.maybe_run_return_deadlines）
+    from api.platform_returns import maybe_run_return_deadlines
+    maybe_run_return_deadlines()
+
     from api.models import SupportMessage
 
     returns = ReturnRequest.objects.all()
@@ -3010,6 +3030,7 @@ def admin_get_payout_signature(request):
 @permission_classes([AllowAny])
 def admin_generate_koc_payouts(request):
     admin_obj = None
+    _complete_due_orders()
 
     if request.data.get('Admin_id'):
         admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='data')
