@@ -727,11 +727,24 @@ class PlatformReturnFlowTest(TestCase):
             vendor_inspection_deadline=timezone.now() - timedelta(minutes=1))
         call_command('expire_return_shipments', stdout=MagicMock())
         return_request.refresh_from_db()
-        self.assertEqual((return_request.status, return_request.received_by, return_request.received_condition),
-                         ('received', 'system', 'ok'))
-        # 進到客服的「待確認退款」，退款仍由客服執行
-        res = admin_support_dashboard(self.factory.get('/', {'Admin_id': self.support.admin_id}))
-        self.assertEqual(res.data['counts']['awaiting_refund'], 1)
+        self.assertEqual((return_request.received_by, return_request.received_condition), ('system', 'ok'))
+        # 直接進行退款：沒開綠界自動退款，停在待人工退款；帳務（扣貨款、手續費）已經做完
+        self.assertEqual((return_request.status, return_request.refund_method), ('refunding', 'manual'))
+        self.assertTrue(VendorPayoutAdjustment.objects.filter(return_request=return_request).exists())
+
+    @override_settings(ECPAY_AUTO_REFUND_ENABLED=True, ECPAY_ENV='production',
+                       ECPAY_MERCHANT_ID='3000000', ECPAY_HASH_KEY='k' * 16, ECPAY_HASH_IV='i' * 16,
+                       ECPAY_RETURN_URL='https://x', ECPAY_ORDER_RESULT_URL='https://x', ECPAY_CLIENT_BACK_URL='https://x')
+    def test_overdue_inspection_refunds_automatically_when_auto_refund_enabled(self):
+        from django.core.management import call_command
+        _order, return_request = self._home_return()
+        self._return_callback('1234567', '3003', '配完')
+        ReturnRequest.objects.filter(pk=return_request.pk).update(
+            vendor_inspection_deadline=timezone.now() - timedelta(minutes=1))
+        with patch('payments.services._doaction', return_value=(True, '成功')):
+            call_command('expire_return_shipments', stdout=MagicMock())
+        return_request.refresh_from_db()
+        self.assertEqual((return_request.status, return_request.refund_method), ('refunded', 'auto'))
 
     def test_cvs_deadline_starts_when_vendor_picks_up(self):
         self._set_return_store()
