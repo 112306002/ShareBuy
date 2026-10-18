@@ -139,8 +139,8 @@ export default function Header({
             </div>
           </HeaderPreview>
 
-          {/* 我的訊息：有未讀顯示數字，滑鼠移上去展開接案聊天／廠商訊息，分別進對應的分頁 */}
-          <HeaderMessages userRole={userRole} active={['messages', 'chat'].includes(activeTab)} unread={messageUnread} />
+          {/* 我的訊息：只有廠商訊息（商品詢問、訂單），有未讀顯示數字；任務問題找客服，客服在個人選單的「客服諮詢」 */}
+          <HeaderMessages active={activeTab === 'messages'} unread={messageUnread} />
         </div>
 
         {/* 購物車：手機版與電腦版都保留；電腦版滑鼠移上去會顯示購物車預覽 */}

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { MessageCircle, Store } from 'lucide-react';
+import { MessageCircle } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 import usePolling from '../usePolling';
 import { ICON_BADGE } from '../badgeStyle';
@@ -49,58 +49,21 @@ function CountBadge({ count, max = 99, className = '' }) {
   );
 }
 
-// 右上角的聊天圖示（電腦版）：有未讀時顯示數字，滑鼠移上去展開下拉選單，
-// 進「我的訊息」的廠商訊息。做法比照旁邊的通知鈴鐺。
+// 右上角的聊天圖示（電腦版）：有未讀時顯示數字，點了直接進「我的訊息」。
+// 我的訊息只剩廠商訊息一種對話，所以不再展開分類選單（任務問題找客服，客服在個人選單的「客服諮詢」）。
 export default function HeaderMessages({ active = false, unread }) {
   const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
-  const items = [
-    { key: 'inquiry', label: '廠商訊息', icon: Store, count: unread.inquiry },
-  ];
-
-  const openTab = (key) => {
-    setOpen(false);
-    navigate(`/messages?tab=${key}`);
-  };
 
   return (
     <div
-      className="relative"
-      onMouseEnter={() => { setOpen(true); unread.refresh?.(); }}
-      onMouseLeave={() => setOpen(false)}
+      className="relative cursor-pointer hover:bg-cream p-2.5 rounded-full transition-colors"
+      onClick={() => navigate('/messages')}
+      onMouseEnter={() => unread.refresh?.()}
+      title="我的訊息"
     >
-      <div
-        className="relative cursor-pointer hover:bg-cream p-2.5 rounded-full transition-colors"
-        onClick={() => {
-          setOpen(false);
-          navigate('/messages');
-        }}
-        title="我的訊息"
-      >
-        <MessageCircle size={22} strokeWidth={2.5} className={active || open ? 'text-ink' : 'text-muted'} />
-        {/* 跟旁邊通知鈴鐺、購物車共用同一個數字圈樣式 */}
-        <CountBadge count={unread.total} className={`${ICON_BADGE} top-0 right-0`} />
-      </div>
-
-      {open && (
-        <div className="absolute right-0 top-full pt-2 w-56 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
-          <div className="bg-white border border-edge rounded-2xl shadow-[0_8px_30px_rgba(26,26,24,0.08)] overflow-hidden py-2">
-            {items.map(({ key, label, icon: Icon, count }) => (
-              <button
-                key={key}
-                onClick={() => openTab(key)}
-                className="w-full flex items-center justify-between gap-3 px-5 py-3 text-sm font-bold text-muted hover:bg-cream hover:text-ink transition-colors text-left"
-              >
-                <span className="flex items-center gap-3">
-                  <Icon size={16} strokeWidth={2.5} />
-                  {label}
-                </span>
-                <CountBadge count={count} className="text-[10px] min-w-[18px] h-[18px] px-1" />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+      <MessageCircle size={22} strokeWidth={2.5} className={active ? 'text-ink' : 'text-muted'} />
+      {/* 跟旁邊通知鈴鐺、購物車共用同一個數字圈樣式 */}
+      <CountBadge count={unread.total} className={`${ICON_BADGE} top-0 right-0`} />
     </div>
   );
 }
