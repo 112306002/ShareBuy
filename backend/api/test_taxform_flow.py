@@ -14,9 +14,12 @@ from django.utils import timezone
 from api.models import (
     Vendor, Admins, Order, OrderItem, Product, User, KOC, Campaigns,
     CampaignProduct, Application, KOCMissionNew, CouponNew, Earnings,
-    KocWallet, RemunerationForm,
+    KocWallet, RemunerationForm, ReturnRequest,
 )
-from api.views.platform import calculate_order_commission, admin_review_tax_form
+from api.views.platform import (
+    calculate_order_commission, admin_review_tax_form,
+    reverse_earning_and_vendor_income_for_return,
+)
 from api.views.koc import get_revenue_total, get_remuneration_forms, get_tax_form_data, submit_tax_form_link
 
 
@@ -243,3 +246,61 @@ class TaxFormFlowDiagnosticTest(TestCase):
         self.assertEqual(res['forms'][0]['form_id'], form_id)
         self.assertEqual(res['forms'][0]['amount'], r1['commission_amount'] + r2['commission_amount'])
         self.assertEqual(res['forms'][0]['status'], 'pending_review')
+
+    def test_return_reduces_amount_on_unapproved_form(self):
+        """退貨收回分潤時，如果這筆分潤已經掛在一張還沒核准的勞報單上，
+        單子的金額要跟著往下調，不能留著退貨前的舊金額。"""
+        order1 = self._make_order(1)
+        r1 = calculate_order_commission(order1)
+
+        res = self._post(submit_tax_form_link, {'User_id': self.koc_user.user_id, 'url': 'https://drive.google.com/fake-link'})
+        form_id = res['form_id']
+
+        return_request = ReturnRequest.objects.create(
+            order=order1, user=self.consumer, reason='other',
+            requested_amount=order1.total_amount, refunded_amount=order1.total_amount, status='refunding',
+        )
+        reversal = reverse_earning_and_vendor_income_for_return(return_request)
+        self.assertTrue(reversal['success'])
+        self.assertEqual(reversal['needs_manual_review'], [])
+
+        form = RemunerationForm.objects.get(form_id=form_id)
+        self.assertEqual(form.amount, 0)
+        self.assertEqual(form.status, 'pending_review')
+
+        earning = Earnings.objects.get(order=order1)
+        self.assertEqual(earning.status, 'cancelled')
+
+    def test_return_after_approval_flags_for_manual_review(self):
+        """分潤已經掛在一張核准過的勞報單上才發生退貨：那張單是 KOC 已經簽名送出的
+        正式文件，金額不能默默被改掉，要留著原金額、改成列入人工覆核。"""
+        order1 = self._make_order(1)
+        r1 = calculate_order_commission(order1)
+
+        res = self._post(submit_tax_form_link, {'User_id': self.koc_user.user_id, 'url': 'https://drive.google.com/fake-link'})
+        form_id = res['form_id']
+        res = self._post(admin_review_tax_form, {'form_id': form_id, 'admin_id': self.admin.admin_id, 'action': 'approve'})
+        self.assertTrue(res['success'])
+
+        return_request = ReturnRequest.objects.create(
+            order=order1, user=self.consumer, reason='other',
+            requested_amount=order1.total_amount, refunded_amount=order1.total_amount, status='refunding',
+        )
+        reversal = reverse_earning_and_vendor_income_for_return(return_request)
+        self.assertTrue(reversal['success'])
+
+        # 金額維持原狀，不默默改掉已核准單上的數字
+        form = RemunerationForm.objects.get(form_id=form_id)
+        self.assertEqual(form.amount, r1['commission_amount'])
+        self.assertEqual(form.status, 'approved')
+
+        # 改成列入人工覆核，讓財務知道這張已核准的單金額跟錢包現況對不起來了
+        self.assertEqual(len(reversal['needs_manual_review']), 1)
+        self.assertEqual(reversal['needs_manual_review'][0]['remuneration_form_id'], form_id)
+
+        # 錢包這邊是對的：不會讓 KOC 多領到已經退貨的那筆錢
+        wallet = KocWallet.objects.get(koc=self.koc)
+        self.assertEqual(wallet.balance_available, 0)
+
+        earning = Earnings.objects.get(order=order1)
+        self.assertEqual(earning.status, 'cancelled')
