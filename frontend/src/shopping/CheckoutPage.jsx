@@ -970,7 +970,7 @@ export default function CheckoutPage({
                 <div className="flex items-center justify-between py-2 md:py-2.5">
 
                   <span>
-                    優惠碼折扣
+                    優惠碼已折抵（已反映於商品金額）
                   </span>
 
                   <span

@@ -907,9 +907,15 @@ def get_mission_list(request):
 
 
 def _get_undeclared_amount(koc):
-    """這個 KOC 目前有多少分潤還沒被納入任何一張勞務報酬單。"""
+    """
+    這個 KOC 目前有多少分潤還沒被納入任何一張勞務報酬單。
+    只算 withdrawable（已經計入 KocWallet.balance_available）的分潤——pending 是改制前
+    的舊資料殘留，現在的分潤建立時一律直接是 withdrawable，不會再有新的 pending。
+    不過濾的話，舊的 pending 分潤會被算進申報金額，但它根本沒進可提領餘額，審核通過後
+    用 balance_available 反推確定撥款金額時就會對不起來（申報的比實際能撥款的多）。
+    """
     return Earnings.objects.filter(
-        user=koc.user, remuneration_form__isnull=True
+        user=koc.user, remuneration_form__isnull=True, status='withdrawable'
     ).aggregate(total=Sum('amount'))['total'] or 0
 
 
@@ -1048,7 +1054,7 @@ def submit_tax_form_link(request):
             previous_amount = form.amount
 
             newly_undeclared = Earnings.objects.select_for_update().filter(
-                user=koc.user, remuneration_form__isnull=True
+                user=koc.user, remuneration_form__isnull=True, status='withdrawable'
             )
             additional = newly_undeclared.aggregate(total=Sum('amount'))['total'] or 0
 
@@ -1072,7 +1078,7 @@ def submit_tax_form_link(request):
             # 用 select_for_update 鎖住還沒申報過的分潤，避免跟同一時間另一次
             # 申報請求重複計入同一筆分潤
             undeclared_earnings = Earnings.objects.select_for_update().filter(
-                user=koc.user, remuneration_form__isnull=True
+                user=koc.user, remuneration_form__isnull=True, status='withdrawable'
             )
             total = undeclared_earnings.aggregate(total=Sum('amount'))['total'] or 0
 

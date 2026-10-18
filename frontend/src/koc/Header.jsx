@@ -211,7 +211,7 @@ export default function Header({
                           {n.body && (
                             <div className="text-[11px] text-muted mt-0.5 line-clamp-2">{n.body}</div>
                           )}
-                          <div className="text-[10px] text-[#B8B4AC] mt-1">{formatNotifTime(n.created_at)}</div>
+                          <div className="text-[10px] text-muted/70 mt-1">{formatNotifTime(n.created_at)}</div>
                         </div>
                       </button>
                     ))

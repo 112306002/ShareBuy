@@ -36,7 +36,7 @@ function SignaturePad({ onChange }) {
     ctx.lineWidth = 2.2
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
-    ctx.strokeStyle = '#1A1A18'
+    ctx.strokeStyle = '#1F1D2B'
     inkRef.current = false
   }, [])
 

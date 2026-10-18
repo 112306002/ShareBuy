@@ -39,8 +39,8 @@ const TABS = [
 const STATUS_STYLES = {
   approved: 'bg-brand-soft text-brand',
   returning: 'bg-brand-soft text-brand',
-  received: 'bg-[#F5F0E8] text-[#8A6734]',
-  refunding: 'bg-[#FDF0ED] text-[#C8522A]',
+  received: 'bg-gold-soft text-gold-ink',
+  refunding: 'bg-brand-soft text-brand',
   refunded: 'bg-green-50 text-green-700',
   rejected: 'bg-red-50 text-red-600',
 }
@@ -329,7 +329,7 @@ export default function AdminReturns() {
             onClick={() => setTab(item.key)}
             className={cn(
               'px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors',
-              tab === item.key ? 'bg-ink text-white' : 'bg-white border border-edge text-muted hover:text-ink'
+              tab === item.key ? 'bg-brand text-white' : 'bg-white border border-edge text-muted hover:text-ink'
             )}
           >
             {item.label}

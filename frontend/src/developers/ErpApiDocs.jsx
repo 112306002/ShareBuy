@@ -328,7 +328,7 @@ export default function ErpApiDocs() {
               key={section.id}
               href={`#${section.id}`}
               className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-bold transition-colors ${
-                active === section.id ? 'bg-ink text-white' : 'bg-white border border-edge text-muted'
+                active === section.id ? 'bg-brand text-white' : 'bg-white border border-edge text-muted'
               }`}
             >
               {section.label}

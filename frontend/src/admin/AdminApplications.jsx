@@ -221,7 +221,7 @@ export default function AdminApplications() {
                   className={cn(
                     'px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors',
                     statusFilter === filter.key
-                      ? 'bg-ink text-white'
+                      ? 'bg-brand text-white'
                       : 'bg-white border border-edge text-muted hover:text-ink'
                   )}
                 >
