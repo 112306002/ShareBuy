@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Headset, Loader2, Send, Store, User, ArrowLeft } from 'lucide-react';
+import { Headset, Loader2, Send, Store, Tag, User, ArrowLeft } from 'lucide-react';
 
 import {
   getAdminSupportRooms,
@@ -9,6 +9,8 @@ import {
 } from '../api/platform';
 import { getErrorMessage } from '../errorMessage';
 import usePolling, { CHAT_POLL_INTERVAL_MS, hasNewMessages } from '../usePolling';
+import { TopicSeparator, withTopicSeparators } from '../supportTopics';
+import SupportTopicPanel from './SupportTopicPanel';
 
 function formatTime(value) {
   if (!value) return '';
@@ -35,11 +37,14 @@ export default function AdminSupport() {
 
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  // 右側的問題主題資料面板：客服點對話裡的主題分隔線（任務／活動／訂單）時打開
+  const [openTopic, setOpenTopic] = useState(null);
 
   useEffect(() => {
     loadRooms(participantType);
     setSelectedRoom(null);
     setMessages([]);
+    setOpenTopic(null);
   }, [participantType]);
 
   // 背景輪詢比對新舊訊息時要讀最新的 state
@@ -101,6 +106,7 @@ export default function AdminSupport() {
   async function openRoom(room) {
     setSelectedRoom(room);
     setMessageError('');
+    setOpenTopic(null);
 
     try {
       setMessagesLoading(true);
@@ -180,7 +186,9 @@ export default function AdminSupport() {
       
       <div className="mb-4 md:mb-6 shrink-0">
         <h2 className="text-2xl md:text-3xl font-display font-black text-ink">客服聊天室</h2>
-        <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">即時回覆廠商、消費者與 KOC 的問題及需求。</p>
+        <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">
+          即時回覆廠商、消費者與 KOC 的問題及需求。對方標記的任務、活動或訂單會顯示在對話中，點一下可以看詳細資料。
+        </p>
       </div>
 
       <div className="flex gap-4 md:gap-6 h-[75vh] md:h-[70vh]">
@@ -248,6 +256,12 @@ export default function AdminSupport() {
                       </span>
                     )}
                   </div>
+                  {room.latest_topic && (
+                    <div className="mb-1 inline-flex max-w-full items-center gap-1 rounded-md bg-brand-soft px-1.5 py-0.5 text-[10px] font-bold text-brand">
+                      <Tag size={10} className="shrink-0" />
+                      <span className="truncate">{room.latest_topic.label}</span>
+                    </div>
+                  )}
                   <div className="text-[11px] sm:text-xs text-muted truncate">
                     {room.last_message || '尚無訊息'}
                   </div>
@@ -302,7 +316,11 @@ export default function AdminSupport() {
                     <Loader2 size={24} className="animate-spin text-brand" />
                   </div>
                 ) : messages.length > 0 ? (
-                  messages.map((message) => {
+                  withTopicSeparators(messages).map((row) => {
+                    if (row.kind === 'topic') {
+                      return <TopicSeparator key={row.key} topic={row.topic} onClick={() => setOpenTopic(row.topic)} />;
+                    }
+                    const { message } = row;
                     const isMine = message.sender_role === 'admin';
 
                     return (
@@ -355,6 +373,13 @@ export default function AdminSupport() {
             </>
           )}
         </div>
+
+        {/* 問題主題資料：電腦版在右側，手機版蓋在聊天面板上 */}
+        {selectedRoom && openTopic && (
+          <div className="fixed inset-0 z-40 bg-white md:static md:z-auto md:w-80 md:shrink-0 md:rounded-[2rem] md:border md:border-edge md:shadow-sm overflow-hidden">
+            <SupportTopicPanel roomId={selectedRoom.room_id} topic={openTopic} onClose={() => setOpenTopic(null)} />
+          </div>
+        )}
       </div>
     </div>
   );

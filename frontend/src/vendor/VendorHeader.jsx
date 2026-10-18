@@ -21,9 +21,10 @@ const NOTIFICATION_PATH_MAP = {
 // 聊天訊息通知：直接打開統一聊天室裡對應的對話
 const CHAT_NOTIFICATION_PATH = {
   // 舊的訂單訊息通知：訂單訊息已併入「顧客訊息」，直接開那個分頁
-  vendor_order_chat: () => '/vendor/chat?tab=inquiry',
-  vendor_inquiry: id => `/vendor/chat?tab=inquiry&room=${encodeURIComponent(id)}`,
-  vendor_koc_chat: id => `/vendor/chat?room=${encodeURIComponent(id)}`,
+  vendor_order_chat: () => '/vendor/chat',
+  vendor_inquiry: id => `/vendor/chat?room=${encodeURIComponent(id)}`,
+  // 舊的 KOC 任務聊天通知：任務聊天已停用，點了改開客服聊天
+  vendor_koc_chat: () => '/vendor/support',
 };
 
 const notificationPath = (n) =>

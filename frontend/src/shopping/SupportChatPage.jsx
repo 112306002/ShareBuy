@@ -1,6 +1,8 @@
 import { API_BASE_URL } from '../config';
 import React, { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Headset, Loader2, Send } from 'lucide-react';
+import { TopicPicker, TopicSeparator, topicFromSearch, topicPayload, withTopicSeparators } from '../supportTopics';
 import { getErrorMessage } from '../errorMessage';
 import usePolling, { CHAT_POLL_INTERVAL_MS, hasNewMessages } from '../usePolling';
 
@@ -28,11 +30,29 @@ export default function SupportChatPage({ onBack }) {
 
   const bottomRef = useRef(null);
   const userId = localStorage.getItem('userId');
+  // 問題主題：從任務頁、訂單頁點「詢問客服」會帶進來（?topic_type=&topic_id=），也可以自己選或拿掉
+  const [searchParams] = useSearchParams();
+  const [topic, setTopic] = useState(() => topicFromSearch(searchParams));
+  const [topicGroups, setTopicGroups] = useState(null);
 
   useEffect(() => {
     loadMessages();
+    loadTopics();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function loadTopics() {
+    if (!userId) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/user/support/topics?user_id=${userId}`);
+      const data = await res.json();
+      if (res.ok && data.success !== false) {
+        setTopicGroups({ missions: data.missions || [], orders: data.orders || [] });
+      }
+    } catch {
+      // 主題清單載不到不影響聊天，只是不能選主題
+    }
+  }
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -90,7 +110,7 @@ export default function SupportChatPage({ onBack }) {
       const res = await fetch(`${API_BASE_URL}/api/user/support/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId, content }),
+        body: JSON.stringify({ user_id: userId, content, ...topicPayload(topic) }),
       });
       const data = await res.json();
 
@@ -141,7 +161,9 @@ export default function SupportChatPage({ onBack }) {
               <div className="text-xs md:text-sm font-bold text-muted mt-3">訊息載入中...</div>
             </div>
           ) : messages.length > 0 ? (
-            messages.map((message) => {
+            withTopicSeparators(messages).map((row) => {
+              if (row.kind === 'topic') return <TopicSeparator key={row.key} topic={row.topic} />;
+              const { message } = row;
               const isMine = message.sender_role === 'user';
 
               return (
@@ -174,7 +196,7 @@ export default function SupportChatPage({ onBack }) {
             <div className="flex flex-col items-center justify-center h-full py-10 md:py-20 text-muted">
               <Headset size={36} className="mb-3 text-edge" />
               <p className="text-sm font-bold text-ink">尚無對話紀錄</p>
-              <p className="text-xs mt-1.5 font-medium">有任何問題都可以在這裡詢問客服</p>
+              <p className="text-xs mt-1.5 font-medium">有任何問題都可以在這裡詢問客服，問任務或訂單時可以先在下方選主題</p>
             </div>
           )}
 
@@ -187,6 +209,8 @@ export default function SupportChatPage({ onBack }) {
           {sendError && (
             <div className="mb-2.5 md:mb-3 text-[11px] md:text-xs font-bold text-brand px-1">{sendError}</div>
           )}
+
+          <TopicPicker groups={topicGroups} value={topic} onChange={setTopic} />
 
           <div className="flex items-end gap-2 md:gap-3">
             <textarea

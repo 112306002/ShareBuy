@@ -162,11 +162,11 @@ urlpatterns = [
     path('koc/application/getAvailableList', views.get_available_campaign_list, name='get_available_campaign_list'),
 
     # koc - 聊天室
-    path('koc/chat/getOrCreateRoom', views.get_or_create_chat_room, name='koc-chat-get-or-create-room'),
-    path('koc/chat/getHistory', views.get_chat_history, name='koc-chat-get-history'),
-    path('koc/chat/sendMessage', views.send_chat_message, name='koc-chat-send-message'),
-    path('koc/chatroom/getlist', views.koc_chatroom_getlist, name='koc-chatroom-getlist'),
-    path('koc/chatroom/markRead', views.koc_chatroom_mark_read, name='koc-chatroom-mark-read'),
+    path('koc/chat/getOrCreateRoom', support.mission_chat_gone, name='koc-chat-get-or-create-room'),
+    path('koc/chat/getHistory', support.mission_chat_gone, name='koc-chat-get-history'),
+    path('koc/chat/sendMessage', support.mission_chat_gone, name='koc-chat-send-message'),
+    path('koc/chatroom/getlist', support.mission_chat_gone, name='koc-chatroom-getlist'),
+    path('koc/chatroom/markRead', support.mission_chat_gone, name='koc-chatroom-mark-read'),
 
     # platform/038
     path('platform/koc/approve', koc_approve, name='platform-koc-approve'),
@@ -335,11 +335,11 @@ urlpatterns = [
     path('vendor/finance/requestPayout', vendor.vendor_request_payout, name='vendor-finance-request-payout-legacy'),
 
     # Vendor 聊天室 API
-    path('vendor/chatroom/create', vendor.vendor_chatroom_create, name='vendor_chatroom_create'),
-    path('vendor/chatroom/getlist', vendor.vendor_chatroom_getlist, name='vendor_chatroom_getlist'),
-    path('vendor/chatroom/getMessages', vendor.vendor_chatroom_get_messages, name='vendor_chatroom_get_messages'),
-    path('vendor/chatroom/sendMessage', vendor.vendor_chatroom_send_message, name='vendor_chatroom_send_message'),
-    path('vendor/chatroom/markRead', vendor.vendor_chatroom_mark_read, name='vendor_chatroom_mark_read'),
+    path('vendor/chatroom/create', support.mission_chat_gone, name='vendor_chatroom_create'),
+    path('vendor/chatroom/getlist', support.mission_chat_gone, name='vendor_chatroom_getlist'),
+    path('vendor/chatroom/getMessages', support.mission_chat_gone, name='vendor_chatroom_get_messages'),
+    path('vendor/chatroom/sendMessage', support.mission_chat_gone, name='vendor_chatroom_send_message'),
+    path('vendor/chatroom/markRead', support.mission_chat_gone, name='vendor_chatroom_mark_read'),
 
     # Vendor 分析 API
     path('vendor/analytics/overview', vendor.vendor_analytics_overview, name='vendor-analytics-overview'),
@@ -350,18 +350,21 @@ urlpatterns = [
     path('vendor/support/getMessages', support.vendor_support_get_messages, name='vendor-support-get-messages'),
     path('vendor/support/sendMessage', support.vendor_support_send_message, name='vendor-support-send-message'),
     path('vendor/support/unreadCount', support.vendor_support_unread_count, name='vendor-support-unread-count'),
+    path('vendor/support/topics', support.vendor_support_topics, name='vendor-support-topics'),
 
     # 消費者 / KOC 客服聊天室 API（共用同一組 User 帳號）
     path('user/support/getOrCreateRoom', support.user_support_get_or_create_room, name='user-support-get-or-create-room'),
     path('user/support/getMessages', support.user_support_get_messages, name='user-support-get-messages'),
     path('user/support/sendMessage', support.user_support_send_message, name='user-support-send-message'),
     path('user/support/unreadCount', support.user_support_unread_count, name='user-support-unread-count'),
+    path('user/support/topics', support.user_support_topics, name='user-support-topics'),
 
     # 平台客服聊天室 API
     path('platform/support/getRooms', support.admin_support_get_rooms, name='admin-support-get-rooms'),
     path('platform/support/getMessages', support.admin_support_get_messages, name='admin-support-get-messages'),
     path('platform/support/sendMessage', support.admin_support_send_message, name='admin-support-send-message'),
     path('platform/support/markRead', support.admin_support_mark_read, name='admin-support-mark-read'),
+    path('platform/support/topicContext', support.admin_support_topic_context, name='admin-support-topic-context'),
 
     # 站內通知
     path('notifications/list', notification_views.list_notifications, name='notifications-list'),

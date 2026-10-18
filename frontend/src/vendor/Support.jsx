@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Headset, Loader2, Send } from 'lucide-react'
 
-import { getVendorSupportMessages, sendVendorSupportMessage } from '../api/vendor'
+import { getVendorSupportMessages, getVendorSupportTopics, sendVendorSupportMessage } from '../api/vendor'
+import { TopicPicker, TopicSeparator, topicFromSearch, topicPayload, withTopicSeparators } from '../supportTopics'
 import { cn } from './lib/utils'
 import { getErrorMessage } from '../errorMessage'
 import usePolling, { CHAT_POLL_INTERVAL_MS, hasNewMessages } from '../usePolling'
@@ -26,11 +28,30 @@ export default function Support() {
 
   const bottomRef = useRef(null)
   const vendorId = localStorage.getItem('vendor_id')
+  // 問題主題：任務、活動或訂單（也可以從網址 ?topic_type=&topic_id= 帶進來）
+  const [searchParams] = useSearchParams()
+  const [topic, setTopic] = useState(() => topicFromSearch(searchParams))
+  const [topicGroups, setTopicGroups] = useState(null)
 
   useEffect(() => {
     loadMessages()
+    loadTopics()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  async function loadTopics() {
+    if (!vendorId) return
+    try {
+      const response = await getVendorSupportTopics(vendorId)
+      setTopicGroups({
+        campaigns: response.data?.campaigns || [],
+        missions: response.data?.missions || [],
+        orders: response.data?.orders || [],
+      })
+    } catch {
+      // 主題清單載不到不影響聊天，只是不能選主題
+    }
+  }
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -87,6 +108,7 @@ export default function Support() {
       const response = await sendVendorSupportMessage({
         vendor_id: vendorId,
         content,
+        ...topicPayload(topic),
       })
 
       if (response.data?.success === false) {
@@ -129,7 +151,9 @@ export default function Support() {
               <div className="text-[11px] sm:text-xs font-bold text-muted mt-3">訊息載入中...</div>
             </div>
           ) : messages.length > 0 ? (
-            messages.map(message => {
+            withTopicSeparators(messages).map(row => {
+              if (row.kind === 'topic') return <TopicSeparator key={row.key} topic={row.topic} />
+              const { message } = row
               const isMine = message.sender_role === 'vendor'
 
               return (
@@ -162,7 +186,7 @@ export default function Support() {
             <div className="flex flex-col items-center justify-center h-full py-20 text-muted">
               <Headset size={28} className="mb-2 sm:mb-3 text-edge" />
               <p className="text-[13px] sm:text-sm font-bold">尚無對話紀錄</p>
-              <p className="text-[11px] sm:text-xs mt-1 sm:mt-2">有任何問題都可以在這裡詢問客服</p>
+              <p className="text-[11px] sm:text-xs mt-1 sm:mt-2">有任何問題都可以在這裡詢問客服，問活動、KOC 任務或訂單時可以先在下方選主題</p>
             </div>
           )}
 
@@ -173,6 +197,8 @@ export default function Support() {
           {sendError && (
             <div className="mb-2 sm:mb-3 text-[11px] sm:text-xs font-bold text-brand">{sendError}</div>
           )}
+
+          <TopicPicker groups={topicGroups} value={topic} onChange={setTopic} />
 
           <div className="flex items-end sm:items-center gap-2 sm:gap-3">
             <textarea

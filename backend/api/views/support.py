@@ -4,10 +4,18 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from api.models import SupportChatRoom, SupportMessage, Vendor, User
+from api.support_topics import (
+    SupportTopicError, list_user_topics, list_vendor_topics, resolve_message_topic, serialize_message_topic,
+    topic_context,
+)
 from api.views.platform import SUPPORT_ADMIN_ROLES, admin_role_required
 
+# 訊息上的主題（任務／活動／訂單）要一起查出來，顯示名稱才不會每則訊息各查一次
+TOPIC_RELATED = ("kocmission__application__campaign", "kocmission__koc__user", "kocmission__application__koc__user",
+                 "campaign", "order")
 
-def _serialize_message(message):
+
+def _serialize_message(message, participant_type="user"):
     return {
         "message_id": message.message_id,
         "room_id": message.room_id,
@@ -16,7 +24,28 @@ def _serialize_message(message):
         "content": message.content,
         "is_read": message.is_read,
         "created_at": message.created_at,
+        # 問題主題（見 api/support_topics.py）：{type, id, label} 或 null
+        "topic": serialize_message_topic(message, participant_type),
     }
+
+
+def _room_messages(room):
+    return [
+        _serialize_message(m, room.participant_type)
+        for m in room.messages.select_related(*TOPIC_RELATED).all()
+    ]
+
+
+def _create_participant_message(room, sender_role, sender_id, content, data):
+    """廠商／消費者送訊息：可以帶 topic_type + topic_id 標記在問哪個任務／活動／訂單。"""
+    try:
+        topic_fields = resolve_message_topic(room.participant_type, room.participant_id, data)
+    except SupportTopicError as error:
+        return None, Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+    message = SupportMessage.objects.create(
+        room=room, sender_role=sender_role, sender_id=sender_id, content=content, **topic_fields,
+    )
+    return message, None
 
 
 def _participant_display_name(participant_type, participant_id):
@@ -95,7 +124,7 @@ def vendor_support_get_messages(request):
 
     room.messages.filter(sender_role="admin", is_read=False).update(is_read=True)
 
-    messages = [_serialize_message(m) for m in room.messages.all()]
+    messages = _room_messages(room)
 
     return Response({
         "success": True,
@@ -132,17 +161,14 @@ def vendor_support_send_message(request):
         participant_id=str(vendor_id),
     )
 
-    message = SupportMessage.objects.create(
-        room=room,
-        sender_role="vendor",
-        sender_id=str(vendor_id),
-        content=content,
-    )
+    message, err = _create_participant_message(room, "vendor", str(vendor_id), content, request.data)
+    if err:
+        return err
 
     return Response({
         "success": True,
         "err": "",
-        "message": _serialize_message(message),
+        "message": _serialize_message(message, room.participant_type),
     }, status=status.HTTP_201_CREATED)
 
 
@@ -232,7 +258,7 @@ def user_support_get_messages(request):
 
     room.messages.filter(sender_role="admin", is_read=False).update(is_read=True)
 
-    messages = [_serialize_message(m) for m in room.messages.all()]
+    messages = _room_messages(room)
 
     return Response({
         "success": True,
@@ -269,17 +295,14 @@ def user_support_send_message(request):
         participant_id=str(user_id),
     )
 
-    message = SupportMessage.objects.create(
-        room=room,
-        sender_role="user",
-        sender_id=str(user_id),
-        content=content,
-    )
+    message, err = _create_participant_message(room, "user", str(user_id), content, request.data)
+    if err:
+        return err
 
     return Response({
         "success": True,
         "err": "",
-        "message": _serialize_message(message),
+        "message": _serialize_message(message, room.participant_type),
     }, status=status.HTTP_201_CREATED)
 
 
@@ -349,6 +372,12 @@ def admin_support_get_rooms(request):
             sender_role=participant_type, is_read=False,
         ).count()
 
+        # 最近一次問的主題，列表上讓客服一眼看出這個人在問什麼
+        latest_topic_message = (
+            room.messages.exclude(topic_type__isnull=True).exclude(topic_type="")
+            .select_related(*TOPIC_RELATED).order_by("-created_at").first()
+        )
+
         room_list.append({
             "room_id": room.room_id,
             "participant_type": room.participant_type,
@@ -363,6 +392,9 @@ def admin_support_get_rooms(request):
             ),
             "last_sender_role": last_message.sender_role if last_message else None,
             "unread_count": unread_count,
+            "latest_topic": (
+                serialize_message_topic(latest_topic_message, room.participant_type) if latest_topic_message else None
+            ),
             "created_at": room.created_at,
         })
 
@@ -400,7 +432,7 @@ def admin_support_get_messages(request):
             "err": "Chat room not found"
         }, status=status.HTTP_404_NOT_FOUND)
 
-    messages = [_serialize_message(m) for m in room.messages.all()]
+    messages = _room_messages(room)
 
     return Response({
         "success": True,
@@ -465,7 +497,7 @@ def admin_support_send_message(request):
     return Response({
         "success": True,
         "err": "",
-        "message": _serialize_message(message),
+        "message": _serialize_message(message, room.participant_type),
     }, status=status.HTTP_201_CREATED)
 
 
@@ -503,3 +535,68 @@ def admin_support_mark_read(request):
         "room_id": room.room_id,
         "updated_count": updated_count,
     }, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# 問題主題（任務／活動／訂單）
+# ==============================================================================
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def vendor_support_topics(request):
+    """
+    廠商客服聊天可以選的問題主題：自己的活動、任務、訂單（各最近 30 筆）。
+    URL: /vendor/support/topics?vendor_id=
+    """
+    vendor_id = request.GET.get("vendor_id")
+    if not vendor_id:
+        return Response({"success": False, "err": "vendor_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({"success": True, "err": "", **list_vendor_topics(vendor_id)}, status=status.HTTP_200_OK)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def user_support_topics(request):
+    """
+    消費者／KOC 客服聊天可以選的問題主題：自己的任務（KOC 才有）、訂單（各最近 30 筆）。
+    URL: /user/support/topics?user_id=
+    """
+    user_id = request.GET.get("user_id")
+    if not user_id:
+        return Response({"success": False, "err": "user_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({"success": True, "err": "", **list_user_topics(user_id)}, status=status.HTTP_200_OK)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+@admin_role_required(SUPPORT_ADMIN_ROLES)
+def admin_support_topic_context(request):
+    """
+    客服點開訊息上的主題，看那個任務／活動／訂單的詳細資料（任務會附上舊的廠商-KOC 聊天紀錄）。
+    只查得到這間聊天室那個人的主題。
+    URL: /platform/support/topicContext?room_id=&topic_type=mission|campaign|order&topic_id=
+    """
+    try:
+        room = SupportChatRoom.objects.get(room_id=request.GET.get("room_id"))
+    except (SupportChatRoom.DoesNotExist, ValueError, TypeError):
+        return Response({"success": False, "err": "Chat room not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    context = topic_context(
+        room.participant_type, room.participant_id, request.GET.get("topic_type"), request.GET.get("topic_id"),
+    )
+    if context is None:
+        return Response({"success": False, "err": "找不到這個主題的資料"}, status=status.HTTP_404_NOT_FOUND)
+    return Response({"success": True, "err": "", **context}, status=status.HTTP_200_OK)
+
+
+@api_view(["GET", "POST"])
+@permission_classes([AllowAny])
+def mission_chat_gone(request):
+    """
+    已停用：廠商與 KOC 之間不再有任務聊天室，任務有疑問請透過客服聊天（可以標記是哪個任務）。
+    舊的聊天紀錄保留在資料庫，只給客服在任務資料面板查看（見 support_topics._mission_context）。
+    """
+    return Response({
+        "success": False,
+        "err": "任務聊天室已停用，任務相關問題請透過客服聊天詢問",
+    }, status=status.HTTP_410_GONE)

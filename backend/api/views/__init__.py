@@ -21,11 +21,6 @@ from .koc import (
     koc_link_redirect,
     save_draft,
     koc_apply,
-    get_or_create_chat_room,
-    get_chat_history,
-    send_chat_message,
-    koc_chatroom_getlist,
-    koc_chatroom_mark_read,
     submit_tax_form_link,
     get_tax_form_data,
 )
