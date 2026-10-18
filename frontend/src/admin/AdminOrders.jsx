@@ -26,6 +26,13 @@ const TABS = [
 
 const PAGE_SIZE = 20
 
+// 品項原價小計（單價 × 數量）；後端的 subtotal 是扣掉優惠碼後的實付金額
+const itemOriginalSubtotal = item => Number(item.unit_price || 0) * Number(item.quantity || 0)
+// 整張訂單的優惠碼折扣 = 原價合計 − 實付合計
+const orderDiscount = order => Math.max(0, Math.round(
+  order.items.reduce((sum, item) => sum + itemOriginalSubtotal(item) - Number(item.subtotal || 0), 0)
+))
+
 const PAYMENT_STYLES = {
   paid: 'bg-green-50 text-green-700',
   completed: 'bg-green-50 text-green-700',
@@ -123,20 +130,27 @@ function OrderCard({ order }) {
           <div className="space-y-2">
             <div className="text-[11px] font-black text-muted tracking-wider">商品</div>
             <div className="rounded-2xl border border-edge divide-y divide-edge">
+              {/* 品項顯示原價小計；優惠碼折扣另外一行（品項的 subtotal 是已扣折扣的實付金額，原價 − 實付 = 折扣） */}
               {order.items.map((item, index) => (
                 <div key={index} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
                   <span className="font-bold text-ink">{item.product_name}{item.option_name ? `（${item.option_name}）` : ''}</span>
                   <span className="text-muted whitespace-nowrap">
                     {formatCurrency(item.unit_price)} × {item.quantity}
-                    <span className="ml-3 font-bold text-ink">{formatCurrency(item.subtotal)}</span>
+                    <span className="ml-3 font-bold text-ink">{formatCurrency(itemOriginalSubtotal(item))}</span>
                   </span>
                 </div>
               ))}
+              {orderDiscount(order) > 0 && (
+                <div className="flex justify-between gap-3 px-4 py-2.5 text-xs text-muted">
+                  <span>優惠碼折扣{order.promotion_code ? `（${order.promotion_code}）` : ''}</span>
+                  <span className="font-bold text-brand whitespace-nowrap">-{formatCurrency(orderDiscount(order))}</span>
+                </div>
+              )}
               <div className="flex justify-between px-4 py-2.5 text-xs text-muted">
                 <span>運費</span><span>{formatCurrency(order.shipping_fee)}</span>
               </div>
               <div className="flex justify-between px-4 py-2.5 text-xs font-black text-ink">
-                <span>訂單金額{order.promotion_code ? `（優惠碼 ${order.promotion_code}）` : ''}</span>
+                <span>訂單金額</span>
                 <span>{formatCurrency(order.total_amount)}</span>
               </div>
             </div>
