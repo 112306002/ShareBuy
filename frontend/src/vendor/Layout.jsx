@@ -3,6 +3,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import VendorHeader from './VendorHeader';
 import { ToastProvider } from './components/ui/Toast';
 import { ConfirmProvider } from './components/ui/ConfirmDialog';
+import { clearVendorSession } from '../vendorSession';
 
 const titles = {
   '/vendor': { en: 'Overview', title: '總覽', sub: '歡迎回來，查看您的 KOC 行銷成效' },
@@ -44,7 +45,7 @@ export default function VendorLayout() {
     const resetIdleTimer = () => {
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
-        localStorage.removeItem('vendor_id');
+        clearVendorSession();
         navigate('/vendor-login');
       }, IDLE_LIMIT_MS);
     };

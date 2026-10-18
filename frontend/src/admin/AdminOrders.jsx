@@ -31,6 +31,7 @@ const PAYMENT_STYLES = {
   completed: 'bg-green-50 text-green-700',
   failed: 'bg-red-50 text-red-600',
   refund_pending: 'bg-[#FDF0ED] text-[#C8522A]',
+  partially_refunded: 'bg-mist text-muted',
   refunded: 'bg-mist text-muted',
 }
 

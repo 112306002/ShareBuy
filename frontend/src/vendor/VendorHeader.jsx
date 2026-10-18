@@ -8,6 +8,7 @@ import { API_BASE_URL } from '../config';
 import { ICON_BADGE } from '../badgeStyle';
 import LogoIcon from '../assets/logo.jpg';
 import LogoText from '../assets/ShareBuy.png';
+import { checkVendorUnauthorized, clearVendorSession, vendorAuthHeaders } from '../vendorSession';
 
 // 通知的 reference_type 對應到要導去的頁面
 const NOTIFICATION_PATH_MAP = {
@@ -53,8 +54,11 @@ export default function VendorHeader() {
 
   const loadNotifications = async (vendorId) => {
     try {
-      const res = await fetch(`${API_BASE_URL}/api/notifications/list?vendor_id=${vendorId}`);
+      const res = await fetch(`${API_BASE_URL}/api/notifications/list?vendor_id=${vendorId}`, {
+        headers: vendorAuthHeaders(),
+      });
       const data = await res.json();
+      if (checkVendorUnauthorized(res, data)) return;
       if (data.success) {
         setNotifData(data);
       }
@@ -89,7 +93,7 @@ export default function VendorHeader() {
       try {
         await fetch(`${API_BASE_URL}/api/notifications/markRead`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...vendorAuthHeaders() },
           body: JSON.stringify({ vendor_id: vendorId, notification_id: n.notification_id }),
         });
         loadNotifications(vendorId);
@@ -103,7 +107,7 @@ export default function VendorHeader() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('vendor_id');
+    clearVendorSession();
     navigate('/vendor-login');
   };
 

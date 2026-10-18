@@ -106,6 +106,7 @@ from .views.consumer import (
     create_return_request,
     get_return_requests,
     dispute_return_request,
+    cancel_return_request,
     upload_return_packing_proof,
     cancel_order,
     consumer_upload_image,
@@ -257,6 +258,7 @@ urlpatterns = [
     path('consumer/order/return/create', create_return_request, name='create-return-request'),
     path('consumer/order/return/list', get_return_requests, name='get-return-requests'),
     path('consumer/order/return/dispute', dispute_return_request, name='dispute-return-request'),
+    path('consumer/order/return/cancel', cancel_return_request, name='cancel-return-request'),
     path('consumer/order/return/uploadPackingProof', upload_return_packing_proof, name='upload-return-packing-proof'),
     path('consumer/upload-image', consumer_upload_image, name='consumer-upload-image'),
     

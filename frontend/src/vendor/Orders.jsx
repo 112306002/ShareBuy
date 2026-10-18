@@ -26,6 +26,7 @@ import {
   queryVendorLogistics,
   getVendorReturns,
   confirmVendorReturnReceived,
+  uploadVendorImage,
   getVendorOrderChatList,
   fillVendorShipment,
   downloadVendorReportCsv,
@@ -39,6 +40,7 @@ const toCost = value => (value === null || value === undefined || value === '' ?
 const formatCost = value => (value === null || value === undefined ? '成本價待設定' : formatCurrency(value))
 import { useToast } from './components/ui/Toast'
 import { useConfirm } from './components/ui/ConfirmDialog'
+import { Modal } from './components/ui'
 import { getErrorMessage } from '../errorMessage'
 import usePolling, { UNREAD_POLL_INTERVAL_MS } from '../usePolling'
 
@@ -86,6 +88,7 @@ const paymentLabels = {
   failed: '付款失敗',
   refunded: '已退款',
   refund_pending: '待退款',
+  partially_refunded: '部分退款',
   cancelled: '已取消'
 }
 
@@ -911,12 +914,132 @@ const RETURN_REASON_LABELS = {
   other: '其他'
 }
 
+const MAX_RETURN_PROBLEM_PHOTOS = 5
+
+// 收到退貨但商品有問題：說明狀況（必填）＋最多 5 張照片，給平台客服判斷是否退款
+function ReturnProblemModal({ item, submitting, onClose, onSubmit }) {
+  const { toast } = useToast()
+  const [note, setNote] = useState('')
+  const [photoUrls, setPhotoUrls] = useState([])
+  const [uploading, setUploading] = useState(false)
+
+  useEffect(() => {
+    setNote('')
+    setPhotoUrls([])
+  }, [item?.return_id])
+
+  const uploadPhotos = async files => {
+    const filesToUpload = Array.from(files).slice(0, MAX_RETURN_PROBLEM_PHOTOS - photoUrls.length)
+    if (filesToUpload.length === 0) return
+
+    setUploading(true)
+    try {
+      const uploaded = []
+      for (const file of filesToUpload) {
+        const formData = new FormData()
+        formData.append('image', file)
+        const response = await uploadVendorImage(formData)
+        if (response.data?.success && response.data.image_url) {
+          uploaded.push(response.data.image_url)
+        } else {
+          toast.error(response.data?.err || `「${file.name}」上傳失敗`)
+        }
+      }
+      setPhotoUrls(prev => [...prev, ...uploaded].slice(0, MAX_RETURN_PROBLEM_PHOTOS))
+    } catch (error) {
+      toast.error(getErrorMessage(error, '照片上傳失敗，請再試一次'))
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const canSubmit = note.trim() && !uploading && !submitting
+
+  return (
+    <Modal open={!!item} onClose={submitting ? () => {} : onClose} title="收到退貨，但商品有問題">
+      <div className="space-y-5">
+        <p className="text-sm text-muted leading-relaxed">
+          請說明商品狀況並附上照片，平台客服會依說明判斷是否退款。
+        </p>
+
+        <div>
+          <label className="block text-xs font-bold text-muted uppercase tracking-wider mb-1.5">
+            商品狀況說明（必填）
+          </label>
+          <textarea
+            autoFocus
+            rows={3}
+            value={note}
+            onChange={e => setNote(e.target.value)}
+            placeholder="例如：外盒破損、缺件、已明顯使用"
+            className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink placeholder:text-muted/50 outline-none focus:bg-white focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all resize-none"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold text-muted uppercase tracking-wider mb-1.5">
+            商品照片（選填，最多 {MAX_RETURN_PROBLEM_PHOTOS} 張）
+          </label>
+          <div className="flex flex-wrap gap-3">
+            {photoUrls.map(url => (
+              <div key={url} className="relative h-20 w-20 overflow-hidden rounded-xl border border-edge">
+                <img src={url} alt="退貨商品狀況" className="h-full w-full object-cover" />
+                <button
+                  type="button"
+                  onClick={() => setPhotoUrls(prev => prev.filter(u => u !== url))}
+                  className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-ink/70 text-white"
+                  aria-label="移除照片"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+
+            {photoUrls.length < MAX_RETURN_PROBLEM_PHOTOS && (
+              <label className={cn(
+                'flex h-20 w-20 items-center justify-center rounded-xl border-2 border-dashed border-edge text-xs font-bold text-muted',
+                uploading ? 'cursor-wait' : 'cursor-pointer hover:border-brand hover:text-brand'
+              )}>
+                {uploading ? <Loader2 size={16} className="animate-spin" /> : '＋ 新增'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  disabled={uploading}
+                  onChange={e => {
+                    if (e.target.files?.length) uploadPhotos(e.target.files)
+                    e.target.value = ''
+                  }}
+                />
+              </label>
+            )}
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2.5 pt-1">
+          <Button variant="outline" disabled={submitting} onClick={onClose}>
+            取消
+          </Button>
+          <Button
+            variant="brand"
+            disabled={!canSubmit}
+            onClick={() => onSubmit({ note: note.trim(), photoUrls })}
+          >
+            {submitting ? '送出中...' : '送出'}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
 // ======================================================
 // 退貨（平台處理）
 //
 // 平台買進再賣：鑑賞期內的退貨會自動核准，退款由平台客服處理。
 // - 宅配訂單：黑貓到府收件、直接寄回貴公司倉庫 → 廠商唯一要做的是「確認收到並回報商品狀況」
-// - 7-ELEVEN 訂單：寄回平台門市，由平台客服處理後轉交，廠商這裡只看得到進度
+// - 7-ELEVEN 訂單：消費者用交貨便寄到貴公司的退貨門市 → 廠商取件後一樣「確認收到並回報商品狀況」
 // 退貨的商品成本會從貨款扣回，退貨運費與金流手續費也會從貨款扣除，並開手續費發票。
 // ======================================================
 function ReturnManagementPanel({ vendorId, onPendingCountChange }) {
@@ -925,6 +1048,7 @@ function ReturnManagementPanel({ vendorId, onPendingCountChange }) {
   const [returns, setReturns] = useState([])
   const [loadingReturns, setLoadingReturns] = useState(true)
   const [actingId, setActingId] = useState(null)
+  const [problemTarget, setProblemTarget] = useState(null)
 
   const loadReturns = async () => {
     if (!vendorId) return
@@ -947,34 +1071,12 @@ function ReturnManagementPanel({ vendorId, onPendingCountChange }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vendorId])
 
-  // 需要廠商動作的只有「宅配退貨寄回倉庫、等廠商確認收貨」
+  // 需要廠商動作的只有「退貨寄回廠商（宅配到倉庫／7-ELEVEN 到退貨門市）、等廠商確認收貨」
   useEffect(() => {
     onPendingCountChange?.(returns.filter(item => item.needs_vendor_confirmation).length)
   }, [returns, onPendingCountChange])
 
-  const confirmReceived = async (item, condition) => {
-    let note = ''
-    if (condition === 'problem') {
-      const reason = await confirm({
-        title: '收到退貨，但商品有問題',
-        description: '請說明商品狀況，平台客服會依說明判斷是否退款。',
-        confirmText: '送出',
-        danger: true,
-        requireReason: true,
-        reasonLabel: '商品狀況說明',
-        reasonPlaceholder: '例如：外盒破損、缺件、已明顯使用',
-      })
-      if (!reason) return
-      note = reason
-    } else {
-      const ok = await confirm({
-        title: '確認已收到退貨、商品正常？',
-        description: '確認後平台會為消費者退款，這筆的商品成本會從貨款扣回。',
-        confirmText: '確認收到',
-      })
-      if (!ok) return
-    }
-
+  const submitReceived = async (item, condition, note = '', photoUrls = []) => {
     try {
       setActingId(item.return_id)
       const response = await confirmVendorReturnReceived({
@@ -982,11 +1084,13 @@ function ReturnManagementPanel({ vendorId, onPendingCountChange }) {
         return_id: item.return_id,
         condition,
         note,
+        photo_urls: photoUrls,
       })
       if (response.data?.success === false) {
         throw new Error(response.data.err || '確認收貨失敗')
       }
       toast.success(condition === 'ok' ? '已確認收到退貨' : '已回報商品狀況，平台客服會再聯繫')
+      setProblemTarget(null)
       await loadReturns()
     } catch (error) {
       toast.error(getErrorMessage(error, '確認收貨失敗'))
@@ -995,15 +1099,28 @@ function ReturnManagementPanel({ vendorId, onPendingCountChange }) {
     }
   }
 
-  const activeReturns = returns.filter(item => item.status !== 'cancelled')
+  const confirmReceivedOk = async item => {
+    const ok = await confirm({
+      title: '確認已收到退貨、商品正常？',
+      description: '確認後平台會為消費者退款，這筆的商品成本會從貨款扣回。',
+      confirmText: '確認收到',
+    })
+    if (ok) await submitReceived(item, 'ok')
+  }
+
+  // 逾期被系統自動取消、但廠商其實收到了的（例如黑貓已收件、綠界通知沒送到），7 天內仍可確認收貨
+  const canConfirm = item => item.needs_vendor_confirmation || item.can_confirm_after_auto_cancel
+  const activeReturns = returns.filter(item => item.status !== 'cancelled' || item.can_confirm_after_auto_cancel)
 
   return (
     <div className="bg-white rounded-[1.5rem] sm:rounded-[2rem] border border-edge shadow-sm overflow-hidden w-full">
       <div className="px-4 sm:px-7 py-4 sm:py-5 bg-mist border-b border-edge">
         <h3 className="text-sm sm:text-base font-bold text-ink">退貨</h3>
         <p className="text-[11px] sm:text-xs text-muted mt-1 leading-relaxed">
-          鑑賞期內的退貨會自動核准、由平台處理退款。宅配退貨會由黑貓直接寄回貴公司倉庫，收到後請確認商品狀況；
-          7-ELEVEN 退貨寄回平台門市，平台處理後再轉交。退貨商品的成本、退貨運費與金流手續費會從貨款扣除。
+          鑑賞期內的退貨會自動核准、由平台處理退款。宅配退貨會由黑貓直接寄回貴公司倉庫；
+          7-ELEVEN 退貨會寄到貴公司設定的退貨門市，請在到店後 7 天內取件。收到退貨後請在 2 個工作天內確認商品狀況，
+          逾期系統會視為商品正常、由平台退款。
+          退貨商品的成本、退貨運費與金流手續費會從貨款扣除。
         </p>
       </div>
 
@@ -1021,12 +1138,14 @@ function ReturnManagementPanel({ vendorId, onPendingCountChange }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className={cn(
                     'px-2.5 py-1 rounded-full text-[11px] font-bold',
-                    item.needs_vendor_confirmation ? 'bg-brand-soft text-brand'
+                    canConfirm(item) ? 'bg-brand-soft text-brand'
                       : item.status === 'refunded' ? 'bg-green-50 text-green-700'
                         : item.status === 'rejected' ? 'bg-red-50 text-red-600'
                           : 'bg-mist text-muted'
                   )}>
-                    {item.needs_vendor_confirmation ? '等待您確認收貨' : (RETURN_STATUS_LABELS[item.status] || item.status)}
+                    {item.can_confirm_after_auto_cancel
+                      ? '逾期已自動取消・如已收到請確認'
+                      : item.needs_vendor_confirmation ? '等待您確認收貨' : (RETURN_STATUS_LABELS[item.status] || item.status)}
                   </span>
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-mist text-[11px] font-bold text-muted">
                     {item.return_method === 'cvs' ? <Store size={12} /> : <Truck size={12} />}
@@ -1042,26 +1161,42 @@ function ReturnManagementPanel({ vendorId, onPendingCountChange }) {
                 <div className="text-[11px] text-muted">
                   原因：{RETURN_REASON_LABELS[item.reason] || item.reason}{item.description ? `・${item.description}` : ''}
                 </div>
+                {item.needs_vendor_confirmation && item.vendor_inspection_deadline && (
+                  <div className="text-[11px] font-bold text-brand">
+                    請於 {new Date(item.vendor_inspection_deadline).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} 前確認商品狀況，逾期視為商品正常
+                  </div>
+                )}
                 {item.received_condition && (
                   <div className="text-[11px] text-muted">
-                    收貨回報：{item.received_condition === 'ok' ? '商品正常' : `商品有問題・${item.received_note || ''}`}
+                    收貨回報：{item.received_by === 'system'
+                      ? '逾期未驗收，系統視為商品正常'
+                      : item.received_condition === 'ok' ? '商品正常' : `商品有問題・${item.received_note || ''}`}
+                  </div>
+                )}
+                {item.received_photo_urls?.length > 0 && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {item.received_photo_urls.map(url => (
+                      <a key={url} href={url} target="_blank" rel="noreferrer" className="block h-12 w-12 overflow-hidden rounded-lg border border-edge">
+                        <img src={url} alt="退貨商品狀況" className="h-full w-full object-cover" />
+                      </a>
+                    ))}
                   </div>
                 )}
               </div>
 
-              {item.needs_vendor_confirmation && (
+              {canConfirm(item) && (
                 <div className="flex flex-wrap gap-2 lg:justify-end">
                   <Button
                     variant="outline"
                     disabled={actingId === item.return_id}
-                    onClick={() => confirmReceived(item, 'problem')}
+                    onClick={() => setProblemTarget(item)}
                   >
                     收到・商品有問題
                   </Button>
                   <Button
                     variant="brand"
                     disabled={actingId === item.return_id}
-                    onClick={() => confirmReceived(item, 'ok')}
+                    onClick={() => confirmReceivedOk(item)}
                   >
                     收到・商品正常
                   </Button>
@@ -1071,6 +1206,13 @@ function ReturnManagementPanel({ vendorId, onPendingCountChange }) {
           ))}
         </div>
       )}
+
+      <ReturnProblemModal
+        item={problemTarget}
+        submitting={!!problemTarget && actingId === problemTarget.return_id}
+        onClose={() => setProblemTarget(null)}
+        onSubmit={({ note, photoUrls }) => submitReceived(problemTarget, 'problem', note, photoUrls)}
+      />
     </div>
   )
 }

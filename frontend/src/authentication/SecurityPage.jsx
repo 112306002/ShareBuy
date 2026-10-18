@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Lock } from "lucide-react";
 import { API_BASE_URL } from "../config";
 import { formatApiError } from '../errorMessage';
+import { setToken } from "../authSession";
 
 function Modal({ open, title, onClose, children }) {
   return (
@@ -132,6 +133,8 @@ export default function SecurityPage({ onLogout }) {
       });
       const data = await res.json();
       if (data.success) {
+        // 改密碼後舊 token 會失效，換成後端發的新 token
+        setToken("user", data.token);
         setPwOpen(false);
         setCurrentPw("");
         setNewPw("");

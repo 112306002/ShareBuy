@@ -23,6 +23,7 @@ from .services import (
     process_ecpay_callback,
     verify_check_mac_value,
 )
+from api.auth_tokens import current_user_id
 
 logger = logging.getLogger("payments")
 
@@ -40,11 +41,13 @@ def create_payment(request):
         return Response({"success": False, "err": "Order_id 為必填"}, status=status.HTTP_400_BAD_REQUEST)
 
     try:
-        order = Order.objects.get(order_id=order_id)
+        # 只能付／查自己的訂單（登入者由 AuthTokenMiddleware 設定）
+        order = Order.objects.get(order_id=order_id, user_id=current_user_id(request))
     except Order.DoesNotExist:
         return Response({"success": False, "err": "訂單不存在"}, status=status.HTTP_404_NOT_FOUND)
 
-    if order.payment_transactions.filter(status=PaymentTransaction.STATUS_PAID).exists():
+    # 付款成功過（之後可能退過款）就不能再付一次
+    if order.payment_transactions.filter(status__in=PaymentTransaction.SETTLED_STATUSES).exists():
         return Response({"success": False, "err": "此訂單已完成付款"}, status=status.HTTP_400_BAD_REQUEST)
 
     try:
@@ -155,7 +158,8 @@ def get_payment_status(request):
         return Response({"success": False, "err": "order_id 為必填"}, status=status.HTTP_400_BAD_REQUEST)
 
     try:
-        order = Order.objects.get(order_id=order_id)
+        # 只能付／查自己的訂單（登入者由 AuthTokenMiddleware 設定）
+        order = Order.objects.get(order_id=order_id, user_id=current_user_id(request))
     except (Order.DoesNotExist, ValueError, ValidationError):
         return Response({"success": False, "err": "訂單不存在"}, status=status.HTTP_404_NOT_FOUND)
 

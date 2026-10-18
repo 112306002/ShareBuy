@@ -21,7 +21,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from api.models import AdminAuditLogs, OrderItem, ReturnRequest, ShipmentInfo, Vendor, VendorPayoutAdjustment
+from api.models import AdminAuditLogs, Admins, OrderItem, ReturnRequest, ShipmentInfo, Vendor, VendorPayoutAdjustment
 
 logger = logging.getLogger(__name__)
 
@@ -84,9 +84,231 @@ def start_return_logistics(return_request):
     return info
 
 
+# ── 綠界逆物流狀態代碼 ──
+# 出自綠界官方「物流狀態代碼一覽表」（https://developers.ecpay.com.tw/logistics_status/，物流商會不定期新增）。
+# 7-ELEVEN 退貨是消費者當寄件人、廠商當取件人的交貨便，所以「賣家已到門市寄件」= 消費者寄出、
+# 「買家已到店取貨」= 廠商取件。只有這裡列的代碼代表商品真的寄出了，才把退貨改成「商品退回中」；
+# 處理中的代碼不動，其他代碼（寄件逾期、取件失敗、遺失、訂單取消…）記成逆物流異常讓客服處理。
+RETURN_SHIPPED_CODES = {
+    'cvs': {
+        '2030',  # 物流中心驗收成功
+        '2041',  # 物流中心理貨中
+        '2043',  # 門市指定時間不配送，後續配送中
+        '2058',  # 天候不佳，後續配送中
+        '2062',  # 包裹門市確認中
+        '2067',  # 買家已到店取貨（廠商已取件）
+        '2068',  # 賣家已到門市寄件（消費者已寄出）
+        '2073',  # 包裹配達取件門市
+        '2098',  # 包裹重新配達取件門市
+    },
+    'home': {
+        '3001',  # 轉運中（即集貨，黑貓已收件）
+        '3002', '3007', '3008', '3009',  # 配送時收件人不在、休息、地址問題、搬家（已在配送）
+        '3003',  # 配完
+        '3006',  # 配送中
+        '3010', '3011', '3012', '3013', '3014', '3015',  # 轉寄、暫置／到所、營業所間轉運、空運
+        '3118', '3119', '3120', '3121',  # 暫置營業所、預備配送中、轉交門市配達
+        '5008',  # 退貨配完
+    },
+}
+RETURN_PROCESSING_CODES = {'300', '310', '311', '325'}  # 訂單處理中／上傳物流中／退貨訂單處理中
+# 退貨已經到廠商手上：從這時開始算廠商驗收期限
+RETURN_DELIVERED_CODES = {
+    'cvs': {'2067'},           # 買家已到店取貨（廠商已取件）
+    'home': {'3003', '5008'},  # 配完／退貨配完
+}
+# 廠商收到退貨後要在幾個工作天內確認商品狀況（參考蝦皮：2 個工作天，逾期視為商品正常）
+VENDOR_INSPECTION_BUSINESS_DAYS = 2
+
+
+def inspection_deadline_from(delivered_at):
+    """
+    送達後第 N 個工作天的當天結束（台灣時間 23:59:59）。工作天只扣週六日，國定假日沒有扣
+    （要扣的話得另外維護台灣假日表）。
+    """
+    from datetime import datetime, time, timedelta
+
+    day = timezone.localtime(delivered_at).date()
+    remaining = VENDOR_INSPECTION_BUSINESS_DAYS
+    while remaining:
+        day += timedelta(days=1)
+        if day.weekday() < 5:
+            remaining -= 1
+    return timezone.make_aware(datetime.combine(day, time(23, 59, 59)))
+
+
+def classify_return_logistics_status(return_method, code):
+    """回傳 'shipped'（已寄出）、'processing'（綠界處理中）或 'problem'（要客服處理）。"""
+    code = str(code or '').strip()
+    if code in RETURN_SHIPPED_CODES.get(return_method or '', set()):
+        return 'shipped'
+    if code in RETURN_PROCESSING_CODES:
+        return 'processing'
+    return 'problem'
+
+
+def apply_return_logistics_status(return_request, code, message=''):
+    """
+    記下綠界通知（或主動查詢）的逆物流狀態：
+    - 已寄出：還在「已同意」的退貨改成「商品退回中」，清掉之前的異常
+    - 處理中：只記錄
+    - 其他：記成逆物流異常，客服工作台的「逆物流異常」會列出來
+    以前收到任何通知都直接改成「商品退回中」，寄件失敗的通知也被當成已寄出。
+    回傳分類結果。
+    """
+    code = str(code or '').strip()
+    kind = classify_return_logistics_status(return_request.return_method, code)
+    return_request.return_logistics_status = code[:10] or None
+    return_request.return_logistics_status_msg = (message or '')[:200] or None
+    return_request.return_logistics_status_at = timezone.now()
+    update_fields = ['return_logistics_status', 'return_logistics_status_msg', 'return_logistics_status_at']
+    if kind == 'shipped':
+        if return_request.status == 'approved':
+            return_request.status = 'returning'
+            update_fields.append('status')
+        if (
+            code in RETURN_DELIVERED_CODES.get(return_request.return_method or '', set())
+            and return_request.status == 'returning'
+            and not return_request.vendor_inspection_deadline
+        ):
+            return_request.vendor_inspection_deadline = inspection_deadline_from(timezone.now())
+            update_fields.append('vendor_inspection_deadline')
+        if return_request.return_logistics_error:
+            return_request.return_logistics_error = None
+            update_fields.append('return_logistics_error')
+    elif kind == 'problem' and return_request.status in ('approved', 'returning'):
+        return_request.return_logistics_error = f'綠界物流通知 {code}：{message or "（沒有說明）"}'
+        update_fields.append('return_logistics_error')
+    return_request.save(update_fields=update_fields)
+    return kind
+
+
+def refresh_return_logistics_status(return_request):
+    """
+    主動向綠界查詢 7-ELEVEN 退貨交貨便目前的狀態並記錄（排程自動取消前確認用，
+    避免消費者其實寄了、只是綠界通知沒送到）。宅配退貨沿用原訂單的物流編號，
+    查到的是原本出貨的狀態，所以不查。回傳分類結果，查不到回傳 None。
+    """
+    from api.views.shipping import query_ecpay_logistics_status_raw
+
+    if return_request.return_method != 'cvs' or not return_request.return_logistics_id:
+        return None
+    try:
+        data = query_ecpay_logistics_status_raw(return_request.return_logistics_id)
+    except Exception as error:
+        logger.warning('查詢退貨交貨便狀態失敗（return=%s）：%s', return_request.return_id, error)
+        return None
+    code = data.get('LogisticsStatus')
+    if not code:
+        return None
+    return apply_return_logistics_status(return_request, code, data.get('LogisticsStatusName') or '')
+
+
+CANCELLABLE_STATUSES = ('requested', 'approved')
+
+
+def cancel_return(return_id, cancelled_by, reason=''):
+    """
+    取消還沒寄出的退貨申請（status 還在 requested/approved）。
+    - consumer：消費者改變主意、不退了
+    - system：超過寄件期限沒寄出（expire_return_shipments 排程）
+    取消後這筆不再算「處理中」，訂單的廠商貨款可以照常月結；鑑賞期內消費者也可以重新申請。
+    已寄出（returning）之後就不能取消，避免商品在路上或已到廠商手上、申請卻不見了。
+    """
+    with transaction.atomic():
+        return_request = (
+            ReturnRequest.objects.select_for_update().select_related('order__user').get(return_id=return_id)
+        )
+        if return_request.status not in CANCELLABLE_STATUSES:
+            raise ReturnFlowError(
+                f'此退貨目前狀態是「{return_request.get_status_display()}」，商品已寄出或已在處理中，'
+                '無法取消，請聯絡平台客服'
+            )
+        return_request.status = 'cancelled'
+        return_request.cancelled_at = timezone.now()
+        return_request.cancelled_by = cancelled_by
+        return_request.cancel_reason = (reason or '').strip() or None
+        update_fields = ['status', 'cancelled_at', 'cancelled_by', 'cancel_reason']
+        if cancelled_by == 'system':
+            return_request.return_ship_expired = True
+            update_fields.append('return_ship_expired')
+        return_request.save(update_fields=update_fields)
+
+    vendor = return_vendor(return_request)
+    if cancelled_by == 'system':
+        _notify(
+            return_request, vendor, '退貨申請已自動取消',
+            f'您的退貨（訂單 {return_request.order_id}）超過寄件期限沒有寄出，申請已自動取消。'
+            '如果還在退貨期限內，可以重新申請；有疑問請聯絡客服。',
+            f'訂單 {return_request.order_id} 的退貨超過寄件期限沒有寄出，已自動取消，不需要再確認收貨。',
+        )
+    else:
+        _notify_vendor_only(
+            return_request, vendor, '消費者已取消退貨',
+            f'訂單 {return_request.order_id} 的消費者已取消退貨申請，商品不會寄回，不需要確認收貨。',
+        )
+    return return_request
+
+
+AUTO_ACCEPT_NOTE = '廠商超過驗收期限沒有回報，系統視為商品正常'
+
+
+def auto_accept_overdue_inspection(return_id):
+    """
+    廠商超過驗收期限還沒確認收貨：系統視為「收到・商品正常」，進到客服的「待確認退款」，
+    退款仍由客服執行。回傳 True 代表這次有處理（排程用）。
+    """
+    with transaction.atomic():
+        return_request = ReturnRequest.objects.select_for_update().select_related('order__user').get(return_id=return_id)
+        if (
+            return_request.status != 'returning'
+            or not return_request.vendor_inspection_deadline
+            or return_request.vendor_inspection_deadline > timezone.now()
+        ):
+            return False
+        return_request.status = 'received'
+        return_request.returned_at = timezone.now()
+        return_request.received_by = 'system'
+        return_request.received_condition = 'ok'
+        return_request.received_note = AUTO_ACCEPT_NOTE
+        return_request.save(update_fields=[
+            'status', 'returned_at', 'received_by', 'received_condition', 'received_note',
+        ])
+    _notify_vendor_only(
+        return_request, return_vendor(return_request), '退貨已逾期自動驗收',
+        f'訂單 {return_request.order_id} 的退貨超過驗收期限沒有回報，系統已視為商品正常，平台會為消費者退款。',
+    )
+    return True
+
+
+AUTO_CANCEL_CONFIRM_DAYS = 7
+
+
+def can_confirm_after_auto_cancel(return_request):
+    """
+    逾期被系統自動取消，但廠商其實收到了退貨（例如黑貓已收件、綠界通知沒送到）：
+    取消後 AUTO_CANCEL_CONFIRM_DAYS 天內、這張訂單也沒有其他處理中的退貨，廠商仍然可以確認收貨，
+    退貨流程接著走。
+    """
+    from datetime import timedelta
+
+    from api.views.constants import UNRESOLVED_RETURN_STATUSES
+
+    if return_request.status != 'cancelled' or return_request.cancelled_by != 'system':
+        return False
+    if not return_request.cancelled_at or (
+        return_request.cancelled_at < timezone.now() - timedelta(days=AUTO_CANCEL_CONFIRM_DAYS)
+    ):
+        return False
+    return not ReturnRequest.objects.filter(
+        order_id=return_request.order_id, status__in=UNRESOLVED_RETURN_STATUSES,
+    ).exclude(pk=return_request.pk).exists()
+
+
 def record_received(return_request, received_by, condition, note='', photo_urls=None):
     """確認收到退貨並回報商品狀況；宅配和 7-ELEVEN 都是直接回到廠商手上，由廠商回報。"""
-    if return_request.status not in ('approved', 'returning'):
+    revived = return_request.status == 'cancelled'
+    if return_request.status not in ('approved', 'returning') and not can_confirm_after_auto_cancel(return_request):
         raise ReturnFlowError(f'此退貨目前狀態是「{return_request.get_status_display()}」，不能確認收貨')
     if received_by != 'vendor':
         raise ReturnFlowError('退貨商品直接寄回廠商，請由廠商確認收貨')
@@ -104,7 +326,39 @@ def record_received(return_request, received_by, condition, note='', photo_urls=
     return_request.save(update_fields=[
         'status', 'returned_at', 'received_by', 'received_condition', 'received_note', 'received_photo_urls',
     ])
+    if condition == 'problem':
+        _notify_support_problem_report(return_request)
+    if revived:
+        # 消費者之前收到「逾期自動取消」的通知，這裡告訴他退貨其實有收到、會繼續處理
+        _notify(
+            return_request, None, '退貨已送達',
+            f'您的退貨（訂單 {return_request.order_id}）廠商已收到，平台會繼續處理退款。',
+        )
     return return_request
+
+
+SUPPORT_NOTIFY_ROLES = ('support', 'super_admin')
+
+
+def _notify_support_problem_report(return_request):
+    """
+    廠商回報商品有問題：寄信給平台客服（support／super_admin、沒停用、有信箱）。
+    客服工作台也會多一張「廠商回報商品有問題」的卡片；寄信失敗只記 log，不影響廠商的回報。
+    """
+    from api.auth_tokens import is_admin_disabled
+    from api.emails import send_return_problem_report_email
+    from api.views.platform import normalize_admin_role
+
+    recipients = [
+        admin.email for admin in Admins.objects.exclude(email__isnull=True).exclude(email='')
+        if normalize_admin_role(admin.role) in SUPPORT_NOTIFY_ROLES and not is_admin_disabled(admin)
+    ]
+    if not recipients:
+        return
+    try:
+        send_return_problem_report_email(return_request, recipients)
+    except Exception:
+        logger.exception('寄送退貨問題通知給客服失敗（return=%s）', return_request.return_id)
 
 
 def _fee_amount(value):
@@ -154,6 +408,19 @@ def _notify(return_request, vendor, title, body_consumer, body_vendor=None):
         logger.exception('退貨通知寄送失敗（return=%s）', return_request.return_id)
 
 
+def _notify_vendor_only(return_request, vendor, title, body_vendor):
+    if not vendor:
+        return
+    try:
+        from api.notifications import create_notification
+        create_notification(
+            vendor=vendor, category='return', title=title, body=body_vendor,
+            reference_type='vendor_return', reference_id=str(return_request.return_id),
+        )
+    except Exception:
+        logger.exception('退貨通知寄送失敗（return=%s）', return_request.return_id)
+
+
 def _audit(admin, action_type, return_request, reason, vendor=None):
     AdminAuditLogs.objects.create(
         admin_id=admin, action_type=action_type, vendor=vendor,
@@ -186,6 +453,15 @@ def execute_refund(return_id, admin):
         if not reversal.get('success'):
             raise ReturnFlowError(reversal.get('message') or '退款帳務處理失敗')
         apply_return_fees(return_request, vendor)
+
+        # 帳務一做完就在同一個 transaction 裡離開 received：重複按「退款」或兩個客服同時按時，
+        # 第二個請求會被上面的狀態檢查擋下，不會再收回一次分潤、扣一次貨款或再退刷一次。
+        # 萬一下面呼叫綠界的途中程式中斷，這筆會停在「待人工退款」，客服到綠界後台確認後回填即可。
+        return_request.status = 'refunding'
+        return_request.refund_method = 'manual'
+        return_request.refund_error = '退款帳務已完成，但沒有收到綠界退款結果，請到綠界後台確認是否已退款'
+        return_request.admin = admin
+        return_request.save(update_fields=['status', 'refund_method', 'refund_error', 'admin'])
 
     # 帳務已經定案，接著真的退錢給消費者（呼叫綠界，不放在 transaction 裡）
     payment = get_order_payment_status(return_request.order)
@@ -229,7 +505,7 @@ def mark_refunded_manually(return_id, admin, ecpay_refund_trade_no):
     """客服到綠界廠商後台人工退款後，回填退款單號完成退貨。"""
     from api.invoicing import issue_return_allowance
     from payments.models import PaymentTransaction
-    from payments.services import get_order_payment_status
+    from payments.services import get_order_payment_status, record_payment_refund
 
     ecpay_refund_trade_no = (ecpay_refund_trade_no or '').strip()
     if not ecpay_refund_trade_no:
@@ -250,9 +526,8 @@ def mark_refunded_manually(return_id, admin, ecpay_refund_trade_no):
             'invoice_allowance_no', 'invoice_allowance_error',
         ])
         payment = get_order_payment_status(return_request.order)
-        if payment and payment.status == PaymentTransaction.STATUS_REFUND_PENDING:
-            payment.status = PaymentTransaction.STATUS_REFUNDED
-            payment.save(update_fields=['status', 'updated_at'])
+        if payment and payment.status in PaymentTransaction.SETTLED_STATUSES and payment.status != PaymentTransaction.STATUS_REFUNDED:
+            record_payment_refund(payment, return_request.refunded_amount)
 
     vendor = return_vendor(return_request)
     _audit(admin, 'return_manual_refunded', return_request,

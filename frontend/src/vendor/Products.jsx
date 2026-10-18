@@ -6,6 +6,7 @@ import { getVendorProducts, createVendorProduct, deleteVendorProduct, updateVend
 import { useToast } from './components/ui/Toast'
 import { useConfirm } from './components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
+import { vendorAuthHeaders } from '../vendorSession'
 
 const statusCfg = {
   active:   { label: '推廣中', cls: 'bg-brand-soft text-brand', dot: 'bg-brand' }, // 掛在一個進行中的活動
@@ -177,6 +178,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
     try {
       const res = await fetch(`${API_BASE_URL}/api/vendor/product/upload-image`, {
         method: "POST",
+        headers: vendorAuthHeaders(),
         body: formData,
       });
       const data = await res.json();

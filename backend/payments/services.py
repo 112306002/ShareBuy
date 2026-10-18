@@ -147,7 +147,8 @@ def pick_relevant_payment(transactions) -> PaymentTransaction | None:
     transactions = list(transactions)
     if not transactions:
         return None
-    paid = next((t for t in transactions if t.status == PaymentTransaction.STATUS_PAID), None)
+    # 付款成功過的那筆（之後可能退過款）優先；部分退款後狀態不再是 paid，也要挑得到它
+    paid = next((t for t in transactions if t.status in PaymentTransaction.SETTLED_STATUSES), None)
     if paid:
         return paid
     return max(transactions, key=lambda t: t.created_at)
@@ -221,7 +222,8 @@ def mark_payment_refund_pending(payment: PaymentTransaction) -> PaymentTransacti
     非 paid 狀態（例如本來就還沒付款、已經是 failed）呼叫這裡不做任何事，
     直接原樣傳回，避免不小心把不該動的狀態覆蓋掉。
     """
-    if payment.status != PaymentTransaction.STATUS_PAID:
+    # 部分退款過的交易再退一筆也一樣標成待退款，回填後由 record_payment_refund 依累計金額決定狀態
+    if payment.status not in (PaymentTransaction.STATUS_PAID, PaymentTransaction.STATUS_PARTIALLY_REFUNDED):
         return payment
 
     payment.status = PaymentTransaction.STATUS_REFUND_PENDING
@@ -281,10 +283,26 @@ def refund_payment(payment: PaymentTransaction, amount) -> tuple[str, str]:
         return "failed", f"無法連線綠界退刷：{error}"
 
     if ok:
-        payment.status = PaymentTransaction.STATUS_REFUNDED
-        payment.save(update_fields=["status", "updated_at"])
+        record_payment_refund(payment, amount)
         return "refunded", message
     return "failed", f"綠界退刷失敗：{message}"
+
+
+def record_payment_refund(payment: PaymentTransaction, amount) -> PaymentTransaction:
+    """
+    記一筆已完成的退款：累加 refunded_amount，累計達到付款金額才標成「已退款」，
+    否則是「部分退款」。以前不管退多少都直接標成已退款，單品項退貨後對帳會誤以為整筆都退了。
+    """
+    payment.refunded_amount = (
+        Decimal(str(payment.refunded_amount or 0)) + Decimal(str(amount or 0))
+    ).quantize(Decimal("0.01"))
+    payment.status = (
+        PaymentTransaction.STATUS_REFUNDED
+        if payment.refunded_amount >= Decimal(str(payment.amount))
+        else PaymentTransaction.STATUS_PARTIALLY_REFUNDED
+    )
+    payment.save(update_fields=["status", "refunded_amount", "updated_at"])
+    return payment
 
 
 def _build_item_name(order) -> str:
@@ -403,6 +421,15 @@ def _apply_payment_result(payment: PaymentTransaction, *, ecpay_trade_no, raw_re
     取得方式不同，所以共用同一個寫入函式，避免兩處邏輯之後改一邊漏改另一邊。
     呼叫端負責上鎖（select_for_update）跟包 transaction，這裡只單純寫入。
     """
+    if payment.status in (
+        PaymentTransaction.STATUS_REFUND_PENDING,
+        PaymentTransaction.STATUS_PARTIALLY_REFUNDED,
+        PaymentTransaction.STATUS_REFUNDED,
+    ):
+        # 已經進入退款流程：綠界重送的付款通知（或對帳）不能把狀態蓋回「付款成功」
+        logger.info("交易已在退款流程，略過付款結果: MerchantTradeNo=%s status=%s",
+                    payment.merchant_trade_no, payment.status)
+        return payment
     payment.ecpay_trade_no = ecpay_trade_no or payment.ecpay_trade_no
     payment.raw_response = raw_response
     payment.status = PaymentTransaction.STATUS_PAID if is_paid else PaymentTransaction.STATUS_FAILED

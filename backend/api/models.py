@@ -2791,10 +2791,17 @@ class ReturnRequest(models.Model):
     return_logistics_id = models.CharField(max_length=30, blank=True, null=True, db_column='return_logistics_id')
     return_cvs_validation_no = models.CharField(max_length=20, blank=True, null=True, db_column='return_cvs_validation_no')
     return_method = models.CharField(max_length=10, choices=RETURN_METHOD_CHOICES, blank=True, null=True, db_column='return_method')
-    # 建立逆物流失敗時的錯誤訊息，客服可以重試
+    # 逆物流異常：建立逆物流失敗，或綠界通知寄件失敗／遺失等狀況，客服要處理（可重試建立）
     return_logistics_error = models.TextField(blank=True, null=True, db_column='return_logistics_error')
+    # 綠界最近一次通知（或查詢）的逆物流狀態代碼與說明，見 platform_returns.RETURN_SHIPPED_CODES
+    return_logistics_status = models.CharField(max_length=10, blank=True, null=True, db_column='return_logistics_status')
+    return_logistics_status_msg = models.CharField(max_length=200, blank=True, null=True, db_column='return_logistics_status_msg')
+    return_logistics_status_at = models.DateTimeField(null=True, blank=True, db_column='return_logistics_status_at')
+    # 廠商驗收期限：綠界通知退貨送到廠商（黑貓配完、7-ELEVEN 廠商已取件）後 2 個工作天，
+    # 逾期沒確認，系統視為商品正常（見 platform_returns.auto_accept_overdue_inspection）
+    vendor_inspection_deadline = models.DateTimeField(null=True, blank=True, db_column='vendor_inspection_deadline')
     # 收到退貨的人回報的商品狀況（現在兩種寄回方式都是廠商收貨；platform 保留給舊資料）
-    RECEIVED_BY_CHOICES = [('vendor', '廠商'), ('platform', '平台客服')]
+    RECEIVED_BY_CHOICES = [('vendor', '廠商'), ('platform', '平台客服'), ('system', '系統（廠商逾期未驗收）')]
     CONDITION_CHOICES = [('ok', '商品正常'), ('problem', '商品有問題')]
     received_by = models.CharField(max_length=10, choices=RECEIVED_BY_CHOICES, blank=True, null=True, db_column='received_by')
     received_condition = models.CharField(max_length=10, choices=CONDITION_CHOICES, blank=True, null=True, db_column='received_condition')
@@ -2812,6 +2819,11 @@ class ReturnRequest(models.Model):
     rejected_at = models.DateTimeField(null=True, blank=True)
     returned_at = models.DateTimeField(null=True, blank=True)   # 廠商確認收到退回商品
     refunded_at = models.DateTimeField(null=True, blank=True)
+    # 取消申請：消費者在寄出前自行取消（consumer），或超過寄件期限沒寄出、由排程自動取消（system）
+    CANCELLED_BY_CHOICES = [('consumer', '消費者'), ('system', '系統（逾期未寄出）')]
+    cancelled_at = models.DateTimeField(null=True, blank=True, db_column='cancelled_at')
+    cancelled_by = models.CharField(max_length=10, choices=CANCELLED_BY_CHOICES, blank=True, null=True, db_column='cancelled_by')
+    cancel_reason = models.TextField(blank=True, null=True, db_column='cancel_reason')
 
     class Meta:
         db_table = 'Return_Request'

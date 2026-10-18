@@ -231,8 +231,8 @@ export const getVendorReturns = (
   })
 }
 
-// 退貨由平台處理：廠商只要確認收到宅配寄回的退貨並回報商品狀況
-// data: { vendor_id, return_id, condition: 'ok' | 'problem', note }
+// 退貨由平台處理：廠商只要確認收到退貨（宅配寄回倉庫／7-ELEVEN 退貨門市取件）並回報商品狀況
+// data: { vendor_id, return_id, condition: 'ok' | 'problem', note, photo_urls?: string[]（最多 5 張） }
 export const confirmVendorReturnReceived = (data) => {
   return api.post('/vendor/return/confirmReceived', data)
 }

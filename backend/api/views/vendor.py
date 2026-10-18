@@ -322,10 +322,14 @@ def vendor_login(request):
     except Exception:
         pass
 
+    from api.auth_tokens import issue_vendor_token
+
     return Response({
         "success": True,
         "err": "",
-        "vendor_id": vendor.vendor_id
+        "vendor_id": vendor.vendor_id,
+        # 之後每個廠商 API 都要帶 Authorization: Bearer <token>（見 api/auth_tokens.py）
+        "token": issue_vendor_token(vendor),
     }, status=status.HTTP_200_OK)
 
 
@@ -404,10 +408,14 @@ def vendor_change_password(request):
     vendor.password_updated_at = timezone.now()
     vendor.save(update_fields=["password", "password_updated_at"])
 
+    from api.auth_tokens import issue_vendor_token
+
     return Response({
         "success": True,
         "err": "",
         "password_updated_at": vendor.password_updated_at,
+        # 改密碼後舊的 token 全部失效（其他裝置會被登出），這台換成新 token 繼續使用
+        "token": issue_vendor_token(vendor),
     }, status=status.HTTP_200_OK)
 
 def _find_vendor_by_email(email):
@@ -3729,6 +3737,8 @@ def _get_return_request_for_vendor(return_id, vendor_id):
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def vendor_return_getlist(request):
+    from api.platform_returns import can_confirm_after_auto_cancel
+
     vendor_id = request.GET.get("vendor_id")
     status_filter = request.GET.get("status")
 
@@ -3769,9 +3779,18 @@ def vendor_return_getlist(request):
             'ecpay_return_order_no': r.ecpay_return_order_no,
             'return_ship_deadline': r.return_ship_deadline,
             'needs_vendor_confirmation': bool(r.return_method) and r.status in ('approved', 'returning'),
+            # 退貨送到後的驗收期限（2 個工作天），逾期系統視為商品正常
+            'vendor_inspection_deadline': r.vendor_inspection_deadline,
+            # 逾期被系統自動取消、但廠商其實收到了：取消後 7 天內仍可確認收貨（黑貓已收件、綠界通知沒送到的情況）
+            'can_confirm_after_auto_cancel': (
+                bool(r.return_method) and r.status == 'cancelled' and can_confirm_after_auto_cancel(r)
+            ),
+            'cancelled_by': r.cancelled_by,
+            'return_logistics_status_msg': r.return_logistics_status_msg,
             'received_by': r.received_by,
             'received_condition': r.received_condition,
             'received_note': r.received_note,
+            'received_photo_urls': r.received_photo_urls or [],
             'returned_at': r.returned_at,
             'refunded_at': r.refunded_at,
         })
@@ -3793,7 +3812,7 @@ def vendor_return_review(request):
 @permission_classes([AllowAny])
 def vendor_return_confirm_received(request):
     """
-    廠商確認收到黑貓寄回的退貨，並回報商品狀況（正常／有問題＋說明、最多 5 張照片網址）。
+    廠商確認收到退貨（宅配由黑貓寄回倉庫、7-ELEVEN 寄到廠商的退貨門市），並回報商品狀況（正常／有問題＋說明、最多 5 張照片網址）。
     這是廠商在退貨流程裡唯一要做的事；退款由平台客服確認後執行。
     """
     from api.platform_returns import ReturnFlowError, record_received

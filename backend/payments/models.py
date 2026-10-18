@@ -15,16 +15,21 @@ class PaymentTransaction(models.Model):
     # ECPay 正式環境跑，測試帳號無法驗證），先標成「待退款」讓廠商/客服知道
     # 要去綠界後台手動處理，之後正式帳號申請下來、DoAction 串好了再改成自動退款。
     STATUS_REFUND_PENDING = "refund_pending"
-    # 退款完成：綠界退刷成功，或客服到綠界後台人工退款後回填
+    # 退款完成：綠界退刷成功，或客服到綠界後台人工退款後回填；累計退款金額達到付款金額才算
     STATUS_REFUNDED = "refunded"
+    # 部分退款：單品項退貨退了一部分，累計退款金額還沒到付款金額
+    STATUS_PARTIALLY_REFUNDED = "partially_refunded"
 
     STATUS_CHOICES = [
         (STATUS_PENDING, "待付款"),
         (STATUS_PAID, "付款成功"),
         (STATUS_FAILED, "付款失敗"),
         (STATUS_REFUND_PENDING, "待退款"),
+        (STATUS_PARTIALLY_REFUNDED, "部分退款"),
         (STATUS_REFUNDED, "已退款"),
     ]
+    # 曾經付款成功的狀態（之後可能退過款）：挑訂單該顯示哪筆付款紀錄時優先挑這些
+    SETTLED_STATUSES = (STATUS_PAID, STATUS_REFUND_PENDING, STATUS_PARTIALLY_REFUNDED, STATUS_REFUNDED)
 
     payment_transaction_id = models.BigAutoField(primary_key=True)
 
@@ -43,6 +48,9 @@ class PaymentTransaction(models.Model):
     ecpay_trade_no = models.CharField(max_length=20, blank=True, null=True, db_column="ecpay_trade_no")
 
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING, db_column="status")
+
+    # 累計已退款金額（綠界退刷成功或客服人工退款回填時累加），對帳用
+    refunded_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0, db_column="refunded_amount")
 
     # 綠界 ReturnURL / OrderResultURL 回傳的原始 payload，留底供對帳、除錯
     raw_response = models.JSONField(blank=True, null=True, db_column="raw_response")

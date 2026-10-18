@@ -52,36 +52,6 @@ function CardIcon() {
   );
 }
 
-function TransferIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-4 w-4"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-    >
-      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z" />
-      <path d="M7 10h10M7 14h6" />
-    </svg>
-  );
-}
-
-function CodIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-4 w-4"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-    >
-      <circle cx="12" cy="12" r="10" />
-      <path d="M12 6v6l4 2" />
-    </svg>
-  );
-}
-
 function ShieldIcon() {
   return (
     <svg
@@ -96,10 +66,11 @@ function ShieldIcon() {
   );
 }
 
+// 目前只開放信用卡（綠界）：付款結果由綠界伺服器通知後端，前端不能自己宣告「已付款」。
+// 轉帳、貨到付款以前是前端直接把訂單標成已付款，但平台沒有收款流程
+// （沒有匯款帳號與對帳、物流也沒有代收貨款），等這些流程做好再加回來。
 const METHODS = [
   { key: "card", label: "信用卡", Icon: CardIcon },
-  { key: "transfer", label: "轉帳", Icon: TransferIcon },
-  { key: "cod", label: "貨到付款", Icon: CodIcon },
 ];
 
 function digitsOnly(s) {
@@ -152,7 +123,6 @@ function submitEcpayForm({ action, method, fields }) {
 }
 
 export default function CheckoutPage({
-  onPaid,
   onBack,
   onGoToLogin,
   cartItems = [],
@@ -869,154 +839,8 @@ export default function CheckoutPage({
         return; 
       }
 
-      const txRes = await fetch(
-        `${API_BASE_URL}/api/consumer/transaction/create`,
-        {
-          method: "POST",
-
-          headers: {
-            "Content-Type":
-              "application/json",
-          },
-
-          body: JSON.stringify({
-            wallet_type: "koc",
-
-            Wallets_id: 1,
-
-            Type: "pay",
-
-            Amount:
-              Math.round(grandTotal),
-
-            Reference_type:
-              "order",
-
-            Reference_id:
-              orderId,
-          }),
-        }
-      );
-
-      const txData =
-        await txRes
-          .json()
-          .catch(() => ({}));
-
-      await fetch(
-        `${API_BASE_URL}/api/consumer/payment/update`,
-        {
-          method: "POST",
-
-          headers: {
-            "Content-Type":
-              "application/json",
-
-            Authorization:
-              `Bearer ${token}`,
-          },
-
-          body: JSON.stringify({
-            Order_id:
-              orderId,
-
-            payment_method:
-              method,
-
-            payment_status:
-              "paid",
-
-            transaction_id:
-              txData.Transaction_ID,
-          }),
-        }
-      );
-
-      await fetch(
-        `${API_BASE_URL}/api/consumer/payments/result`,
-        {
-          method: "POST",
-
-          headers: {
-            "Content-Type":
-              "application/json",
-
-            Authorization:
-              `Bearer ${token}`,
-          },
-
-          body: JSON.stringify({
-            Order_id:
-              orderId,
-
-            payment_status:
-              "paid",
-          }),
-        }
-      );
-
-      // GA4：轉帳／貨到付款不會經過綠界付款結果頁（PaymentResultPage），
-      // 在這裡標記為已付款後直接送 purchase，否則這些訂單只會被算成「開始結帳」
-      if (typeof window.gtag === 'function') {
-        window.gtag('event', 'purchase', {
-          transaction_id: String(orderId),
-          currency: 'TWD',
-          value: grandTotal,
-          coupon: appliedCoupon ? appliedCoupon.code : undefined,
-          link_ref: getKocRef(),
-          payment_type: method,
-          items: normalizedCartItems.map((item) => ({
-            item_id: String(item.productId ?? item.Product_id ?? item.product_id ?? item.id),
-            item_name: item.name ?? item.productName ?? '',
-            price: item.price ?? 0,
-            quantity: item.qty ?? item.quantity ?? item.Quantity ?? 1,
-          })),
-        });
-      }
-
-      for (
-        const item
-        of normalizedCartItems
-      ) {
-        const cartItemId =
-          item.cartItemId ??
-          item.id;
-
-        if (
-          !cartItemId ||
-          item.buyNow
-        ) {
-          continue;
-        }
-
-        await fetch(
-          `${API_BASE_URL}/api/consumer/cart/item/delete`,
-          {
-            method: "DELETE",
-
-            headers: {
-              "Content-Type":
-                "application/json",
-            },
-
-            body: JSON.stringify({
-              Cart_item_id:
-                cartItemId,
-            }),
-          }
-        ).catch(() => {});
-      }
-
-      setSubmitState("success");
-
-      setTimeout(() => {
-        setSubmitState("idle");
-
-        onPaid?.({
-          orderId,
-        });
-      }, 2000);
-
+      // 只開放信用卡付款（見 METHODS 的說明），不會走到這裡
+      throw new Error("目前僅支援信用卡付款");
     } catch (err) {
       setSubmitState("error");
 

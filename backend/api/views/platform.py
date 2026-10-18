@@ -72,6 +72,7 @@ from api.koc_commission import (
 )
 from api.views.koc import _get_undeclared_amount, _get_unapproved_declared_amount
 from api.koc_performance import koc_campaign_performance
+from api.auth_tokens import current_id
 
 logger = logging.getLogger(__name__)
 
@@ -152,10 +153,10 @@ def require_admin_role(request, allowed_roles, source='data'):
     回傳 (None, Response) 代表沒通過，呼叫端要直接把這個 Response 回傳給前端、
     不能繼續往下執行。
     """
-    admin_id = (
-        request.data.get('Admin_id') if source == 'data'
-        else request.query_params.get('Admin_id')
-    )
+    params = request.data if source == 'data' else request.query_params
+    # 沒帶 Admin_id 就用登入 token 的管理員（AuthTokenMiddleware 已確認兩者一致），
+    # 角色檢查不會因為少帶參數就被跳過
+    admin_id = params.get('Admin_id') or params.get('admin_id') or current_id(request, 'admin')
 
     if not admin_id:
         return None, Response({
@@ -2353,11 +2354,17 @@ def _serialize_platform_return(r):
         'ecpay_return_order_no': r.ecpay_return_order_no,
         'return_cvs_validation_no': r.return_cvs_validation_no,
         'return_logistics_error': r.return_logistics_error,
+        'return_logistics_status': r.return_logistics_status,
+        'return_logistics_status_msg': r.return_logistics_status_msg,
+        'vendor_inspection_deadline': r.vendor_inspection_deadline,
         'packing_proof_urls': r.packing_proof_urls,
         'received_by': r.received_by,
         'received_condition': r.received_condition,
         'received_note': r.received_note,
         'received_photo_urls': r.received_photo_urls,
+        'cancelled_at': r.cancelled_at,
+        'cancelled_by': r.cancelled_by,
+        'cancel_reason': r.cancel_reason,
         'refund_method': r.refund_method,
         'refund_error': r.refund_error,
         'ecpay_refund_trade_no': r.ecpay_refund_trade_no,
@@ -2386,6 +2393,10 @@ def admin_list_returns(request):
     method = request.query_params.get('method')
     if method:
         returns = returns.filter(return_method=method)
+    # 廠商收貨回報的商品狀況（ok／problem），客服工作台的「廠商回報商品有問題」用
+    condition = request.query_params.get('condition')
+    if condition:
+        returns = returns.filter(received_condition=condition)
     return Response({
         'success': True,
         'err': '',
@@ -2475,10 +2486,12 @@ def admin_support_dashboard(request):
         'counts': {
             # 已收到退貨（廠商或客服回報過狀況），等客服確認退款
             'awaiting_refund': returns.filter(status='received').count(),
+            # 其中廠商回報商品有問題的，要先看說明與照片判斷退款或拒絕
+            'problem_reports': returns.filter(status='received', received_condition='problem').count(),
             # 已確認退款、等客服到綠界後台人工退款
             'manual_refund': returns.filter(status='refunding').count(),
-            # 逆物流建立失敗，要重試或人工協助
-            'logistics_errors': returns.filter(status='approved').exclude(return_logistics_error__isnull=True).exclude(return_logistics_error='').count(),
+            # 逆物流異常（建立失敗，或綠界通知寄件逾期、取件失敗、遺失等），要重試或人工協助
+            'logistics_errors': returns.filter(status__in=['approved', 'returning']).exclude(return_logistics_error__isnull=True).exclude(return_logistics_error='').count(),
             'invoice_failed': Order.objects.filter(invoice_status='failed').count(),
             'unread_support': SupportMessage.objects.filter(sender_role__in=['vendor', 'user'], is_read=False).count(),
         },
@@ -2498,7 +2511,7 @@ ORDER_STATUS_LABELS = {
 }
 ORDER_PAYMENT_LABELS = {
     'unpaid': '未付款', 'pending': '待付款', 'paid': '已付款', 'completed': '已付款', 'failed': '付款失敗',
-    'refund_pending': '待退款', 'refunded': '已退款',
+    'refund_pending': '待退款', 'partially_refunded': '部分退款', 'refunded': '已退款',
 }
 ORDER_SHIPPING_LABELS = {
     'unshipped': '待出貨', 'preparing': '備貨中', 'shipped': '已出貨', 'delivered': '已送達', 'cancelled': '已取消',
@@ -4569,6 +4582,14 @@ def admin_login(request):
             status=status.HTTP_401_UNAUTHORIZED
         )
 
+    from api.auth_tokens import is_admin_disabled, issue_admin_token
+
+    if is_admin_disabled(admin):
+        return Response(
+            {'success': False, 'err': '此管理員帳號已停用'},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
     admin.last_login_at = timezone.now()
     admin.save(update_fields=['last_login_at'])
     # 給「登入與安全性」頁面用；寫入失敗不影響登入（函式內部自己吞例外）
@@ -4576,6 +4597,8 @@ def admin_login(request):
 
     return Response({
         'success': True,
+        # 之後每個平台 API 都要帶 Authorization: Bearer <token>（見 api/auth_tokens.py）
+        'token': issue_admin_token(admin),
         'Admin_id': admin.admin_id,
         'Name': admin.name,
         'Email': admin.email,
@@ -5108,6 +5131,7 @@ def admin_resolve_return_dispute(request):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(FINANCE_ADMIN_ROLES)
 def admin_get_tax_forms(request):
     """
     勞報單列表，給平台/財務審核用。
@@ -5153,6 +5177,7 @@ def admin_get_tax_forms(request):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
+@admin_role_required(FINANCE_ADMIN_ROLES)
 def admin_review_tax_form(request):
     """
     平台/財務審核勞報單：通過或退回。
@@ -5190,7 +5215,8 @@ def admin_review_tax_form(request):
 
     form.status = 'approved' if action == 'approve' else 'rejected'
     form.reviewed_at = timezone.now()
-    form.reviewed_by_admin_id = str(admin_id)
+    # 審核人記登入的管理員（middleware 已確認參數的 admin_id 就是本人）
+    form.reviewed_by_admin_id = str(current_id(request, 'admin') or admin_id)
     form.reject_reason = reject_reason if action == 'reject' else None
     form.save(update_fields=['status', 'reviewed_at', 'reviewed_by_admin_id', 'reject_reason'])
 

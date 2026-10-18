@@ -18,6 +18,7 @@ from .services import (
     query_trade_info,
     reconcile_payment_from_query,
 )
+from api.test_auth_helpers import with_auth_client
 
 # 綠界公開測試帳號（AIO 金流），來源：SKILL.md §測試帳號，非正式環境機密
 ECPAY_TEST_SETTINGS = dict(
@@ -33,6 +34,7 @@ ECPAY_TEST_SETTINGS = dict(
 
 
 @override_settings(**ECPAY_TEST_SETTINGS)
+@with_auth_client
 class PaymentsTestCase(TestCase):
     """共用的訂單/商品資料建置，供 create_payment 與 ecpay_return 兩組測試共用"""
 

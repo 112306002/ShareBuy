@@ -33,6 +33,7 @@ from api.views.vendor import (
     vendor_return_confirm_received, vendor_return_getlist, vendor_return_process_refund, vendor_return_review,
 )
 from payments.models import PaymentTransaction
+from api.test_auth_helpers import auth_header
 
 
 def _urlopen_returning(body):
@@ -97,11 +98,13 @@ class PlatformReturnFlowTest(TestCase):
     def _apply_return(self, order):
         request = self.factory.post('/', {
             'Order_id': str(order.order_id), 'User_id': self.consumer.user_id, 'reason': 'no_longer_needed',
-        }, content_type='application/json')
+        }, content_type='application/json', **auth_header(self.consumer))
         return create_return_request(request)
 
-    def _post(self, view, data):
-        return view(self.factory.post('/', data, content_type='application/json'))
+    def _post(self, view, data, as_user=None):
+        # 消費者端 API 用登入 token 認人（直接呼叫 view 不經過 middleware，標頭由 current_user_id 解）
+        return view(self.factory.post('/', data, content_type='application/json',
+                                      **auth_header(as_user or self.consumer)))
 
     # ---- 1. 申請自動通過 + 逆物流 ----
 
@@ -386,3 +389,371 @@ class PlatformReturnFlowTest(TestCase):
         res = get_vendor_receivables(self.factory.get('/', {'vendor_id': self.vendor.vendor_id}))
         self.assertEqual(res.data['pending_adjustments'], [])
         self.assertEqual(len(res.data['batches'][0]['deductions']), 2)
+
+    # ---- 7. 重複退款、重複退貨 ----
+
+    def test_refund_interrupted_after_accounting_cannot_be_refunded_again(self):
+        order, return_request = self._received_home_return()
+        with patch('payments.services.refund_payment', side_effect=RuntimeError('連線中斷')):
+            with self.assertRaises(RuntimeError):
+                self._post(admin_return_refund, {
+                    'Admin_id': self.support.admin_id, 'return_id': str(return_request.return_id)})
+
+        # 帳務做完後就離開 received，中斷的這筆停在待人工退款
+        return_request.refresh_from_db()
+        self.assertEqual(return_request.status, 'refunding')
+        self.assertEqual(return_request.refund_method, 'manual')
+        fee_count = VendorPayoutAdjustment.objects.filter(vendor=self.vendor).count()
+
+        res = self._post(admin_return_refund, {
+            'Admin_id': self.support.admin_id, 'return_id': str(return_request.return_id)})
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(VendorPayoutAdjustment.objects.filter(vendor=self.vendor).count(), fee_count)
+
+    def _apply_item_return(self, order, quantity):
+        item = OrderItem.objects.get(order=order)
+        with patch('api.views.shipping.urlopen', _urlopen_returning('1|OK')):
+            return self._post(create_return_request, {
+                'Order_id': str(order.order_id), 'User_id': self.consumer.user_id, 'reason': 'no_longer_needed',
+                'Order_item_id': item.order_item_id, 'quantity': quantity,
+            })
+
+    def test_refunded_item_quantity_cannot_be_returned_again(self):
+        order = self._order('HOME')
+        res = self._apply_item_return(order, 1)
+        self.assertEqual(res.status_code, 201, res.data)
+        ReturnRequest.objects.filter(return_id=res.data['return_id']).update(status='refunded')
+
+        # 買 2 件、已退 1 件：只能再退 1 件，也不能改成整張退貨
+        res = self._apply_item_return(order, 2)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('1 到 1', res.data['err'])
+        with patch('api.views.shipping.urlopen', _urlopen_returning('1|OK')):
+            res = self._apply_return(order)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('無法整張退貨', res.data['err'])
+
+        res = self._apply_item_return(order, 1)
+        self.assertEqual(res.status_code, 201, res.data)
+        ReturnRequest.objects.filter(return_id=res.data['return_id']).update(status='refunded')
+
+        res = self._apply_item_return(order, 1)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('已全部退款完成', res.data['err'])
+
+    def test_item_refund_uses_paid_subtotal_without_shipping(self):
+        # 原價 1000 × 2，優惠碼折扣後實付 1800，加運費 100 = 2100
+        order = self._order('HOME')
+        OrderItem.objects.filter(order=order).update(subtotal=Decimal('1800'))
+        Order.objects.filter(pk=order.pk).update(total_amount=Decimal('1900'))
+
+        res = self._apply_item_return(order, 1)
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(Decimal(res.data['requested_amount']), Decimal('900.00'))
+
+    def test_item_refund_last_unit_absorbs_rounding(self):
+        order = self._order('HOME')
+        OrderItem.objects.filter(order=order).update(quantity=3, subtotal=Decimal('1000'))
+
+        amounts = []
+        for _ in range(3):
+            res = self._apply_item_return(order, 1)
+            self.assertEqual(res.status_code, 201, res.data)
+            amounts.append(Decimal(res.data['requested_amount']))
+            ReturnRequest.objects.filter(return_id=res.data['return_id']).update(status='refunded')
+        self.assertEqual(amounts, [Decimal('333.33'), Decimal('333.33'), Decimal('333.34')])
+        self.assertEqual(sum(amounts), Decimal('1000'))
+
+    # ---- 8. 取消退貨、逾期自動取消 ----
+
+    def _cancel(self, return_request):
+        from api.views.consumer import cancel_return_request
+        return self._post(cancel_return_request, {
+            'Return_id': str(return_request.return_id), 'User_id': self.consumer.user_id})
+
+    def test_consumer_cancels_before_shipping_and_can_reapply(self):
+        from api.views.constants import has_unresolved_return_request
+        order, return_request = self._home_return()
+        res = self._cancel(return_request)
+        self.assertEqual(res.status_code, 200, res.data)
+        return_request.refresh_from_db()
+        self.assertEqual((return_request.status, return_request.cancelled_by), ('cancelled', 'consumer'))
+        self.assertFalse(has_unresolved_return_request(order))
+
+        res = vendor_return_getlist(self.factory.get('/', {'vendor_id': self.vendor.vendor_id}))
+        self.assertFalse(res.data[0]['needs_vendor_confirmation'])
+
+        with patch('api.views.shipping.urlopen', _urlopen_returning('1|OK')):
+            res = self._apply_return(order)
+        self.assertEqual(res.status_code, 201, res.data)
+
+    def test_cannot_cancel_after_shipped_or_by_other_user(self):
+        _order, return_request = self._home_return()
+        other = User.objects.create(role='consumer', name='別人', email='o@ret.test', password='x')
+        from api.views.consumer import cancel_return_request
+        res = self._post(cancel_return_request, {'Return_id': str(return_request.return_id), 'User_id': other.user_id},
+                         as_user=other)
+        self.assertIn(res.status_code, (403, 404))
+
+        ReturnRequest.objects.filter(pk=return_request.pk).update(status='returning')
+        res = self._cancel(return_request)
+        self.assertEqual(res.status_code, 400)
+        return_request.refresh_from_db()
+        self.assertEqual(return_request.status, 'returning')
+
+    def test_expired_shipments_are_auto_cancelled(self):
+        from django.core.management import call_command
+        self._set_return_store()
+        home_order, home_return = self._home_return()
+        cvs_order = self._order('CVS')
+        with patch('api.views.shipping.urlopen', _urlopen_returning(self.C2C_OK)):
+            self._apply_return(cvs_order)
+        cvs_return = ReturnRequest.objects.get(order=cvs_order)
+        shipped_order = self._order('HOME')
+        with patch('api.views.shipping.urlopen', _urlopen_returning('1|OK')):
+            self._apply_return(shipped_order)
+        shipped_return = ReturnRequest.objects.get(order=shipped_order)
+
+        past = timezone.now() - timedelta(hours=1)
+        ReturnRequest.objects.update(return_ship_deadline=past)
+        ReturnRequest.objects.filter(pk=shipped_return.pk).update(status='returning')
+
+        # 7-ELEVEN 退貨取消前會查綠界：這裡模擬查到還沒寄出（訂單處理中）
+        with patch('api.views.shipping.query_ecpay_logistics_status_raw',
+                   return_value={'LogisticsStatus': '300', 'LogisticsStatusName': '訂單處理中'}):
+            call_command('expire_return_shipments', stdout=MagicMock())
+
+        for r in (home_return, cvs_return):
+            r.refresh_from_db()
+            self.assertEqual((r.status, r.cancelled_by, r.return_ship_expired), ('cancelled', 'system', True))
+        shipped_return.refresh_from_db()
+        self.assertEqual(shipped_return.status, 'returning')
+
+    # ---- 9. 廠商回報商品有問題 → 通知客服 ----
+
+    def test_problem_report_emails_support_and_shows_on_dashboard(self):
+        from django.core import mail
+        _order, return_request = self._home_return()
+        res = self._post(vendor_return_confirm_received, {
+            'vendor_id': self.vendor.vendor_id, 'return_id': str(return_request.return_id),
+            'condition': 'problem', 'note': '少一瓶', 'photo_urls': ['https://cdn.test/a.png']})
+        self.assertEqual(res.status_code, 200, res.data)
+
+        # 只寄給客服（support／super_admin），審核員不會收到
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ['support@ret.test'])
+        self.assertIn('少一瓶', mail.outbox[0].body)
+
+        res = admin_support_dashboard(self.factory.get('/', {'Admin_id': self.support.admin_id}))
+        self.assertEqual(res.data['counts']['problem_reports'], 1)
+        res = admin_list_returns(self.factory.get('/', {'Admin_id': self.support.admin_id, 'condition': 'problem'}))
+        self.assertEqual([r['return_id'] for r in res.data['returns']], [str(return_request.return_id)])
+
+    def test_ok_report_does_not_email_support(self):
+        from django.core import mail
+        self._received_home_return()
+        self.assertEqual(len(mail.outbox), 0)
+
+    # ---- 10. 部分退款不會把付款紀錄標成已全額退款 ----
+
+    def _refund_item_return(self, order, quantity):
+        res = self._apply_item_return(order, quantity)
+        self.assertEqual(res.status_code, 201, res.data)
+        return_id = res.data['return_id']
+        self._post(vendor_return_confirm_received, {
+            'vendor_id': self.vendor.vendor_id, 'return_id': return_id, 'condition': 'ok'})
+        res = self._post(admin_return_refund, {'Admin_id': self.support.admin_id, 'return_id': return_id})
+        self.assertEqual(res.data['return']['status'], 'refunding', res.data)
+        res = self._post(admin_return_manual_refunded, {
+            'Admin_id': self.support.admin_id, 'return_id': return_id, 'ecpay_refund_trade_no': f'R-{return_id[:8]}'})
+        self.assertEqual(res.status_code, 200, res.data)
+
+    def test_partial_refunds_accumulate_on_payment(self):
+        order = self._order('HOME')  # 1000 × 2 + 運費 100 = 2100
+        payment = PaymentTransaction.objects.get(order=order)
+
+        self._refund_item_return(order, 1)
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, PaymentTransaction.STATUS_PARTIALLY_REFUNDED)
+        self.assertEqual(payment.refunded_amount, Decimal('1000.00'))
+
+        # 單品項退貨不退運費，兩件都退完累計 2000 < 2100，仍是部分退款
+        self._refund_item_return(order, 1)
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, PaymentTransaction.STATUS_PARTIALLY_REFUNDED)
+        self.assertEqual(payment.refunded_amount, Decimal('2000.00'))
+
+    def test_full_refund_marks_payment_refunded(self):
+        order, return_request = self._received_home_return()
+        self._post(admin_return_refund, {'Admin_id': self.support.admin_id, 'return_id': str(return_request.return_id)})
+        self._post(admin_return_manual_refunded, {
+            'Admin_id': self.support.admin_id, 'return_id': str(return_request.return_id), 'ecpay_refund_trade_no': 'R-1'})
+        payment = PaymentTransaction.objects.get(order=order)
+        self.assertEqual((payment.status, payment.refunded_amount),
+                         (PaymentTransaction.STATUS_REFUNDED, Decimal('2100.00')))
+
+    def test_late_payment_callback_does_not_undo_refund(self):
+        from payments.services import _apply_payment_result
+        order = self._order('HOME')
+        self._refund_item_return(order, 1)
+        payment = PaymentTransaction.objects.get(order=order)
+        _apply_payment_result(payment, ecpay_trade_no='x', raw_response={}, is_paid=True)
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, PaymentTransaction.STATUS_PARTIALLY_REFUNDED)
+
+    # ---- 11. 逆物流狀態代碼 ----
+
+    def _return_callback(self, logistics_id, code, msg=''):
+        from api.views.shipping import ecpay_return_logistics_status_callback, generate_ecpay_check_mac_value
+        payload = {'AllPayLogisticsID': logistics_id, 'RtnCode': code, 'RtnMsg': msg, 'MerchantID': '2000132'}
+        payload['CheckMacValue'] = generate_ecpay_check_mac_value(payload)
+        res = ecpay_return_logistics_status_callback(self.factory.post('/', payload))
+        self.assertEqual(res.content, b'1|OK')
+
+    def test_home_return_callback_uses_status_codes(self):
+        _order, return_request = self._home_return()
+        # 退貨訂單處理中：還沒收件，不能當成已寄出
+        self._return_callback('1234567', '325', '退貨訂單處理中')
+        return_request.refresh_from_db()
+        self.assertEqual(return_request.status, 'approved')
+        # 黑貓到府沒收到件：記成逆物流異常
+        self._return_callback('1234567', '7027', '無件可退')
+        return_request.refresh_from_db()
+        self.assertEqual(return_request.status, 'approved')
+        self.assertIn('7027', return_request.return_logistics_error)
+        res = admin_support_dashboard(self.factory.get('/', {'Admin_id': self.support.admin_id}))
+        self.assertEqual(res.data['counts']['logistics_errors'], 1)
+        # 轉運中（即集貨）：真的收件了
+        self._return_callback('1234567', '3001', '轉運中(即集貨)')
+        return_request.refresh_from_db()
+        self.assertEqual((return_request.status, return_request.return_logistics_error), ('returning', None))
+        self.assertEqual(return_request.return_logistics_status, '3001')
+
+    def test_cvs_return_callback_records_lost_parcel_after_shipping(self):
+        self._set_return_store()
+        order = self._order('CVS')
+        with patch('api.views.shipping.urlopen', _urlopen_returning(self.C2C_OK)):
+            self._apply_return(order)
+        self._return_callback('3300001', '2068', '賣家已到門市寄件')
+        self._return_callback('3300001', '7018', '包裹遺失，進入賠償程序')
+        return_request = ReturnRequest.objects.get(order=order)
+        self.assertEqual(return_request.status, 'returning')
+        self.assertIn('包裹遺失', return_request.return_logistics_error)
+
+    def test_expire_queries_cvs_status_before_cancelling(self):
+        from django.core.management import call_command
+        self._set_return_store()
+        order = self._order('CVS')
+        with patch('api.views.shipping.urlopen', _urlopen_returning(self.C2C_OK)):
+            self._apply_return(order)
+        ReturnRequest.objects.update(return_ship_deadline=timezone.now() - timedelta(hours=1))
+
+        # 消費者其實寄了、只是綠界通知沒送到：查到 2068 就改成退回中，不取消
+        with patch('api.views.shipping.query_ecpay_logistics_status_raw',
+                   return_value={'LogisticsStatus': '2068', 'LogisticsStatusName': '賣家已到門市寄件'}):
+            call_command('expire_return_shipments', stdout=MagicMock())
+        return_request = ReturnRequest.objects.get(order=order)
+        self.assertEqual(return_request.status, 'returning')
+
+    def test_vendor_can_confirm_after_wrong_auto_cancel(self):
+        from django.core.management import call_command
+        order, return_request = self._home_return()
+        ReturnRequest.objects.update(return_ship_deadline=timezone.now() - timedelta(hours=1))
+        call_command('expire_return_shipments', stdout=MagicMock())
+        return_request.refresh_from_db()
+        self.assertEqual((return_request.status, return_request.cancelled_by), ('cancelled', 'system'))
+
+        res = vendor_return_getlist(self.factory.get('/', {'vendor_id': self.vendor.vendor_id}))
+        self.assertTrue(res.data[0]['can_confirm_after_auto_cancel'])
+
+        # 黑貓其實收件了：廠商收到後仍可確認收貨，退貨接著走退款
+        res = self._post(vendor_return_confirm_received, {
+            'vendor_id': self.vendor.vendor_id, 'return_id': str(return_request.return_id), 'condition': 'ok'})
+        self.assertEqual(res.status_code, 200, res.data)
+        return_request.refresh_from_db()
+        self.assertEqual(return_request.status, 'received')
+
+    def test_late_confirm_blocked_when_reapplied_or_too_old(self):
+        from django.core.management import call_command
+        order, return_request = self._home_return()
+        ReturnRequest.objects.update(return_ship_deadline=timezone.now() - timedelta(hours=1))
+        call_command('expire_return_shipments', stdout=MagicMock())
+
+        # 消費者已重新申請：舊的那筆不能再確認
+        with patch('api.views.shipping.urlopen', _urlopen_returning('1|OK')):
+            self.assertEqual(self._apply_return(order).status_code, 201)
+        res = self._post(vendor_return_confirm_received, {
+            'vendor_id': self.vendor.vendor_id, 'return_id': str(return_request.return_id), 'condition': 'ok'})
+        self.assertEqual(res.status_code, 400)
+
+        ReturnRequest.objects.exclude(pk=return_request.pk).update(status='cancelled', cancelled_by='consumer')
+        ReturnRequest.objects.filter(pk=return_request.pk).update(cancelled_at=timezone.now() - timedelta(days=8))
+        res = self._post(vendor_return_confirm_received, {
+            'vendor_id': self.vendor.vendor_id, 'return_id': str(return_request.return_id), 'condition': 'ok'})
+        self.assertEqual(res.status_code, 400)
+
+    # ---- 12. 廠商驗收期限（2 個工作天，逾期視為商品正常） ----
+
+    def test_inspection_deadline_skips_weekends(self):
+        from datetime import datetime
+        from api.platform_returns import inspection_deadline_from
+        tz = timezone.get_current_timezone()
+        friday = timezone.make_aware(datetime(2026, 10, 16, 10, 0), tz)
+        monday = timezone.make_aware(datetime(2026, 10, 19, 22, 0), tz)
+        self.assertEqual(timezone.localtime(inspection_deadline_from(friday)).replace(tzinfo=None),
+                         datetime(2026, 10, 20, 23, 59, 59))  # 週五送達 → 下週二
+        self.assertEqual(timezone.localtime(inspection_deadline_from(monday)).replace(tzinfo=None),
+                         datetime(2026, 10, 21, 23, 59, 59))  # 週一送達 → 週三
+
+    def test_deadline_starts_when_delivered_and_overdue_is_auto_accepted(self):
+        from django.core.management import call_command
+        _order, return_request = self._home_return()
+        self._return_callback('1234567', '3001', '轉運中(即集貨)')
+        return_request.refresh_from_db()
+        self.assertIsNone(return_request.vendor_inspection_deadline)  # 還在路上，不算
+
+        self._return_callback('1234567', '3003', '配完')
+        return_request.refresh_from_db()
+        self.assertIsNotNone(return_request.vendor_inspection_deadline)
+        res = vendor_return_getlist(self.factory.get('/', {'vendor_id': self.vendor.vendor_id}))
+        self.assertIsNotNone(res.data[0]['vendor_inspection_deadline'])
+
+        # 期限還沒到：排程不動
+        call_command('expire_return_shipments', stdout=MagicMock())
+        return_request.refresh_from_db()
+        self.assertEqual(return_request.status, 'returning')
+
+        ReturnRequest.objects.filter(pk=return_request.pk).update(
+            vendor_inspection_deadline=timezone.now() - timedelta(minutes=1))
+        call_command('expire_return_shipments', stdout=MagicMock())
+        return_request.refresh_from_db()
+        self.assertEqual((return_request.status, return_request.received_by, return_request.received_condition),
+                         ('received', 'system', 'ok'))
+        # 進到客服的「待確認退款」，退款仍由客服執行
+        res = admin_support_dashboard(self.factory.get('/', {'Admin_id': self.support.admin_id}))
+        self.assertEqual(res.data['counts']['awaiting_refund'], 1)
+
+    def test_cvs_deadline_starts_when_vendor_picks_up(self):
+        self._set_return_store()
+        order = self._order('CVS')
+        with patch('api.views.shipping.urlopen', _urlopen_returning(self.C2C_OK)):
+            self._apply_return(order)
+        self._return_callback('3300001', '2073', '包裹配達取件門市')
+        return_request = ReturnRequest.objects.get(order=order)
+        self.assertIsNone(return_request.vendor_inspection_deadline)  # 到門市但廠商還沒取件
+        self._return_callback('3300001', '2067', '買家已到店取貨')
+        return_request.refresh_from_db()
+        self.assertIsNotNone(return_request.vendor_inspection_deadline)
+
+    def test_vendor_confirming_before_deadline_is_not_overridden(self):
+        from django.core.management import call_command
+        _order, return_request = self._home_return()
+        self._return_callback('1234567', '3003', '配完')
+        self._post(vendor_return_confirm_received, {
+            'vendor_id': self.vendor.vendor_id, 'return_id': str(return_request.return_id),
+            'condition': 'problem', 'note': '缺件'})
+        ReturnRequest.objects.filter(pk=return_request.pk).update(
+            vendor_inspection_deadline=timezone.now() - timedelta(minutes=1))
+        call_command('expire_return_shipments', stdout=MagicMock())
+        return_request.refresh_from_db()
+        self.assertEqual((return_request.received_by, return_request.received_condition), ('vendor', 'problem'))

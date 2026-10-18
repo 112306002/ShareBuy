@@ -691,18 +691,17 @@ def ecpay_logistics_status_callback(request):
     return HttpResponse("1|OK")
 
 
-def query_ecpay_logistics_order(shipment):
-    if not shipment.ecpay_logistics_id:
-        raise ValueError(
-            "此物流單尚未有綠界物流編號"
-        )
-
+def query_ecpay_logistics_status_raw(logistics_id):
+    """
+    用綠界物流編號（AllPayLogisticsID）查詢物流訂單，回傳已驗證 CheckMacValue 的欄位 dict
+    （LogisticsStatus 是目前的物流狀態代碼）。出貨單與 7-ELEVEN 退貨交貨便共用。
+    """
     params = {
         "MerchantID":
             settings.ECPAY_LOGISTICS_MERCHANT_ID,
 
         "AllPayLogisticsID":
-            shipment.ecpay_logistics_id,
+            logistics_id,
 
         "TimeStamp":
             str(int(time.time())),
@@ -777,6 +776,16 @@ def query_ecpay_logistics_order(shipment):
             raise ValueError(
                 "綠界查詢結果 CheckMacValue 驗證失敗"
             )
+
+    return response_data
+
+
+def query_ecpay_logistics_order(shipment):
+    if not shipment.ecpay_logistics_id:
+        raise ValueError(
+            "此物流單尚未有綠界物流編號"
+        )
+    response_data = query_ecpay_logistics_status_raw(shipment.ecpay_logistics_id)
 
     # --------------------------
     # 取得寄貨編號
@@ -1058,7 +1067,8 @@ def ecpay_return_logistics_status_callback(request):
     """
     退貨（逆物流）狀態通知。跟出貨的 ecpay_logistics_status_callback 分開，避免退貨通知
     （可能帶著原訂單的物流編號）把原訂單的出貨狀態改掉。
-    收到通知代表消費者已經寄出，把還在「已同意」的退貨改成「商品退回中」。
+    依 RtnCode（物流狀態代碼）判斷：真的寄出才把「已同意」改成「商品退回中」，寄件失敗、遺失等
+    記成逆物流異常（見 platform_returns.apply_return_logistics_status）。
     """
     if request.method != "POST":
         return HttpResponse("Method not allowed", status=405)
@@ -1071,7 +1081,7 @@ def ecpay_return_logistics_status_callback(request):
     # 宅配逆物流沿用原訂單的物流編號，用原訂單對應
     logistics_id = received.get("AllPayLogisticsID")
     trade_no = received.get("MerchantTradeNo") or received.get("RtnMerchantTradeNo")
-    returns = ReturnRequest.objects.filter(status="approved")
+    returns = ReturnRequest.objects.filter(status__in=["approved", "returning"])
     if logistics_id and returns.filter(return_logistics_id=logistics_id).exists():
         returns = returns.filter(return_logistics_id=logistics_id)
     elif trade_no and returns.filter(ecpay_return_trade_no=trade_no).exists():
@@ -1079,8 +1089,12 @@ def ecpay_return_logistics_status_callback(request):
     else:
         shipment = ShipmentInfo.objects.filter(ecpay_logistics_id=logistics_id).first() if logistics_id else None
         returns = returns.filter(order=shipment.order, return_method="home") if shipment else returns.none()
-    order_ids = list(returns.values_list("order_id", flat=True))
-    returns.update(status="returning")
-    # update() 不會觸發 signal，手動更新訂單的 updated_at（廠商 ERP 增量同步用）
+    from api.platform_returns import apply_return_logistics_status
+
+    order_ids = []
+    for return_request in returns:
+        apply_return_logistics_status(return_request, received.get("RtnCode"), received.get("RtnMsg", ""))
+        order_ids.append(return_request.order_id)
+    # 手動更新訂單的 updated_at（廠商 ERP 增量同步用）
     Order.objects.filter(order_id__in=order_ids).update(updated_at=timezone.now())
     return HttpResponse("1|OK")
