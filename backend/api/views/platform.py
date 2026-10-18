@@ -726,6 +726,8 @@ def reverse_earning_and_vendor_income_for_return(return_request):
         'earning_adjustment': None,
         'receivable_adjustments': [],
         'clawbacks': [],
+        # 已核准的勞報單上的分潤被退貨收回時，金額不自動改，列在這裡給財務人工覆核
+        'needs_manual_review': [],
     }
 
     earning = (Earnings.objects

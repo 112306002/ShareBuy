@@ -255,8 +255,10 @@ AUTO_ACCEPT_NOTE = '廠商超過驗收期限沒有回報，系統視為商品正
 
 def auto_accept_overdue_inspection(return_id):
     """
-    廠商超過驗收期限還沒確認收貨：系統視為「收到・商品正常」，進到客服的「待確認退款」，
-    退款仍由客服執行。回傳 True 代表這次有處理（排程用）。
+    廠商超過驗收期限還沒確認收貨：系統視為「收到・商品正常」，直接退款給消費者
+    （跟客服按「確認退款」走同一套 execute_refund：收回分潤、扣廠商貨款與手續費、綠界退刷、開折讓）。
+    沒開綠界自動退款時會停在「待人工退款」，客服到綠界後台退完再回填。
+    回傳 True 代表這次有處理（排程用）。
     """
     with transaction.atomic():
         return_request = ReturnRequest.objects.select_for_update().select_related('order__user').get(return_id=return_id)
@@ -276,8 +278,13 @@ def auto_accept_overdue_inspection(return_id):
         ])
     _notify_vendor_only(
         return_request, return_vendor(return_request), '退貨已逾期自動驗收',
-        f'訂單 {return_request.order_id} 的退貨超過驗收期限沒有回報，系統已視為商品正常，平台會為消費者退款。',
+        f'訂單 {return_request.order_id} 的退貨超過驗收期限沒有回報，系統已視為商品正常並為消費者退款。',
     )
+    try:
+        execute_refund(return_id, admin=None)
+    except ReturnFlowError as error:
+        # 例如找不到所屬廠商：停在「已收到退貨」，客服工作台的「待確認退款」會列出來
+        logger.warning('驗收逾期自動退款失敗（return=%s）：%s', return_id, error)
     return True
 
 
@@ -422,6 +429,10 @@ def _notify_vendor_only(return_request, vendor, title, body_vendor):
 
 
 def _audit(admin, action_type, return_request, reason, vendor=None):
+    if admin is None:
+        # 系統自動處理（例如廠商驗收逾期自動退款），沒有操作的管理員，記在 log
+        logger.info('系統自動處理退貨 %s：%s', action_type, reason)
+        return
     AdminAuditLogs.objects.create(
         admin_id=admin, action_type=action_type, vendor=vendor,
         tasks_id=str(return_request.return_id), action_reason=reason,

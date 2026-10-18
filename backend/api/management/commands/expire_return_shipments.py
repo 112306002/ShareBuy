@@ -13,8 +13,8 @@ approved，沒有進入 returning 之後的階段）的退貨申請，自動取�
 可以重新申請退貨，重新走一次自動流程、產生新的寄件資料。
 
 同一支排程也處理廠商驗收逾期：退貨送到廠商後（綠界通知黑貓配完、7-ELEVEN 廠商已取件）
-超過驗收期限（vendor_inspection_deadline，2 個工作天）還沒確認收貨的，系統視為商品正常，
-進到客服的「待確認退款」（platform_returns.auto_accept_overdue_inspection）。
+超過驗收期限（vendor_inspection_deadline，2 個工作天）還沒確認收貨的，系統視為商品正常並直接退款
+（沒開綠界自動退款時停在「待人工退款」；platform_returns.auto_accept_overdue_inspection）。
 
 用法：
     python manage.py expire_return_shipments             # 正式執行
