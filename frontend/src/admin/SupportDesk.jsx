@@ -9,9 +9,10 @@ import { getErrorMessage } from '../errorMessage'
 // ======================================================
 
 const SECTIONS = [
+  { key: 'problem_reports', title: '廠商回報商品有問題', hint: '看說明與照片，判斷退款或不予退款', icon: AlertTriangle, path: '/admin/returns?tab=problem' },
   { key: 'awaiting_refund', title: '待確認退款', hint: '已收到退貨、等客服確認退款', icon: PackageCheck, path: '/admin/returns' },
   { key: 'manual_refund', title: '待人工退款', hint: '要到綠界後台退刷，再回填單號', icon: Banknote, path: '/admin/returns' },
-  { key: 'logistics_errors', title: '逆物流建立失敗', hint: '要重試或協助消費者寄回', icon: AlertTriangle, path: '/admin/returns' },
+  { key: 'logistics_errors', title: '逆物流異常', hint: '建立失敗、寄件逾期、取件失敗或遺失', icon: AlertTriangle, path: '/admin/returns' },
   { key: 'invoice_failed', title: '銷售發票開立失敗', hint: '付款成功但發票沒開成功的訂單', icon: FileWarning, path: '/admin/returns?tab=invoices' },
   { key: 'unread_support', title: '客服未讀訊息', hint: '廠商、消費者與 KOC 傳來的訊息', icon: Headset, path: '/admin/support' },
 ]

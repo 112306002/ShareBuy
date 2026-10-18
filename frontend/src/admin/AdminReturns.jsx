@@ -29,6 +29,7 @@ const TABS = [
   { key: 'todo', label: '待處理', status: 'approved,returning,received,refunding' },
   { key: 'shipping', label: '寄回廠商中', status: 'approved,returning' },
   { key: 'received', label: '待確認退款', status: 'received' },
+  { key: 'problem', label: '廠商回報有問題', status: 'received', condition: 'problem' },
   { key: 'refunding', label: '待人工退款', status: 'refunding' },
   { key: 'done', label: '已完成', status: 'refunded,rejected' },
   { key: 'all', label: '全部', status: '' },
@@ -83,6 +84,8 @@ function ActionButton({ children, onClick, disabled, tone = 'default' }) {
 function ReturnCard({ item, busy, onAction }) {
   const method = METHOD_LABELS[item.return_method]
   const MethodIcon = method?.icon || Truck
+  // 逆物流異常：建立失敗，或綠界通知寄件逾期、取件失敗、遺失等；還沒寄出的可以重新建立
+  const logisticsProblem = ['approved', 'returning'].includes(item.status) && item.return_logistics_error
   const logisticsFailed = item.status === 'approved' && item.return_logistics_error
 
   return (
@@ -120,11 +123,33 @@ function ReturnCard({ item, busy, onAction }) {
         <Field label="申請時間">{dateText(item.requested_at)}</Field>
         <Field label="退貨寄件">
           {item.return_method === 'home' ? '黑貓到府收件' : item.ecpay_return_order_no ? `交貨便 ${item.ecpay_return_order_no}` : ''}
+          {item.return_logistics_status_msg ? `・${item.return_logistics_status_msg}` : ''}
         </Field>
         <Field label="收到退貨">
-          {item.returned_at ? `${dateText(item.returned_at)}（${item.received_by === 'vendor' ? '廠商' : '平台'}）` : ''}
+          {item.returned_at
+            ? `${dateText(item.returned_at)}（${{ vendor: '廠商', system: '廠商逾期未驗收，系統視為正常' }[item.received_by] || '平台'}）`
+            : item.vendor_inspection_deadline ? `已送達，廠商驗收期限 ${dateText(item.vendor_inspection_deadline)}` : ''}
         </Field>
         {item.received_note && <div className="col-span-2 lg:col-span-4"><Field label="商品狀況說明">{item.received_note}</Field></div>}
+        {item.received_photo_urls?.length > 0 && (
+          <div className="col-span-2 lg:col-span-4">
+            <div className="text-[10px] font-bold text-muted mb-1">廠商附的商品照片</div>
+            <div className="flex flex-wrap gap-2">
+              {item.received_photo_urls.map(url => (
+                <a key={url} href={url} target="_blank" rel="noreferrer" className="block h-16 w-16 overflow-hidden rounded-xl border border-edge bg-white">
+                  <img src={url} alt="退貨商品狀況" className="h-full w-full object-cover" />
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
+        {item.status === 'cancelled' && (
+          <div className="col-span-2 lg:col-span-4">
+            <Field label="取消">
+              {`${dateText(item.cancelled_at)}・${item.cancelled_by === 'system' ? '逾期未寄出，系統自動取消' : '消費者自行取消'}${item.cancel_reason && item.cancelled_by !== 'system' ? `：${item.cancel_reason}` : ''}`}
+            </Field>
+          </div>
+        )}
         {item.refund_error && item.status === 'refunding' && (
           <div className="col-span-2 lg:col-span-4"><Field label="待人工退款原因">{item.refund_error}</Field></div>
         )}
@@ -134,10 +159,10 @@ function ReturnCard({ item, busy, onAction }) {
         <Field label="退款完成">{item.refunded_at ? dateText(item.refunded_at) : ''}</Field>
       </div>
 
-      {logisticsFailed && (
+      {logisticsProblem && (
         <div className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-[11px] font-bold text-red-600">
           <AlertCircle size={14} className="shrink-0 mt-0.5" />
-          逆物流建立失敗：{item.return_logistics_error}
+          逆物流異常：{item.return_logistics_error}
         </div>
       )}
 
@@ -189,6 +214,7 @@ export default function AdminReturns() {
       }
       const response = await getPlatformReturns({
         ...(current.status ? { status: current.status } : {}),
+        ...(current.condition ? { condition: current.condition } : {}),
         ...(current.method ? { method: current.method } : {}),
       })
       setReturns(response.data.returns || [])

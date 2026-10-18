@@ -112,9 +112,11 @@ class ErpApiTest(TestCase):
         data = res.data['order']
         self.assertEqual(data['status'], 'to_ship')
         self.assertEqual(data['cost_amount'], 1050.0)  # 2 × 300 + 1 × 450
-        sunscreen = data['items'][0]
-        self.assertEqual((sunscreen['vendor_sku'], sunscreen['unit_cost'], sunscreen['cost_amount']), ('SUN-001', 300.0, 600.0))
-        bundle = data['items'][1]
+        # 品項順序依 order_item_id（UUID，隨機）排，不能假設第幾個是哪個商品，用 SKU 找
+        items = {item['vendor_sku']: item for item in data['items']}
+        sunscreen = items['SUN-001']
+        self.assertEqual((sunscreen['unit_cost'], sunscreen['cost_amount']), (300.0, 600.0))
+        bundle = next(item for item in data['items'] if item['bundle_items'])
         self.assertEqual([c['vendor_sku'] for c in bundle['bundle_items']], ['SUN-001', 'CLN-002'])
         self.assertEqual(data['shipping']['recipient_name'], '林小美')
         self.assertEqual(data['shipping']['address'], '台北市信義區松仁路1號')
@@ -133,7 +135,9 @@ class ErpApiTest(TestCase):
         ReturnRequest.objects.create(order=order, order_item=item, user=self.consumer, quantity=1, reason='other',
                                      requested_amount=Decimal('500'), status='refunded')
         data = self._erp_get(erp_get_order, order_id=str(order.order_id)).data['order']
-        self.assertEqual(data['items'][0]['returned_quantity'], 1)
+        returned = {i['order_item_id']: i['returned_quantity'] for i in data['items']}
+        self.assertEqual(returned.pop(str(item.order_item_id)), 1)
+        self.assertEqual(set(returned.values()), {0})
         self.assertEqual(data['returns'][0]['status'], 'refunded')
 
     # ---- 3. 增量同步 ----

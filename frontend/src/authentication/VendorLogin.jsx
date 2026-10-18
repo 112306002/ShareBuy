@@ -22,6 +22,7 @@ import {
 import LogoIcon from '../assets/logo.jpg'
 import LogoText from '../assets/ShareBuy.png'
 import { getErrorMessage } from '../errorMessage'
+import { saveVendorSession } from '../vendorSession'
 
 export default function VendorLogin() {
   const navigate = useNavigate()
@@ -186,9 +187,7 @@ export default function VendorLogin() {
           password: form.password,
         })
 
-        const vendorId = response.data.vendor_id
-
-        localStorage.setItem('vendor_id', vendorId)
+        saveVendorSession(response.data.vendor_id, response.data.token)
 
         navigate('/vendor')
       } else {
@@ -209,9 +208,8 @@ export default function VendorLogin() {
           // 要先輸入驗證碼確認信箱真的存在，才算註冊完成，先不寫入 vendor_id、不導頁
           openVerifyModal(form.email.trim())
         } else {
-          const vendorId = response.data.vendor_id
-          localStorage.setItem('vendor_id', vendorId)
-          navigate('/vendor')
+          // 註冊不發登入 token，請廠商用剛註冊的帳號登入
+          setIsLogin(true)
         }
       }
     } catch (err) {

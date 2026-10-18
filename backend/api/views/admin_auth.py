@@ -275,4 +275,8 @@ def admin_change_password(request):
     # 已經知道密碼的人改了密碼，之前寄出去還沒用的重設驗證碼也一起作廢
     AdminPasswordResetCode.objects.filter(admin=admin, is_used=False).update(is_used=True)
 
-    return Response({'success': True, 'err': '', 'message': '密碼已更新'}, status=status.HTTP_200_OK)
+    from api.auth_tokens import issue_admin_token
+
+    # 改密碼後舊的 token 全部失效（其他裝置會被登出），這台換成新 token 繼續使用
+    return Response({'success': True, 'err': '', 'message': '密碼已更新', 'token': issue_admin_token(admin)},
+                    status=status.HTTP_200_OK)

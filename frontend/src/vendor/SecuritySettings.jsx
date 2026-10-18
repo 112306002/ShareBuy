@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { KeyRound, Loader2, MonitorSmartphone, X } from 'lucide-react'
 import { changeVendorPassword, getVendorLoginHistory } from '../api/vendor'
 import { getErrorMessage } from '../errorMessage'
+import { updateVendorToken } from '../vendorSession'
 
 const MIN_PASSWORD_LENGTH = 8
 
@@ -107,6 +108,8 @@ export default function SecuritySettings() {
         current_password: currentPw,
         new_password: newPw,
       })
+      // 改密碼後舊 token 會失效，換成後端發的新 token
+      updateVendorToken(response.data?.token)
       setPasswordUpdatedAt(response.data?.password_updated_at || new Date().toISOString())
       setPwOpen(false)
       setSavedMessage('密碼已成功更新')

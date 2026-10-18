@@ -17,6 +17,21 @@ from api.models import (
 from payments.models import PaymentTransaction
 
 
+
+from api.test_auth_helpers import AuthClient, auth_header, with_auth_client
+
+
+def _vendor_client(vendor_id="V00001"):
+    """帶廠商登入 token 的 Client：廠商 API 會經過 AuthTokenMiddleware 檢查（見 api/auth_tokens.py）。"""
+    from api.auth_tokens import issue_vendor_token
+
+    vendor = Vendor.objects.filter(vendor_id=vendor_id).first() or Vendor.objects.create(
+        vendor_id=vendor_id, company_name="測試廠商", contact_name="廠商聯絡人",
+        email=f"{vendor_id.lower()}@vendor-client.test", password="x", tax_id="12345678",
+    )
+    return Client(HTTP_AUTHORIZATION=f"Bearer {issue_vendor_token(vendor)}")
+
+@with_auth_client
 class VendorPlatformPaymentReadTests(TestCase):
     """
     vendor.py / platform.py 改成直接讀 Order + PaymentTransaction（不再讀舊版 Payment model）
@@ -25,7 +40,7 @@ class VendorPlatformPaymentReadTests(TestCase):
     """
 
     def setUp(self):
-        self.client = Client()
+        self.client = _vendor_client()
         self.user = User.objects.create(
             role="consumer", name="測試用戶", email="vendor-read-test@example.com",
             password="x", phone="0900000000",
@@ -176,6 +191,7 @@ class VendorPlatformPaymentReadTests(TestCase):
         self.assertEqual(resp.status_code, 404)
 
 
+@with_auth_client
 class ConsumerOrderViewFailedPaymentTests(TestCase):
     """
     GET /api/consumer/order/view —— 付款失敗的訂單不該出現在消費者的「我的訂單」列表/詳情裡，
@@ -250,6 +266,7 @@ class ConsumerOrderViewFailedPaymentTests(TestCase):
         self.assertIn(str(order.order_id), order_ids)
 
 
+@with_auth_client
 class CreateOrderShippingFeeTests(TestCase):
     """
     POST /api/consumer/order/create —— total_amount 之前只算商品小計，漏掉運費，
@@ -325,6 +342,7 @@ class CreateOrderShippingFeeTests(TestCase):
         self.assertIn("運費", fields["ItemName"].split("#"))
 
 
+@with_auth_client
 class CancelOrderTests(TestCase):
     """
     消費者取消訂單：
@@ -338,7 +356,7 @@ class CancelOrderTests(TestCase):
     """
 
     def setUp(self):
-        self.client = Client()
+        self.client = _vendor_client()
         self.user = User.objects.create(
             role="consumer", name="測試用戶", email="cancel-order-test@example.com",
             password="x", phone="0900000000",
@@ -632,7 +650,8 @@ class CancelOrderTests(TestCase):
     def test_vendor_respond_for_order_not_belonging_to_vendor_is_not_found(self):
         order = self.make_order(shipping_status="preparing", order_status="cancel_requested")
 
-        resp = self.client.post(
+        # 用另一個廠商自己的 token 登入（拿別人的 vendor_id 會先被 middleware 擋成 403）
+        resp = _vendor_client("V99999").post(
             "/api/vendor/order/respondCancelRequest",
             data={"vendor_id": "V99999", "order_id": str(order.order_id), "approve": True},
             content_type="application/json",
@@ -885,6 +904,7 @@ class SendGridEmailBackendTests(TestCase):
         self.assertEqual(sent, 0)
 
 
+@with_auth_client
 class SupportChatTests(TestCase):
     """
     客服聊天室：廠商/消費者(含 KOC)各自只有一間持續使用的聊天室，
@@ -893,11 +913,11 @@ class SupportChatTests(TestCase):
     """
 
     def setUp(self):
-        self.client = Client()
         self.vendor = Vendor.objects.create(
             vendor_id="V00001", company_name="測試廠商", contact_name="廠商聯絡人",
             email="support-vendor@example.com", password="x", tax_id="12345678",
         )
+        self.client = _vendor_client()
         self.user = User.objects.create(
             role="consumer", name="測試消費者", email="support-user@example.com",
             password="x", phone="0900000000",
@@ -1098,6 +1118,7 @@ class SupportChatTests(TestCase):
         self.assertEqual(resp.status_code, 404)
 
 
+@with_auth_client
 class KocMissionExpiryTests(TestCase):
     """
     GET /api/koc/mission/getlist —— 任務是否過期的判斷：不管卡在哪個階段，
@@ -1180,6 +1201,7 @@ class KocMissionExpiryTests(TestCase):
         self.assertFalse(mission["is_expired"])
 
 
+@with_auth_client
 class TaxFormTests(TestCase):
     """
     勞務報酬單（勞報單）：不綁定單一案件，KOC 把「目前所有還沒申報過的分潤」
@@ -1202,6 +1224,11 @@ class TaxFormTests(TestCase):
         self.vendor = Vendor.objects.create(
             vendor_id="V00001", company_name="測試廠商", contact_name="廠商聯絡人",
             email="tax-form-vendor@example.com", password="x", tax_id="12345678",
+        )
+        # 平台審核 API 要帶管理員登入 token，token 裡的編號要跟參數的 admin_id "1" 一致
+        self.admin = Admins.objects.create(
+            admin_id=1, name="財務", email="tax-form-admin@example.com", password="x",
+            role="finance", status="active",
         )
 
     def make_mission(self, stage="completed"):
@@ -1308,10 +1335,11 @@ class TaxFormTests(TestCase):
 
         self.assertEqual(resp.status_code, 400)
 
-    def test_submit_with_unknown_user_id_is_not_found(self):
+    def test_submit_with_unknown_user_id_is_forbidden(self):
+        # 參數的 User_id 跟登入 token 不是同一人，middleware 直接擋下
         resp = self.submit_link(user_id=999999)
 
-        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(resp.status_code, 403)
 
     def test_cannot_submit_new_form_while_one_is_pending_review(self):
         self.make_undeclared_earning(amount=2000)

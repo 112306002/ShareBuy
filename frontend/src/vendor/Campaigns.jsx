@@ -7,6 +7,7 @@ import { useToast } from './components/ui/Toast'
 import KocHistoryPanel from './KocHistoryPanel'
 import { useConfirm } from './components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
+import { vendorAuthHeaders } from '../vendorSession'
 
 
 // 取得今天的日期字串 (YYYY-MM-DD)，用於防呆與排程判斷
@@ -220,6 +221,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     try {
       const res = await fetch(`${API_BASE_URL}/api/vendor/product/upload-image`, {
         method: "POST",
+        headers: vendorAuthHeaders(),
         body: formData,
       })
       const data = await res.json()

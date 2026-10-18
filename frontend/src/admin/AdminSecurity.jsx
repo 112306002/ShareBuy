@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { Lock, LogOut } from "lucide-react";
 import { API_BASE_URL } from "../config";
 import { formatApiError } from "../errorMessage";
+import { clearSession, setToken } from "../authSession";
 
 const ROLE_LABELS = {
   super_admin: "超級管理員",
@@ -184,6 +185,8 @@ export default function AdminSecurity({ onLogout }) {
         setPwError(formatApiError(data.err) || "密碼更新失敗");
         return;
       }
+      // 改密碼後舊 token 會失效，換成後端發的新 token
+      setToken("admin", data.token);
       closePwModal();
       setInfo((prev) => (prev ? { ...prev, password_updated_at: new Date().toISOString() } : prev));
       showToast("密碼已更新");
@@ -200,7 +203,7 @@ export default function AdminSecurity({ onLogout }) {
       return;
     }
     // 沒接 onLogout 時的保底：清掉管理員登入狀態並回登入頁
-    ["admin_token", "admin_email", "admin_id", "admin_role"].forEach((k) => localStorage.removeItem(k));
+    clearSession("admin");
     window.location.href = "/admin-login";
   };
 

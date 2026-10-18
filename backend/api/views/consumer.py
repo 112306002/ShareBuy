@@ -1,4 +1,5 @@
 from decimal import Decimal, ROUND_HALF_UP
+from django.core.exceptions import ValidationError as DjangoValidationError
 from datetime import timedelta
 import re
 
@@ -10,7 +11,7 @@ from django.db import transaction
 from django.utils import timezone
 from api.error_messages import internal_error_message
 from api.r2_storage import upload_image_to_r2
-from api.models import Product, Cart, CartItem, Wishlist, CouponNew, Guest, Order, OrderItem, Transactions, Payment, Campaigns, CampaignProduct, User, Vendor, Address, ShipmentInfo, ReturnRequest, ProductBundleItem
+from api.models import Product, Cart, CartItem, Wishlist, CouponNew, Guest, Order, OrderItem, Transactions, Campaigns, CampaignProduct, User, Vendor, Address, ShipmentInfo, ReturnRequest, ProductBundleItem
 from .platform import (
     calculate_order_commission,
     create_vendor_receivables,
@@ -18,6 +19,7 @@ from .platform import (
 from .constants import restore_order_stock, find_stock_shortage, deduct_stock_for_lines, is_return_window_open, has_unresolved_return_request, RETURN_REQUEST_WINDOW_DAYS, is_order_auto_completable, PRODUCT_CATEGORY_CHOICES
 from payments.models import PaymentTransaction
 from payments.services import is_payment_effectively_failed, pick_relevant_payment, get_order_payment_status, mark_payment_refund_pending
+from api.auth_tokens import current_user_id
 
 
 def _has_active_campaign(product_id):
@@ -415,7 +417,7 @@ def add_cart_item(request):
         )
 
     try:
-        cart = Cart.objects.get(cart_id=cart_id)
+        cart = Cart.objects.get(cart_id=cart_id, user_id=current_user_id(request))
     except Cart.DoesNotExist:
         return Response(
             {'success': False, 'err': '購物車不存在'},
@@ -549,7 +551,7 @@ def update_cart_item(request):
         )
 
     try:
-        item = CartItem.objects.get(cart_item_id=cart_item_id)
+        item = CartItem.objects.get(cart_item_id=cart_item_id, cart__user_id=current_user_id(request))
     except CartItem.DoesNotExist:
         return Response(
             {'success': False, 'err': '購物車商品不存在'},
@@ -581,7 +583,7 @@ def delete_cart_item(request):
         )
 
     try:
-        item = CartItem.objects.get(cart_item_id=cart_item_id)
+        item = CartItem.objects.get(cart_item_id=cart_item_id, cart__user_id=current_user_id(request))
     except CartItem.DoesNotExist:
         return Response(
             {'success': False, 'err': '購物車商品不存在'},
@@ -854,7 +856,7 @@ def create_guest(request):
         )
 
     try:
-        order = Order.objects.get(order_id=order_id)
+        order = Order.objects.get(order_id=order_id, user_id=current_user_id(request))
     except Order.DoesNotExist:
         return Response(
             {'success': False, 'err': '訂單不存在'},
@@ -1493,7 +1495,11 @@ def view_order(request):
     order_id = request.query_params.get('Order_id', None)
 
     # 收件地址跟訂單一起 JOIN 回來，少一次查詢
-    orders = Order.objects.all().select_related('address').prefetch_related('payment_transactions')
+    # 一律只看登入者自己的訂單（以前不帶 User_id 會回傳所有人的訂單）
+    orders = (
+        Order.objects.filter(user_id=current_user_id(request))
+        .select_related('address').prefetch_related('payment_transactions')
+    )
 
     if user_id:
         orders = orders.filter(user_id=user_id)
@@ -1669,83 +1675,23 @@ def create_transaction(request):
     }, status=status.HTTP_200_OK)
 
 
-# ── 更新付款狀態 ──
+# ── 前端回報付款狀態（已停用） ──
+# 以前轉帳／貨到付款結帳時，前端直接呼叫這兩支把訂單標成「已付款」，但平台沒有真的收款
+# （沒有匯款對帳、物流也沒有代收貨款），等於任何人下單選轉帳就能拿到已付款的訂單。
+# 現在只開放信用卡，付款結果一律由綠界伺服器通知（payments/ecpay/notify）更新。
+CLIENT_PAYMENT_UPDATE_GONE = '付款結果由綠界通知更新，不能由前端回報；目前僅支援信用卡付款'
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def update_payment(request):
-    order_id = request.data.get('Order_id')
-    payment_method = request.data.get('payment_method')
-    payment_status = request.data.get('payment_status', 'paid')
-    transaction_id = request.data.get('transaction_id', None)
-
-    if not order_id or not payment_method:
-        return Response(
-            {'success': False, 'err': 'Order_id、payment_method 為必填'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    try:
-        order = Order.objects.get(order_id=order_id)
-    except Order.DoesNotExist:
-        return Response(
-            {'success': False, 'err': '訂單不存在'},
-            status=status.HTTP_404_NOT_FOUND
-        )
-
-    # 建立或更新 payment record
-    payment, created = Payment.objects.get_or_create(
-        order=order,
-        defaults={
-            'payment_method': payment_method,
-            'payment_status': payment_status,
-            'transaction_id': transaction_id,
-        }
-    )
-
-    if not created:
-        payment.payment_method = payment_method
-        payment.payment_status = payment_status
-        if transaction_id:
-            payment.transaction_id = transaction_id
-        payment.save()
-
-    return Response({
-        'Payment_id': payment.payment_id,
-        'Order_id': str(order.order_id),
-        'payment_status': payment.payment_status,
-        'payment_method': payment.payment_method,
-    }, status=status.HTTP_200_OK)
+    return Response({'success': False, 'err': CLIENT_PAYMENT_UPDATE_GONE}, status=status.HTTP_410_GONE)
 
 
-# ── 接收付款結果 ──
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def payment_result(request):
-    order_id = request.data.get('Order_id')
-    payment_status = request.data.get('payment_status', 'paid')
-
-    if not order_id:
-        return Response(
-            {'success': False, 'err': 'Order_id 為必填'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    try:
-        order = Order.objects.get(order_id=order_id)
-    except Order.DoesNotExist:
-        return Response(
-            {'success': False, 'err': '訂單不存在'},
-            status=status.HTTP_404_NOT_FOUND
-        )
-
-    order.payment_status = payment_status
-    order.save()
-
-    return Response({
-        'success': True,
-        'Order_id': str(order.order_id),
-        'payment_status': order.payment_status,
-    }, status=status.HTTP_200_OK)
+    return Response({'success': False, 'err': CLIENT_PAYMENT_UPDATE_GONE}, status=status.HTTP_410_GONE)
 
 
 # ── 完成訂單 ──
@@ -1771,24 +1717,24 @@ def update_order_status(request):
             status=status.HTTP_404_NOT_FOUND
         )
 
+    ownership_err = _check_order_ownership(order, request)
+    if ownership_err:
+        return ownership_err
+
+    # 消費者只能「確認收貨、完成訂單」；取消要走 cancel_order（會處理庫存與退款），
+    # 其他狀態由廠商出貨流程／平台更新。以前這裡什麼狀態都收，消費者可以把訂單改成任意狀態。
+    if order_status != 'completed':
+        return Response(
+            {'success': False, 'err': '只能將訂單更新為「已完成」'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
     commission_result = None
     receivable_result = None
 
     # 「完成訂單」是分潤唯一的觸發點，需要額外驗證，
     # 避免商品送達前、或已取消/退款的訂單被算進分潤。
     if order_status == 'completed':
-        if user_id and str(order.user_id) != str(user_id):
-            return Response(
-                {'success': False, 'err': '無權限操作此訂單'},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
-        if guest_id and str(order.guest_id) != str(guest_id):
-            return Response(
-                {'success': False, 'err': '無權限操作此訂單'},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
         if order.order_status == 'cancelled':
             return Response(
                 {'success': False, 'err': '此訂單已取消，無法確認完成'},
@@ -1811,9 +1757,6 @@ def update_order_status(request):
 
         # 重新抓一次，讓 response 裡的 completed_at / order_status 是最新資料。
         order.refresh_from_db(fields=['order_status', 'completed_at'])
-    else:
-        order.order_status = order_status
-        order.save()
 
     response_data = {
         'success': True,
@@ -1869,17 +1812,9 @@ def cancel_order(request):
             status=status.HTTP_404_NOT_FOUND
         )
 
-    if user_id and str(order.user_id) != str(user_id):
-        return Response(
-            {'success': False, 'err': '無權限操作此訂單'},
-            status=status.HTTP_403_FORBIDDEN
-        )
-
-    if guest_id and str(order.guest_id) != str(guest_id):
-        return Response(
-            {'success': False, 'err': '無權限操作此訂單'},
-            status=status.HTTP_403_FORBIDDEN
-        )
+    ownership_err = _check_order_ownership(order, request)
+    if ownership_err:
+        return ownership_err
 
     if order.order_status == 'cancelled':
         return Response(
@@ -1981,14 +1916,13 @@ def get_product_campaign(request):
 # POST /consumer/order/return/dispute   廠商拒絕後提出爭議，交給 Admin 判定
 # ==============================================================================
 
-def _check_order_ownership(order, user_id, guest_id):
-    """跟 update_order_status 用同一套擁有者檢查，回傳 None 代表通過。"""
-    if user_id and str(order.user_id) != str(user_id):
-        return Response(
-            {'success': False, 'err': '無權限操作此訂單'},
-            status=status.HTTP_403_FORBIDDEN
-        )
-    if guest_id and str(order.guest_id) != str(guest_id):
+def _check_order_ownership(order, request):
+    """
+    訂單一定是登入會員下的（create_order 要求 User_id），所以一律用登入 token 的使用者
+    （AuthTokenMiddleware 設的 current_user_id(request)）比對訂單買家，回傳 None 代表通過。
+    以前比對參數裡的 User_id／Guest_id，兩個都不帶就會直接放行。
+    """
+    if not current_user_id(request) or str(order.user_id) != str(current_user_id(request)):
         return Response(
             {'success': False, 'err': '無權限操作此訂單'},
             status=status.HTTP_403_FORBIDDEN
@@ -2044,7 +1978,7 @@ def create_return_request(request):
             status=status.HTTP_404_NOT_FOUND
         )
 
-    ownership_err = _check_order_ownership(order, user_id, guest_id)
+    ownership_err = _check_order_ownership(order, request)
     if ownership_err:
         return ownership_err
 
@@ -2134,14 +2068,25 @@ def create_return_request(request):
             status=status.HTTP_400_BAD_REQUEST
         )
 
+    # 已經退款完成的單品項退貨：整張退貨會把已退過的部分再退一次，所以只能繼續用單品項退貨；
+    # 單品項退貨的件數上限要扣掉這個品項已經退款的件數。
+    refunded_item_returns = ReturnRequest.objects.filter(
+        order=order, status='refunded', order_item__isnull=False,
+    )
+    if not order_item_id and refunded_item_returns.exists():
+        return Response(
+            {'success': False, 'err': '此訂單已有商品退款完成，無法整張退貨，請改為選擇單一商品申請退貨'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
     # 退款金額完全由後端計算，不接受前端指定，避免竄改。
     refund_scope = 'full_order'
     order_item_obj = None
     final_quantity = None
 
     if order_item_id:
-        # 單品項部分退貨：退款金額 = 該品項單價 × 退貨數量，
-        # 再扣掉這張訂單優惠碼折扣依比例分攤到這幾件商品的部分。
+        # 單品項部分退貨：退款金額 = 該品項實付小計（已扣優惠碼折扣）÷ 件數 × 退貨數量。
+        # 運費不退：只有整張訂單退貨才連運費一起退。
         refund_scope = 'partial_item'
 
         try:
@@ -2160,33 +2105,40 @@ def create_return_request(request):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        if final_quantity <= 0 or final_quantity > order_item_obj.quantity:
-            return Response(
-                {'success': False, 'err': f'退貨數量必須介於 1 到 {order_item_obj.quantity} 之間'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        all_items = OrderItem.objects.filter(order=order)
-        order_original_total = sum(Decimal(str(item.subtotal)) for item in all_items)
-        order_coupon_discount = order_original_total - Decimal(str(order.total_amount))
-
-        if order_original_total <= 0:
-            return Response(
-                {'success': False, 'err': '訂單金額異常，無法申請退款'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # 這個品項分攤到的優惠碼折扣總額，依「此品項原價小計 / 訂單原價總額」的比例計算
-        item_discount_share = (
-            order_coupon_discount * Decimal(str(order_item_obj.subtotal)) / order_original_total
+        already_refunded_quantity = sum(
+            r.quantity or order_item_obj.quantity
+            for r in refunded_item_returns.filter(order_item=order_item_obj)
         )
-        # 平均分攤到每一件，再乘上這次要退的件數
-        discount_per_unit = item_discount_share / order_item_obj.quantity
-        refund_discount = (discount_per_unit * final_quantity).quantize(Decimal('0.01'))
+        returnable_quantity = max(0, order_item_obj.quantity - already_refunded_quantity)
+        if returnable_quantity == 0:
+            return Response(
+                {'success': False, 'err': '此商品已全部退款完成，無法再申請退貨'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
-        final_amount = (
-            Decimal(str(order_item_obj.unit_price)) * final_quantity - refund_discount
-        ).quantize(Decimal('0.01'))
+        if final_quantity <= 0 or final_quantity > returnable_quantity:
+            refunded_hint = f'（已退款 {already_refunded_quantity} 件）' if already_refunded_quantity else ''
+            return Response(
+                {'success': False, 'err': f'退貨數量必須介於 1 到 {returnable_quantity} 之間{refunded_hint}'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # OrderItem.subtotal 是建立訂單時已經扣掉優惠碼折扣的實付小計（unit_price 是原價）。
+        # 退到最後一件時用「實付小計 − 之前已退金額」，避免分次退貨的四捨五入誤差累積成多退或少退。
+        item_paid_subtotal = Decimal(str(order_item_obj.subtotal))
+        if final_quantity == returnable_quantity:
+            already_refunded_amount = sum(
+                (Decimal(str(r.refunded_amount if r.refunded_amount is not None else r.requested_amount))
+                 for r in refunded_item_returns.filter(order_item=order_item_obj)),
+                Decimal('0.00'),
+            )
+            final_amount = (item_paid_subtotal - already_refunded_amount).quantize(
+                Decimal('0.01'), rounding=ROUND_HALF_UP
+            )
+        else:
+            final_amount = (item_paid_subtotal * final_quantity / order_item_obj.quantity).quantize(
+                Decimal('0.01'), rounding=ROUND_HALF_UP
+            )
 
         if final_amount < 0:
             final_amount = Decimal('0.00')
@@ -2306,7 +2258,7 @@ def upload_return_packing_proof(request):
             status=status.HTTP_404_NOT_FOUND
         )
 
-    ownership_err = _check_order_ownership(return_request.order, user_id, guest_id)
+    ownership_err = _check_order_ownership(return_request.order, request)
     if ownership_err:
         return ownership_err
 
@@ -2335,13 +2287,11 @@ def get_return_requests(request):
     user_id = request.query_params.get('User_id')
     guest_id = request.query_params.get('Guest_id')
 
-    if not user_id and not guest_id:
-        return Response(
-            {'success': False, 'err': 'User_id 或 Guest_id 至少需要一個'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    returns = ReturnRequest.objects.select_related('order').order_by('-requested_at')
+    # 一律只看登入者自己訂單的退貨（以前只帶 Guest_id 就能依流水號查別人的退貨）
+    returns = (
+        ReturnRequest.objects.filter(order__user_id=current_user_id(request))
+        .select_related('order').order_by('-requested_at')
+    )
 
     if order_id:
         returns = returns.filter(order_id=order_id)
@@ -2377,9 +2327,58 @@ def get_return_requests(request):
             'rejected_at': r.rejected_at,
             'returned_at': r.returned_at,
             'refunded_at': r.refunded_at,
+            'cancelled_at': r.cancelled_at,
+            'cancelled_by': r.cancelled_by,
+            'cancel_reason': r.cancel_reason,
         })
 
     return Response(result, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def cancel_return_request(request):
+    """
+    消費者取消還沒寄出的退貨申請（status 還在 requested/approved）。
+    取消後這筆不再算處理中，鑑賞期內可以重新申請；已寄出後就不能取消，要聯絡客服。
+    """
+    from api.platform_returns import ReturnFlowError, cancel_return
+
+    return_id = request.data.get('Return_id')
+    user_id = request.data.get('User_id')
+    guest_id = request.data.get('Guest_id')
+
+    if not return_id:
+        return Response(
+            {'success': False, 'err': 'Return_id 為必填'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    try:
+        return_request = ReturnRequest.objects.select_related('order').get(return_id=return_id)
+    except (ReturnRequest.DoesNotExist, ValueError, DjangoValidationError):
+        return Response(
+            {'success': False, 'err': '找不到此退貨申請'},
+            status=status.HTTP_404_NOT_FOUND
+        )
+
+    ownership_err = _check_order_ownership(return_request.order, request)
+    if ownership_err:
+        return ownership_err
+
+    try:
+        return_request = cancel_return(
+            return_request.return_id, cancelled_by='consumer', reason=request.data.get('reason') or '',
+        )
+    except ReturnFlowError as error:
+        return Response({'success': False, 'err': str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+    return Response({
+        'success': True,
+        'err': '',
+        'return_id': str(return_request.return_id),
+        'status': return_request.status,
+    }, status=status.HTTP_200_OK)
 
 
 @api_view(['POST'])

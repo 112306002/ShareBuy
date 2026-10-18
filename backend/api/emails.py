@@ -286,3 +286,26 @@ def send_admin_password_reset_email(admin, code):
         recipient_list=[admin.email],
         fail_silently=False,
     )
+
+def send_return_problem_report_email(return_request, recipients):
+    """
+    廠商確認收到退貨、但回報商品有問題時，通知平台客服到後台判斷要退款還是拒絕。
+    寄信失敗不影響廠商的收貨回報，呼叫端要自己包 try/except。
+    """
+    photo_count = len(return_request.received_photo_urls or [])
+    subject = f"【退貨待判斷】訂單 {return_request.order_id} 廠商回報商品有問題"
+    message = (
+        "平台客服您好，\n\n"
+        f"訂單 {return_request.order_id} 的退貨，廠商已確認收到，但回報商品有問題：\n\n"
+        f"{return_request.received_note or '（沒有說明）'}\n\n"
+        f"附上照片：{photo_count} 張\n\n"
+        "請到平台後台「退貨」頁的「廠商回報有問題」查看說明與照片，判斷要退款或不予退款。\n\n"
+        "ShareBuy 系統通知"
+    )
+    send_mail(
+        subject=subject,
+        message=message,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=list(recipients),
+        fail_silently=False,
+    )

@@ -160,7 +160,8 @@ export default function AdminLogin() {
         return;
       }
 
-      localStorage.setItem('admin_token', `admin-session-${data.Admin_id}`);
+      // 後端簽發的登入 token，之後每個平台 API 都會帶上（見 authSession.js）
+      localStorage.setItem('admin_token', data.token);
       localStorage.setItem('admin_email', data.Email);
       localStorage.setItem('admin_id', String(data.Admin_id));
       localStorage.setItem('admin_role', data.Role);

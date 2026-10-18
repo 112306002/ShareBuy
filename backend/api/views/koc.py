@@ -7,7 +7,7 @@ from django.core.validators import URLValidator
 from django.http import HttpResponseRedirect
 from django.utils import timezone
 from django.db import transaction
-from django.db.models import Count, F, Sum
+from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import TruncDate, TruncWeek, TruncMonth
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
@@ -49,6 +49,22 @@ from .constants import (
     exclude_hidden_missions,
     is_mission_hidden,
 )
+from api.auth_tokens import current_user_id
+
+
+def _own_mission_q(request, prefix=''):
+    """
+    登入的 KOC（AuthTokenMiddleware 設的 current_user_id(request)）自己的任務。
+    任務的 koc 欄位可能是空的（舊資料），這時看報名紀錄上的 KOC。
+    只帶 KOCMission_id／room_id 的 API 一律加上這個條件，避免拿別人的任務編號看或改別人的任務。
+    """
+    user_id = current_user_id(request)
+    return (
+        Q(**{f'{prefix}koc__user_id': user_id})
+        | Q(**{f'{prefix}koc__isnull': True, f'{prefix}application__koc__user_id': user_id})
+    )
+
+
 # 獲取koc個人資料
 @api_view(['GET'])
 @permission_classes([AllowAny])
@@ -474,7 +490,7 @@ def mission_submit(request):
     data = serializer.validated_data
 
     try:
-        mission = KOCMissionNew.objects.get(pk=data['KOCMission_id'])
+        mission = KOCMissionNew.objects.filter(_own_mission_q(request)).get(pk=data['KOCMission_id'])
     except KOCMissionNew.DoesNotExist:
         return Response({
             "success": False,
@@ -564,7 +580,7 @@ def save_draft(request):
     data = serializer.validated_data
 
     try:
-        mission = KOCMissionNew.objects.get(pk=data['KOCMission_id'])
+        mission = KOCMissionNew.objects.filter(_own_mission_q(request)).get(pk=data['KOCMission_id'])
     except KOCMissionNew.DoesNotExist:
         return Response({
             "success": False,
@@ -715,7 +731,7 @@ def mission_get_detail(request):
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     try:
-        mission = KOCMissionNew.objects.select_related('application__campaign').get(pk=mission_id)
+        mission = KOCMissionNew.objects.filter(_own_mission_q(request)).select_related('application__campaign').get(pk=mission_id)
     except KOCMissionNew.DoesNotExist:
         return Response({
             "success": False,
@@ -1495,7 +1511,7 @@ def get_analytics_detail(request):
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     try:
-        mission = KOCMissionNew.objects.select_related(
+        mission = KOCMissionNew.objects.filter(_own_mission_q(request)).select_related(
             'application__campaign'
         ).get(pk=mission_id)
     except KOCMissionNew.DoesNotExist:
@@ -1780,7 +1796,7 @@ def get_or_create_chat_room(request):
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     try:
-        mission = KOCMissionNew.objects.select_related('application__campaign').get(pk=kocmission_id)
+        mission = KOCMissionNew.objects.filter(_own_mission_q(request)).select_related('application__campaign').get(pk=kocmission_id)
     except KOCMissionNew.DoesNotExist:
         return Response({
             "success": False,
@@ -1816,7 +1832,10 @@ def get_chat_history(request):
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     try:
-        room = ChatRoom.objects.select_related('kocmission__application__campaign').get(pk=room_id)
+        room = (
+            ChatRoom.objects.filter(_own_mission_q(request, prefix='kocmission__'))
+            .select_related('kocmission__application__campaign').get(pk=room_id)
+        )
     except ChatRoom.DoesNotExist:
         return Response({
             "success": False,
@@ -1854,8 +1873,10 @@ def get_chat_history(request):
 @permission_classes([AllowAny])
 def send_chat_message(request):
     room_id = request.data.get('room_id')
-    sender_role = request.data.get('sender_role')
-    sender_id = request.data.get('sender_id')
+    # 這支只給 KOC 用（廠商走 vendor/chatroom/sendMessage）：寄件人一律是登入的 KOC，
+    # 不採信前端帶的 sender_role／sender_id，避免冒用廠商或別人的身分發訊息
+    sender_role = 'koc'
+    sender_id = current_user_id(request)
     content = request.data.get('content')
 
     if not all([room_id, sender_role, sender_id, content]):
@@ -1871,7 +1892,10 @@ def send_chat_message(request):
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     try:
-        room = ChatRoom.objects.select_related('kocmission__application__campaign').get(pk=room_id)
+        room = (
+            ChatRoom.objects.filter(_own_mission_q(request, prefix='kocmission__'))
+            .select_related('kocmission__application__campaign').get(pk=room_id)
+        )
     except ChatRoom.DoesNotExist:
         return Response({
             "success": False,
