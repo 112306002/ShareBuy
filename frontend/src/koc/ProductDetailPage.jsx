@@ -1,7 +1,7 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Heart, ShoppingBag, Star, Store, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
+import { ArrowLeft, Heart, ShoppingBag, Store, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
 import { trackAddToCart } from '../analytics';
 
 export default function ProductDetailPage({
@@ -62,9 +62,7 @@ export default function ProductDetailPage({
         price: `NTD$ ${product.discounted_price || product.price}`,
         rawPrice: Number(product.discounted_price || product.price) || 0,
         stock: Number(product.stock ?? 0),
-        rating: 4.8,
         description: product.description || "",
-        reviewsCount: 0,
         vendorId: product.Vendor_id || "",
         vendorName: product.Vendor_name || product.Vendor_id || "",
         promoDesc: "",
@@ -551,10 +549,6 @@ export default function ProductDetailPage({
                 <div className="px-1">
                   <div className="text-xs md:text-sm font-medium text-ink mb-1 line-clamp-2 leading-snug">{p.name}</div>
                   <div className="font-black text-sm md:text-base text-ink">{p.price}</div>
-                  <div className="mt-0.5 md:mt-1 flex items-center gap-1 md:gap-1.5 text-[10px] md:text-xs text-muted">
-                    <span className="text-gold tracking-widest text-[8px] md:text-[10px]">★★★★★</span>
-                    <span>(120)</span>
-                  </div>
                 </div>
               </div>
             ))}

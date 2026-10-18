@@ -70,7 +70,6 @@ export function imagesOptionsPayload(form) {
 export function ProductImagesField({ imageUrls, onChange, uploadImage }) {
   const fileInputRef = useRef(null)
   const [uploading, setUploading] = useState(false)
-  const [urlInput, setUrlInput] = useState('')
   const remaining = MAX_PRODUCT_IMAGES - imageUrls.length
 
   const handleFiles = async files => {
@@ -95,13 +94,6 @@ export function ProductImagesField({ imageUrls, onChange, uploadImage }) {
     if (target < 0 || target >= next.length) return
     ;[next[index], next[target]] = [next[target], next[index]]
     onChange(next)
-  }
-
-  const addUrl = () => {
-    const url = urlInput.trim()
-    if (!url || imageUrls.includes(url) || remaining <= 0) return
-    onChange([...imageUrls, url])
-    setUrlInput('')
   }
 
   return (
@@ -163,20 +155,6 @@ export function ProductImagesField({ imageUrls, onChange, uploadImage }) {
         />
       </div>
 
-      {remaining > 0 && (
-        <div className="flex gap-2">
-          <input
-            value={urlInput}
-            onChange={event => setUrlInput(event.target.value)}
-            onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addUrl() } }}
-            placeholder="或貼上圖片網址 https://..."
-            className="flex-1 min-w-0 bg-white border border-edge rounded-xl px-3 py-2 text-sm outline-none focus:border-brand"
-          />
-          <button type="button" onClick={addUrl} className="shrink-0 rounded-xl border border-edge bg-white px-3 text-xs font-bold text-ink hover:border-brand">
-            加入
-          </button>
-        </div>
-      )}
     </div>
   )
 }
