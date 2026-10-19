@@ -290,7 +290,7 @@ export const getVendorSupportMessages = (vendorId, thread) => {
   return api.get('/vendor/support/getMessages', {
     params: {
       vendor_id: vendorId,
-      ...(thread ? { thread } : {}),
+      ...(thread !== undefined ? { thread } : {}),
     },
   })
 }
@@ -347,9 +347,10 @@ export const getVendorInquiryList = (vendorId) => {
   return api.get('/vendor/inquiry/list', { params: { vendor_id: vendorId } })
 }
 
-export const getVendorInquiryMessages = (vendorId, roomId) => {
+// thread：目前打開的對話分頁（general 或 order:<訂單編號>），後端只把那個分頁標已讀
+export const getVendorInquiryMessages = (vendorId, roomId, thread) => {
   return api.get('/vendor/inquiry/getMessages', {
-    params: { vendor_id: vendorId, room_id: roomId }
+    params: { vendor_id: vendorId, room_id: roomId, ...(thread !== undefined ? { thread } : {}) }
   })
 }
 

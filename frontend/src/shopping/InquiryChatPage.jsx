@@ -3,7 +3,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Loader2, MessageCircle, Send, Store, X } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { getErrorMessage } from '../errorMessage';
-import { OrderTag, showsOrderTag } from '../chatTags';
 import usePolling, { CHAT_POLL_INTERVAL_MS, hasNewMessages } from '../usePolling';
 
 function formatTime(value) {
@@ -95,14 +94,15 @@ export default function InquiryChatPage({ vendorId, onBack }) {
         setLoadError('');
       }
       const res = await fetch(
-        `${API_BASE_URL}/api/consumer/inquiry/getMessages?user_id=${encodeURIComponent(userId)}&vendor_id=${encodeURIComponent(vendorId)}`
+        `${API_BASE_URL}/api/consumer/inquiry/getMessages?user_id=${encodeURIComponent(userId)}&vendor_id=${encodeURIComponent(vendorId)}&thread=general`
       );
       const data = await res.json();
       if (!res.ok || data.success === false) {
         throw new Error(data.err || '訊息載入失敗');
       }
       setVendorName(data.vendor?.vendor_name || '');
-      const next = data.messages || [];
+      // 這頁是商品詢問，只看「一般問題」分頁；訂單的對話在訂單頁或「我的訊息」各自的分頁
+      const next = (data.messages || []).filter((m) => m.thread === 'general');
       if (!silent || hasNewMessages(messagesRef.current, next)) {
         setMessages(next);
       }
@@ -213,7 +213,6 @@ export default function InquiryChatPage({ vendorId, onBack }) {
                         : 'bg-white border border-edge text-ink shadow-sm rounded-bl-sm'
                     }`}
                   >
-                    {showsOrderTag(messages, index) && <OrderTag order={message.order} inverted={isMine} />}
                     <InquiryProductCard product={message.product} inverted={isMine} />
                     {message.content}
                     <div className={`text-[10px] mt-1 ${isMine ? 'text-white/50 text-right' : 'text-muted'}`}>

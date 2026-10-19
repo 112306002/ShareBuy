@@ -36,7 +36,12 @@ def _room_message_objects(room):
 
 
 def _mark_read(messages, sender_role, thread=None, skip_threads=()):
-    """把某一方發的未讀訊息標為已讀；thread 有給就只標那個分頁。回傳標了幾則。"""
+    """
+    把某一方發的未讀訊息標為已讀，回傳標了幾則。
+    thread：None 全部標；空字串不標（畫面還沒決定打開哪個分頁）；其他只標那個分頁。
+    """
+    if thread == "":
+        return 0
     ids = []
     for m in messages:
         key = message_thread_key(m)
@@ -54,7 +59,7 @@ def _mark_read(messages, sender_role, thread=None, skip_threads=()):
 def _participant_messages_response(room, thread=None):
     """
     消費者／KOC／廠商看自己的客服對話：已結束的訂單／任務／活動分頁不顯示。
-    thread 有給（目前打開的分頁）就只把那個分頁的客服訊息標已讀；沒給就全部標已讀（舊版畫面）。
+    thread 有給（目前打開的分頁）就只把那個分頁的客服訊息標已讀；空字串不標；沒給就全部標已讀（舊版畫面）。
     """
     messages = _room_message_objects(room)
     _threads, closed = build_threads(messages, room.participant_type, "admin")
