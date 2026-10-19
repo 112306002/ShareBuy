@@ -1,6 +1,6 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react'
-import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, ArrowRight, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown } from 'lucide-react'
+import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, ArrowRight, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, Search } from 'lucide-react'
 import { formatCurrency, budgetUsedPct, cn } from './lib/utils'
 import { getVendorProducts, getVendorBundles, createVendorBundle, getVendorCampaigns, createVendorCampaign, updateVendorCampaign, deleteVendorCampaign, getVendorApplications, reviewVendorApplication} from '../api/vendor'
 import { useToast } from './components/ui/Toast'
@@ -1251,6 +1251,8 @@ export default function Campaigns() {
   const [historyRowId, setHistoryRowId] = useState(null)
   // 已結案的活動獨立放在下方一區，可以收合
   const [showClosed, setShowClosed] = useState(true)
+  // 依活動名稱搜尋
+  const [keyword, setKeyword] = useState('')
   const [kocLoading, setKocLoading] = useState(false)
   const [kocError, setKocError] = useState('')
   const vendorId = localStorage.getItem('vendor_id')
@@ -1565,11 +1567,16 @@ export default function Campaigns() {
     )
   }
 
-  const openItems = items.filter(c => c.status !== 'closed')
-  const closedItems = items.filter(c => c.status === 'closed')
+  const searchText = keyword.trim().toLowerCase()
+  const shownItems = searchText
+    ? items.filter(c => (c.name || '').toLowerCase().includes(searchText))
+    : items
+  const openItems = shownItems.filter(c => c.status !== 'closed')
+  const closedItems = shownItems.filter(c => c.status === 'closed')
   const campaignSections = [
     { key: 'open', items: openItems, show: true },
-    { key: 'closed', items: closedItems, show: showClosed },
+    // 搜尋時已結案的也直接展開，才看得到搜尋結果
+    { key: 'closed', items: closedItems, show: showClosed || Boolean(searchText) },
   ].filter(section => section.items.length > 0)
 
   return (
@@ -1581,7 +1588,18 @@ export default function Campaigns() {
           推廣活動與商品總覽
         </h2>
 
-        <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:w-auto">
+          <div className="relative w-full sm:w-56">
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
+            <input
+              type="text"
+              value={keyword}
+              onChange={e => setKeyword(e.target.value)}
+              placeholder="搜尋活動名稱..."
+              className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-full text-xs sm:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all shadow-sm"
+            />
+          </div>
+        <div className="flex items-center gap-3 justify-between sm:justify-end">
           {/* 視圖切換 */}
           <div className="flex bg-white border border-edge rounded-full overflow-hidden shadow-sm p-1">
             <button
@@ -1606,7 +1624,14 @@ export default function Campaigns() {
             <Plus size={16} /> 發佈 KOC 推廣活動
           </Button>
         </div>
+        </div>
       </div>
+
+      {items.length > 0 && searchText && shownItems.length === 0 && (
+        <div className="py-10 text-center text-sm font-bold text-muted">
+          找不到名稱包含「{keyword.trim()}」的活動
+        </div>
+      )}
 
       {items.length === 0 && (
         <div className="py-20 text-center text-sm font-bold text-muted">
@@ -1614,7 +1639,7 @@ export default function Campaigns() {
         </div>
       )}
 
-      {items.length > 0 && openItems.length === 0 && (
+      {items.length > 0 && !searchText && openItems.length === 0 && (
         <div className="py-10 text-center text-sm font-bold text-muted">
           目前沒有進行中的活動
         </div>

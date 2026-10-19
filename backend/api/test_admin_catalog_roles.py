@@ -20,9 +20,6 @@ from api.views.platform import (
     admin_campaign_create,
     admin_campaign_update,
     admin_campaign_delete,
-    admin_application_getlist,
-    admin_application_review,
-    admin_vendor_koc_history,
 )
 
 
@@ -57,7 +54,6 @@ class AdminCatalogRoleTest(TestCase):
             (admin_campaign_create, {'Admin_id': self.finance.admin_id, 'vendor_id': self.vendor.vendor_id}),
             (admin_campaign_update, {'Admin_id': self.finance.admin_id, 'vendor_id': self.vendor.vendor_id}),
             (admin_campaign_delete, {'Admin_id': self.finance.admin_id, 'vendor_id': self.vendor.vendor_id}),
-            (admin_application_review, {'Admin_id': self.finance.admin_id, 'vendor_id': self.vendor.vendor_id}),
         ]
         for view, data in write_cases:
             res = self._call(view, data, 'post')
@@ -67,8 +63,6 @@ class AdminCatalogRoleTest(TestCase):
             (admin_product_getlist, {'Admin_id': self.finance.admin_id, 'vendor_id': self.vendor.vendor_id}),
             (admin_bundle_getlist, {'Admin_id': self.finance.admin_id, 'vendor_id': self.vendor.vendor_id}),
             (admin_campaign_getlist, {'Admin_id': self.finance.admin_id, 'vendor_id': self.vendor.vendor_id}),
-            (admin_application_getlist, {'Admin_id': self.finance.admin_id, 'vendor_id': self.vendor.vendor_id}),
-            (admin_vendor_koc_history, {'Admin_id': self.finance.admin_id, 'vendor_id': self.vendor.vendor_id}),
         ]
         for view, data in read_cases:
             res = self._call(view, data, 'get')
@@ -82,21 +76,11 @@ class AdminCatalogRoleTest(TestCase):
             res = self._call(view, {'Admin_id': self.reviewer.admin_id, 'vendor_id': self.vendor.vendor_id}, method)
             self.assertEqual(res.status_code, 403, view.__name__)
 
-    def test_catalog_cannot_review_applications(self):
-        res = self._call(admin_application_getlist, {
-            'Admin_id': self.catalog.admin_id, 'vendor_id': self.vendor.vendor_id}, 'get')
-        self.assertEqual(res.status_code, 403)
-        res = self._call(admin_application_review, {
-            'Admin_id': self.catalog.admin_id, 'vendor_id': self.vendor.vendor_id}, 'post')
-        self.assertEqual(res.status_code, 403)
-
     def test_role_checks_pass_for_owners(self):
         # 只驗證角色檢查放行（不是 403），不深入驗證業務邏輯本身（那是 vendor.py 既有測試的責任）。
         for view, admin in (
             (admin_product_getlist, self.catalog),
             (admin_campaign_getlist, self.catalog),
-            (admin_application_getlist, self.reviewer),
-            (admin_vendor_koc_history, self.reviewer),
         ):
             res = self._call(view, {'Admin_id': admin.admin_id, 'vendor_id': self.vendor.vendor_id}, 'get')
             self.assertNotEqual(res.status_code, 403, (view.__name__, res.data))

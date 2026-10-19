@@ -201,8 +201,7 @@ def require_admin_role(request, allowed_roles, source='data'):
 
 # 上架人員（catalog）：代廠商上架商品、組合商品與活動，上架時一併填收貨成本價。
 CATALOG_ADMIN_ROLES = {'super_admin', 'catalog'}
-# KOC 接案申請的審核（與審核時查看 KOC 過往紀錄）由審核員負責，不在上架人員的範圍。
-KOC_APPLICATION_ADMIN_ROLES = {'super_admin', 'reviewer'}
+# KOC 接案申請一律由廠商審核（或活動交給平台時自動通過），平台端不再有審核接案申請的頁面。
 
 
 def _catalog_cost_from_request(request):
@@ -413,36 +412,6 @@ def admin_campaign_delete(request):
     if err:
         return err
     return _vendor_campaign_delete_impl(request)
-
-
-@api_view(["GET"])
-@permission_classes([AllowAny])
-def admin_application_getlist(request):
-    from api.views.vendor import _vendor_application_getlist_impl
-    _, err = require_admin_role(request, KOC_APPLICATION_ADMIN_ROLES, source='query')
-    if err:
-        return err
-    return _vendor_application_getlist_impl(request)
-
-
-@api_view(["POST"])
-@permission_classes([AllowAny])
-def admin_application_review(request):
-    from api.views.vendor import _vendor_application_review_impl
-    _, err = require_admin_role(request, KOC_APPLICATION_ADMIN_ROLES, source='data')
-    if err:
-        return err
-    return _vendor_application_review_impl(request, from_platform=True)
-
-
-@api_view(["GET"])
-@permission_classes([AllowAny])
-def admin_vendor_koc_history(request):
-    from api.views.vendor import _vendor_koc_history_impl
-    _, err = require_admin_role(request, KOC_APPLICATION_ADMIN_ROLES, source='query')
-    if err:
-        return err
-    return _vendor_koc_history_impl(request)
 
 
 # ==============================================================================
@@ -3324,11 +3293,6 @@ def admin_review_dashboard(request):
         .select_related('user')
         .order_by('user__created_at')
     )
-    pending_applications = (
-        Application.objects.filter(status='pending')
-        .select_related('koc__user', 'campaign__vendor')
-        .order_by('created_at', 'application_id')
-    )
     # 跟「逾期未交件」提醒同一套規則：停在待交文案／待交作品連結，而且已經超過交件期限
     overdue_missions = (
         KOCMissionNew.objects.filter(
@@ -3351,7 +3315,6 @@ def admin_review_dashboard(request):
         'counts': {
             'pending_vendors': pending_vendors.count(),
             'pending_kocs': pending_kocs.count(),
-            'pending_applications': pending_applications.count(),
             'overdue_missions': overdue_missions.count(),
             'pending_coupon_disables': pending_coupon_disables.count(),
         },
@@ -3370,23 +3333,6 @@ def admin_review_dashboard(request):
                 'since': koc.user.created_at if koc.user else None,
             }
             for koc in pending_kocs[:preview]
-        ],
-        'pending_applications': [
-            {
-                'application_id': application.application_id,
-                'koc_name': (
-                    (application.koc.user.display_name or application.koc.user.name)
-                    if application.koc and application.koc.user else ''
-                ),
-                'campaign_name': application.campaign.name if application.campaign else '',
-                'vendor_id': application.campaign.vendor_id if application.campaign else '',
-                'vendor_name': (
-                    application.campaign.vendor.company_name
-                    if application.campaign and application.campaign.vendor else ''
-                ),
-                'since': application.created_at,
-            }
-            for application in pending_applications[:preview]
         ],
         'overdue_missions': [
             {

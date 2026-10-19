@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Routes, Route, useNavigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, Users, Store, UserCheck,
   ClipboardList, CreditCard, LogOut, History,
   ShieldAlert, Headset, FileText, Menu, X,
-  ChevronLeft, ChevronRight, ShieldCheck, Package, Megaphone, ClipboardCheck, RotateCcw, ShoppingBag
+  ChevronLeft, ChevronRight, ShieldCheck, Package, Megaphone, RotateCcw, ShoppingBag
 } from 'lucide-react';
 
 import LogoIcon from './assets/logo.jpg';
@@ -14,14 +14,12 @@ import LogoText from './assets/ShareBuy.png';
 import AdminOverview from './admin/AdminOverview';
 import AdminKOC from './admin/AdminKOC';
 import AdminKocDetail from './admin/AdminKOCDetail';
-import AdminKOCPending from './admin/AdminKOCPending';
 import AdminConsumers from './admin/AdminConsumers';
 import AdminConsumerDetail from './admin/AdminConsumerDetail';
 import AdminVendors from './admin/AdminVendors';
 import AdminVendorDetail from './admin/AdminVendorDetail';
 import AdminProducts from './admin/AdminProducts';
 import AdminCampaigns from './admin/AdminCampaigns';
-import AdminApplications from './admin/AdminApplications';
 import AdminReturns from './admin/AdminReturns';
 import AdminOrders from './admin/AdminOrders';
 import AdminMissions from './admin/AdminMissions';
@@ -133,7 +131,6 @@ export default function AdminApp() {
   const allMenuItems = [
     { id: 'overview', label: '平台總覽', icon: <LayoutDashboard size={20} />, path: '/admin', roles: ['super_admin', 'finance', 'reviewer', 'catalog', 'support'] },
     { id: 'vendors', group: '營運審核', label: '廠商管理', icon: <Store size={20} />, path: '/admin/vendors', roles: ['super_admin', 'reviewer'] },
-    { id: 'applications', group: '營運審核', label: 'KOC 接案申請', icon: <ClipboardCheck size={20} />, path: '/admin/applications', roles: ['super_admin', 'reviewer'] },
     { id: 'koc', group: '營運審核', label: 'KOC 管理', icon: <UserCheck size={20} />, path: '/admin/koc', roles: ['super_admin', 'reviewer'] },
     { id: 'consumers', group: '營運審核', label: '一般使用者', icon: <Users size={20} />, path: '/admin/consumers', roles: ['super_admin', 'reviewer'] },
     { id: 'missions', group: '營運審核', label: '任務與活動追蹤', icon: <ClipboardList size={20} />, path: '/admin/missions', roles: ['super_admin', 'reviewer'] },
@@ -357,22 +354,13 @@ export default function AdminApp() {
               </ProtectedRoute>
             } />
 
-            <Route path="/applications" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
-                <AdminApplications />
-              </ProtectedRoute>
-            } />
-
             <Route path="/koc" element={
               <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
                 <AdminKOC />
               </ProtectedRoute>
             } />
-            <Route path="/koc/pending" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
-                <AdminKOCPending />
-              </ProtectedRoute>
-            } />
+            {/* 待審核申請已併進「KOC 帳號管理」的分頁，舊網址導過去 */}
+            <Route path="/koc/pending" element={<Navigate to="/admin/koc?tab=pending" replace />} />
             
             <Route path="/koc/:id" element={
               <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>

@@ -79,9 +79,6 @@ from .views.platform import (
     admin_campaign_create,
     admin_campaign_update,
     admin_campaign_delete,
-    admin_application_getlist,
-    admin_application_review,
-    admin_vendor_koc_history,
 )
 
 from .views.consumer import (
@@ -431,9 +428,6 @@ urlpatterns = [
     path('platform/campaign/create', admin_campaign_create, name='admin-campaign-create'),
     path('platform/campaign/update', admin_campaign_update, name='admin-campaign-update'),
     path('platform/campaign/delete', admin_campaign_delete, name='admin-campaign-delete'),
-    path('platform/application/getlist', admin_application_getlist, name='admin-application-getlist'),
-    path('platform/application/review', admin_application_review, name='admin-application-review'),
-    path('platform/vendor/koc/history', admin_vendor_koc_history, name='admin-vendor-koc-history'),
 
 
     path('user/loginHistory', get_login_history, name='get-login-history'),

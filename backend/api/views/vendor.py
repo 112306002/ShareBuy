@@ -2510,6 +2510,9 @@ def _vendor_application_getlist_impl(request):
             "err": "vendor_id is required"
         }, status=status.HTTP_400_BAD_REQUEST)
 
+    # 超過 72 小時沒審的申請先自動通過，列表上看到的才是最新狀態
+    auto_approve_overdue_applications(vendor_id=vendor_id)
+
     campaigns = Campaigns.objects.filter(vendor_id=vendor_id)
 
     if campaign_id:
@@ -2642,6 +2645,11 @@ def _vendor_application_getlist_impl(request):
             ),
             "status": application.status,
             "detail_status": application.status,
+            # 待審的申請到這個時間還沒處理就會自動通過
+            "auto_approve_at": (
+                (application.created_at + timedelta(hours=APPLICATION_AUTO_APPROVE_HOURS)).isoformat()
+                if application.status == "pending" and application.created_at else None
+            ),
             "reject_reason": application.reject_reason or "",
             "created_at": (
                 application.created_at.isoformat()
@@ -2980,12 +2988,58 @@ def auto_approve_application(application):
     return True
 
 
-def _vendor_application_review_impl(request, from_platform=False):
+# 廠商自己審核的活動：KOC 申請超過這麼久廠商都沒處理（沒通過也沒拒絕），就自動通過
+APPLICATION_AUTO_APPROVE_HOURS = 72
+
+
+def auto_approve_overdue_applications(vendor_id=None, koc_id=None):
     """
-    廠商審核 KOC 接案申請（平台端 /platform/application/review 也共用，from_platform=True）
+    平台不設排程：廠商打開審核管理、KOC 看自己的申請時順便處理（lazy job），
+    把申請超過 APPLICATION_AUTO_APPROVE_HOURS 小時還在待審的申請自動通過，並通知廠商。
+    名額已滿等通不過的維持待審。回傳這次通過幾筆。
+    """
+    from django.db.models import Q
+
+    cutoff = timezone.now() - timedelta(hours=APPLICATION_AUTO_APPROVE_HOURS)
+    overdue = (
+        Application.objects
+        .filter(status="pending")
+        .filter(Q(created_at__lte=cutoff) | Q(created_at__isnull=True))
+        .select_related("campaign__vendor", "koc__user")
+        .order_by("created_at", "application_id")
+    )
+    if vendor_id:
+        overdue = overdue.filter(campaign__vendor_id=vendor_id)
+    if koc_id:
+        overdue = overdue.filter(koc_id=koc_id)
+
+    approved = 0
+    for application in overdue:
+        if not auto_approve_application(application):
+            continue
+        approved += 1
+        koc_user = application.koc.user if application.koc else None
+        create_notification(
+            vendor=application.campaign.vendor,
+            category="koc",
+            title="KOC 接案申請已自動通過",
+            body=(
+                f"{(koc_user.display_name or koc_user.name) if koc_user else 'KOC'} 申請的案件「{application.campaign.name}」"
+                f"超過 {APPLICATION_AUTO_APPROVE_HOURS} 小時未審核，系統已自動通過。"
+            ),
+            reference_type="vendor_review",
+            reference_id=str(application.application_id),
+        )
+    return approved
+
+
+def _vendor_application_review_impl(request):
+    """
+    廠商審核 KOC 接案申請
     URL: /vendor/application/review
 
-    活動交給平台審核（review_mode=platform）時，廠商不能拒絕，只有平台可以。
+    活動交給平台審核（review_mode=platform）時，廠商不能拒絕。
+    廠商自己審核的活動，申請超過 APPLICATION_AUTO_APPROVE_HOURS 小時沒處理會自動通過（auto_approve_overdue_applications）。
 
     通過時：
     1. Application 狀態改為 approved
@@ -3045,7 +3099,7 @@ def _vendor_application_review_impl(request, from_platform=False):
             )
         }, status=status.HTTP_403_FORBIDDEN)
 
-    if review_result == "rejected" and not from_platform and application.campaign.review_mode == "platform":
+    if review_result == "rejected" and application.campaign.review_mode == "platform":
         return Response({
             "success": False,
             "err": "這個活動的接案申請由平台審核，廠商無法拒絕；如有疑問請聯絡平台客服"
