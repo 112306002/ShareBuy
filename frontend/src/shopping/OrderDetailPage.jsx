@@ -18,7 +18,7 @@ import {
   AlertTriangle,
   CheckCircle2,
 } from "lucide-react";
-import { getErrorMessage } from '../errorMessage';
+import { formatApiError, getErrorMessage } from '../errorMessage';
 
 function formatNTD(amount) {
   const value = Number(amount);
@@ -220,7 +220,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
       });
       const data = await res.json();
       if (!res.ok || data.success === false) {
-        alert(data.err || "取消退貨申請失敗，請再試一次");
+        alert(formatApiError(data.err) || "取消退貨申請失敗，請再試一次");
         return;
       }
       await fetchReturnRequests();

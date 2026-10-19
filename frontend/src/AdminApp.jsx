@@ -36,6 +36,15 @@ import { ConfirmProvider } from './vendor/components/ui/ConfirmDialog';
 // 路由保護元件：定義在元件外層，避免每次 AdminApp 重新渲染（例如側邊欄收合、
 // 個人選單開關）就產生一個全新的元件型別，導致 React 把底下的頁面整個卸載重掛，
 // 讓頁面內部狀態（例如分頁選擇、已載入的資料）無故被重置。
+// 管理員角色的中文名稱（跟平台總覽的 ADMIN_ROLE_LABELS 一致）
+const ADMIN_ROLE_NAMES = {
+  super_admin: '超級管理員',
+  finance: '財務管理',
+  reviewer: '審核員',
+  catalog: '上架人員',
+  support: '平台客服',
+};
+
 function ProtectedRoute({ allowedRoles, adminRole, children }) {
   const navigate = useNavigate();
 
@@ -46,7 +55,7 @@ function ProtectedRoute({ allowedRoles, adminRole, children }) {
           <ShieldAlert size={36} />
         </div>
         <h3 className="text-2xl font-display font-black text-ink mb-2">權限不足</h3>
-        <p className="text-muted font-medium">您的帳號角色 <span className="font-bold text-ink">{adminRole}</span> 無法存取此管理模組。</p>
+        <p className="text-muted font-medium">您的帳號角色 <span className="font-bold text-ink">{ADMIN_ROLE_NAMES[adminRole] || adminRole}</span> 無法存取此管理模組。</p>
         <button
           onClick={() => navigate('/admin')}
           className="mt-6 px-6 py-3 bg-brand text-white rounded-xl font-bold text-sm hover:bg-brand-dark transition-all shadow-md"

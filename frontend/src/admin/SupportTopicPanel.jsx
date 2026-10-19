@@ -31,7 +31,7 @@ function MissionDetail({ mission }) {
       <Field label="廠商">{mission.vendor_name}</Field>
       <Field label="KOC">{mission.koc_name}</Field>
       <Field label="目前階段">
-        {mission.stage_label}{mission.end_reason ? `（${mission.end_reason}）` : ''}
+        {mission.stage_label}{mission.end_reason_label ? `（${mission.end_reason_label}）` : ''}
       </Field>
       <Field label="活動期間">{`${dateText(mission.campaign_start)} ～ ${dateText(mission.campaign_end)}`}</Field>
       <Field label="交件期限">
@@ -84,7 +84,7 @@ function CampaignDetail({ campaign }) {
   return (
     <>
       <Field label="活動名稱">{campaign.name}</Field>
-      <Field label="狀態">{campaign.status}</Field>
+      <Field label="狀態">{campaign.status_label}</Field>
       <Field label="活動期間">{`${dateText(campaign.start_date)} ～ ${dateText(campaign.end_date)}`}</Field>
       <Field label="優惠碼效期">{campaign.promo_days != null ? `活動結束後 ${campaign.promo_days} 天` : '—'}</Field>
       <Field label="招募上限">{campaign.recruit_limit ?? '不限'}</Field>

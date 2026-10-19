@@ -41,7 +41,7 @@ const formatCost = value => (value === null || value === undefined ? '成本價�
 import { useToast } from './components/ui/Toast'
 import { useConfirm } from './components/ui/ConfirmDialog'
 import { Modal } from './components/ui'
-import { getErrorMessage } from '../errorMessage'
+import { formatApiError, getErrorMessage } from '../errorMessage'
 import usePolling, { UNREAD_POLL_INTERVAL_MS } from '../usePolling'
 
 const shippingFilters = [
@@ -942,7 +942,7 @@ function ReturnProblemModal({ item, submitting, onClose, onSubmit }) {
         if (response.data?.success && response.data.image_url) {
           uploaded.push(response.data.image_url)
         } else {
-          toast.error(response.data?.err || `「${file.name}」上傳失敗`)
+          toast.error(formatApiError(response.data?.err) || `「${file.name}」上傳失敗`)
         }
       }
       setPhotoUrls(prev => [...prev, ...uploaded].slice(0, MAX_RETURN_PROBLEM_PHOTOS))

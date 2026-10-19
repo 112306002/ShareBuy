@@ -5002,6 +5002,7 @@ AUDIT_ACTION_LABELS = {
     'generate_vendor_monthly_payout_batch': '產生廠商月撥款批次',
     'confirm_vendor_monthly_payout': '確認廠商月撥款',
     'vendor_monthly_payout_failed': '廠商月撥款失敗',
+    'generate_koc_payouts': '產生 KOC 撥款',
     'confirm_koc_payout_completed': '確認 KOC 撥款完成',
     'confirm_koc_payout_failed': 'KOC 撥款失敗',
     'settle_campaign_earnings': '結算活動分潤',
