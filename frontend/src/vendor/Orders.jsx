@@ -81,6 +81,17 @@ const TRACKING_NUMBER_PATTERN = /^[A-Za-z0-9-]{4,50}$/
 // 匯出 CSV 時，日期區間後端最多 366 天
 const EXPORT_MAX_DAYS = 366
 
+// 匯出 CSV 的出貨分類（日期一律用上方的下單日期篩選）
+// - current：跟著目前的出貨狀態頁籤
+// - unshipped：未出貨（待出貨＋備貨中），只含已付款、沒取消的訂單，可直接當出貨清單
+// - shipped：已出貨（已出貨＋已送達）
+const EXPORT_SCOPES = [
+  { key: 'current', label: '依目前頁籤' },
+  { key: 'unshipped', label: '未出貨（待出貨＋備貨中）' },
+  { key: 'shipped', label: '已出貨（已出貨＋已送達）' },
+  { key: 'all', label: '全部訂單' }
+]
+
 const paymentLabels = {
   pending: '待付款',
   unpaid: '未付款',
@@ -1243,6 +1254,7 @@ export default function Orders() {
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [exporting, setExporting] = useState(false)
+  const [exportScope, setExportScope] = useState('current')
 
   const [chatOrder, setChatOrder] =
     useState(null)
@@ -1421,15 +1433,27 @@ export default function Orders() {
 
     try {
       setExporting(true)
+      const scopeParams =
+        exportScope === 'unshipped' || exportScope === 'shipped'
+          ? { shippingGroup: exportScope }
+          : exportScope === 'current' && filter !== 'all'
+          ? { shippingStatus: filter }
+          : {}
+
       await downloadVendorReportCsv(vendorId, 'orders', {
         startDate: start,
         endDate: end,
-        shippingStatus: filter === 'all' ? '' : filter
+        ...scopeParams
       })
+
+      const scopeLabel =
+        exportScope === 'current'
+          ? shippingLabels[filter]
+          : EXPORT_SCOPES.find(item => item.key === exportScope)?.label
       toast.success(
         clipped
-          ? `已匯出 ${start} ～ ${end} 的訂單（單次最多 ${EXPORT_MAX_DAYS} 天）`
-          : '訂單 CSV 已下載'
+          ? `已匯出 ${start} ～ ${end}「${scopeLabel}」的訂單（單次最多 ${EXPORT_MAX_DAYS} 天）`
+          : `已匯出 ${start} ～ ${end}「${scopeLabel}」的訂單`
       )
     } catch (error) {
       toast.error(getErrorMessage(error, 'CSV 匯出失敗'))
@@ -2049,12 +2073,27 @@ export default function Orders() {
           </button>
         )}
 
+        <div className="flex items-center gap-2 sm:ml-auto">
+        <select
+          value={exportScope}
+          onChange={event => setExportScope(event.target.value)}
+          className="flex-1 sm:flex-none bg-white border border-edge rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-ink outline-none focus:border-brand"
+          title="匯出哪些訂單；日期依上方的下單日期"
+        >
+          {EXPORT_SCOPES.map(item => (
+            <option key={item.key} value={item.key}>
+              {item.key === 'current'
+                ? `依目前頁籤（${shippingLabels[filter]}）`
+                : item.label}
+            </option>
+          ))}
+        </select>
         <Button
           variant="outline"
           disabled={exporting || orders.length === 0}
           onClick={handleExportCsv}
-          className="gap-2 sm:ml-auto"
-          title="依目前的出貨狀態頁籤與日期區間匯出（每個商品一列）"
+          className="gap-2 shrink-0"
+          title="依選擇的出貨分類與下單日期匯出（每個商品一列）"
         >
           {exporting ? (
             <Loader2 size={15} className="animate-spin" />
@@ -2063,6 +2102,7 @@ export default function Orders() {
           )}
           匯出 CSV
         </Button>
+        </div>
       </div>
 
       {selectedOrderIds.length > 0 && (

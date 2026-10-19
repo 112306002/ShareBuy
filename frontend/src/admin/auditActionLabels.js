@@ -23,6 +23,8 @@ export const AUDIT_ACTION_LABELS = {
   create_admin: '新增管理員帳號',
   update_product_cost: '設定商品成本價',
   admin_close_mission: '強制結案 KOC 任務',
+  approve_coupon_disable: '核准廠商停用優惠碼',
+  reject_coupon_disable: '退回廠商停用優惠碼申請',
   admin_revert_mission_stage: '退回 KOC 任務階段',
   return_confirm_received: '平台確認收到退貨',
   return_refund: '確認退貨退款',

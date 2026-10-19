@@ -11,6 +11,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock3,
+  Download,
   Landmark,
   Loader2,
   WalletCards,
@@ -22,7 +23,125 @@ import { useToast } from './components/ui/Toast'
 import {
   getVendorReceivableOverview,
   getVendorReceivables,
+  downloadVendorReportCsv,
+  toDateInputValue,
 } from '../api/vendor'
+import { getErrorMessage } from '../errorMessage'
+
+
+// 匯出貨款明細 CSV：日期依「訂單完成、開始計算貨款」的時間，後端單次最多 366 天
+const EXPORT_MAX_DAYS = 366
+
+const SETTLEMENT_EXPORT_GROUPS = [
+  { key: 'all', label: '全部貨款' },
+  { key: 'unpaid', label: '尚未撥款' },
+  { key: 'paid', label: '已撥款' },
+  { key: 'refunded', label: '已退款／取消' },
+]
+
+const defaultExportRange = () => {
+  const today = new Date()
+  const start = new Date(today.getFullYear(), today.getMonth(), 1)
+  return { start: toDateInputValue(start), end: toDateInputValue(today) }
+}
+
+
+// 金流頁的匯出列：選日期區間與貨款狀態，匯出每張訂單一列的貨款明細
+function SettlementExport({ vendorId }) {
+  const { toast } = useToast()
+  const initial = useMemo(defaultExportRange, [])
+  const [startDate, setStartDate] = useState(initial.start)
+  const [endDate, setEndDate] = useState(initial.end)
+  const [group, setGroup] = useState('all')
+  const [exporting, setExporting] = useState(false)
+
+  const spanDays =
+    startDate && endDate
+      ? Math.round(
+          (new Date(`${endDate}T00:00:00`) - new Date(`${startDate}T00:00:00`)) / 86400000
+        ) + 1
+      : 0
+  const invalid = !startDate || !endDate || startDate > endDate
+  const tooLong = spanDays > EXPORT_MAX_DAYS
+
+  const handleExport = async () => {
+    if (invalid || tooLong) return
+    try {
+      setExporting(true)
+      await downloadVendorReportCsv(vendorId, 'settlement', {
+        startDate,
+        endDate,
+        statusGroup: group === 'all' ? '' : group,
+      })
+      toast.success('貨款明細 CSV 已下載')
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'CSV 匯出失敗'))
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  return (
+    <div className="rounded-[1.5rem] border border-edge bg-white p-4 sm:p-5">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
+        <div className="lg:mr-auto">
+          <p className="text-sm font-black text-ink">匯出貨款明細</p>
+          <p className="mt-1 text-[10px] text-muted sm:text-[11px]">
+            依訂單完成（開始計算貨款）的日期篩選，每張訂單一列，含月結月份與撥款時間
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            type="date"
+            value={startDate}
+            max={endDate || undefined}
+            onChange={event => setStartDate(event.target.value)}
+            className="flex-1 rounded-xl border border-edge bg-mist px-3 py-2 text-xs font-bold text-ink outline-none focus:border-brand sm:flex-none sm:text-sm"
+          />
+          <span className="text-xs text-muted">～</span>
+          <input
+            type="date"
+            value={endDate}
+            min={startDate || undefined}
+            onChange={event => setEndDate(event.target.value)}
+            className="flex-1 rounded-xl border border-edge bg-mist px-3 py-2 text-xs font-bold text-ink outline-none focus:border-brand sm:flex-none sm:text-sm"
+          />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <select
+            value={group}
+            onChange={event => setGroup(event.target.value)}
+            className="flex-1 rounded-xl border border-edge bg-mist px-3 py-2 text-xs font-bold text-ink outline-none focus:border-brand sm:flex-none sm:text-sm"
+          >
+            {SETTLEMENT_EXPORT_GROUPS.map(item => (
+              <option key={item.key} value={item.key}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            disabled={exporting || invalid || tooLong}
+            onClick={handleExport}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-edge bg-white px-4 py-2 text-xs font-bold text-ink hover:bg-cream disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+          >
+            {exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+            匯出 CSV
+          </button>
+        </div>
+      </div>
+
+      {(invalid || tooLong) && (
+        <p className="mt-2 text-[10px] font-bold text-brand sm:text-[11px]">
+          {tooLong ? `日期區間最長 ${EXPORT_MAX_DAYS} 天` : '請選擇正確的日期區間（開始日期不能晚於結束日期）'}
+        </p>
+      )}
+    </div>
+  )
+}
 
 
 const money = value =>
@@ -527,6 +646,8 @@ export default function Finance() {
           每月將賣出商品的貨款（件數 × 成本價）匯入您的收款帳戶，不另外收取平台服務費。
         </p>
       </div>
+
+      <SettlementExport vendorId={vendorId} />
 
 
       {/* ==================================================

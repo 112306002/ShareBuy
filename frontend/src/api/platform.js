@@ -285,6 +285,17 @@ export const getAdminCouponUsage = (params = {}) => {
   return api.get('/platform/coupons', { params })
 }
 
+// 廠商停用優惠碼申請（super_admin / reviewer）
+// status：pending / approved / rejected / all
+export const getCouponDisableRequests = (status = 'pending') => {
+  return api.get('/platform/coupon/disableRequests', { params: { status } })
+}
+
+// 審核停用申請；data: { request_id, action: 'approve' | 'reject', review_note }（退回時 review_note 必填）
+export const reviewCouponDisableRequest = (data) => {
+  return api.post('/platform/coupon/disableRequests/review', data)
+}
+
 // 取得成效分析
 export const getAdminPerformance = (params = {}) => {
   return api.get('/platform/performance', { params })

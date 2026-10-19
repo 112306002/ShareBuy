@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  AlarmClock, ArrowRight, ClipboardCheck, Loader2, RefreshCw, Store, UserCheck,
+  AlarmClock, ArrowRight, ClipboardCheck, Loader2, RefreshCw, Store, Ban, UserCheck,
 } from 'lucide-react'
 import { getReviewDashboard } from '../api/platform'
 import { getErrorMessage } from '../errorMessage'
@@ -111,6 +111,20 @@ export default function ReviewDesk() {
         path: '/admin/missions',
       })),
     },
+    {
+      key: 'pending_coupon_disables',
+      title: '停用優惠碼申請',
+      hint: '廠商申請停用 KOC 優惠碼，等待審核',
+      icon: Ban,
+      path: '/admin/missions?tab=coupon_disable',
+      rows: (data?.pending_coupon_disables || []).map(item => ({
+        id: item.request_id,
+        main: item.promotion_code,
+        sub: `${item.vendor_name || '—'}・${item.koc_name || '—'}`,
+        tag: waitingText(item.since),
+        path: '/admin/missions?tab=coupon_disable',
+      })),
+    },
   ]
 
   const totalPending = sections.reduce((sum, section) => sum + (counts[section.key] || 0), 0)
@@ -142,7 +156,7 @@ export default function ReviewDesk() {
       {error ? (
         <p className="py-8 text-center text-xs font-bold text-red-600">{error}</p>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4">
           {sections.map(section => {
             const Icon = section.icon
             const count = counts[section.key] || 0

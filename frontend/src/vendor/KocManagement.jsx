@@ -11,23 +11,28 @@ import {
   Users,
   ShoppingBag,
   Loader2,
-  Power,
-  PowerOff
+  PowerOff,
+  Clock,
+  AlertCircle
 } from 'lucide-react'
 
 import {
   getVendorCouponUsage,
-  updateVendorCouponStatus
+  requestVendorCouponDisable
 } from '../api/vendor'
 
 import { Avatar } from './components/ui'
 import { useToast } from './components/ui/Toast'
-import { useConfirm } from './components/ui/ConfirmDialog'
 import { formatCurrency, cn } from './lib/utils'
 import { getErrorMessage } from '../errorMessage'
 
-// 「已到期」分頁包含活動結束自動到期（expired）與廠商手動停用（disabled）的優惠碼，
+// 「已到期」分頁包含活動結束自動到期（expired）與平台核准停用（disabled）的優惠碼，
 // 兩種都是不能再使用的優惠碼。優惠碼在核准接案時就會自動啟用，所以不另外列「尚未啟用」分頁。
+// 廠商不能直接停用或啟用優惠碼（等於單方面終止跟 KOC 的合作），停用要填理由送平台審核。
+
+// 停用理由長度限制，跟後端 views/coupon_disable.py 一致
+const DISABLE_REASON_MIN = 10
+const DISABLE_REASON_MAX = 500
 const couponStatusFilters = ['all', 'active', 'expired']
 
 const couponStatusLabels = {
@@ -63,7 +68,7 @@ function CouponBadge({ status }) {
       dot: 'bg-red-500'
     },
     disabled: {
-      label: '已到期（手動停用）',
+      label: '已停用（平台核准）',
       cls: 'bg-red-50 text-red-600',
       dot: 'bg-red-500'
     }
@@ -150,18 +155,120 @@ function SummaryCard({ icon: Icon, label, value, compact = false }) {
   )
 }
 
+// 停用申請的審核狀態（列表上的小標籤與詳情內的說明共用）
+function DisableRequestTag({ request }) {
+  if (!request || request.status !== 'pending') return null
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFF8E7] text-[#9A6700] text-[10px] font-bold whitespace-nowrap">
+      <Clock size={11} />
+      停用審核中
+    </span>
+  )
+}
+
+function DisableRequestStatus({ request }) {
+  if (!request) return null
+
+  const tone = {
+    pending: 'bg-[#FFF8E7] border-[#F3D58A] text-[#9A6700]',
+    approved: 'bg-red-50 border-red-200 text-red-700',
+    rejected: 'bg-mist border-edge text-ink'
+  }[request.status] || 'bg-mist border-edge text-ink'
+
+  const title = {
+    pending: '停用申請審核中',
+    approved: '平台已核准停用',
+    rejected: '平台未核准停用，優惠碼維持啟用'
+  }[request.status] || request.status_label
+
+  return (
+    <div className={cn('border rounded-xl px-4 py-3 space-y-1.5', tone)}>
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-xs sm:text-sm font-black">{title}</span>
+        <span className="text-[10px] font-bold opacity-70 shrink-0">
+          {request.created_at
+            ? new Date(request.created_at).toLocaleString('zh-TW')
+            : ''}
+        </span>
+      </div>
+      <div className="text-[11px] sm:text-xs font-bold leading-relaxed break-words">
+        您的停用理由：{request.reason}
+      </div>
+      {request.review_note && (
+        <div className="text-[11px] sm:text-xs font-bold leading-relaxed break-words">
+          平台說明：{request.review_note}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function DisableRequestForm({ submitting, onCancel, onSubmit }) {
+  const [reason, setReason] = useState('')
+  const trimmed = reason.trim()
+  const tooShort = trimmed.length < DISABLE_REASON_MIN
+
+  return (
+    <div className="border border-red-200 bg-red-50/60 rounded-2xl p-4 space-y-3">
+      <div>
+        <div className="text-sm font-black text-ink">申請停用優惠碼</div>
+        <p className="text-[11px] sm:text-xs font-bold text-muted mt-1 leading-relaxed">
+          停用優惠碼等於終止與這位 KOC 的推廣合作，需要平台審核。請具體說明原因（例如內容有損企業形象），
+          平台審核通過後優惠碼才會停用，審核期間優惠碼仍可使用。
+        </p>
+      </div>
+
+      <textarea
+        value={reason}
+        onChange={event => setReason(event.target.value.slice(0, DISABLE_REASON_MAX))}
+        rows={4}
+        placeholder={`停用理由（至少 ${DISABLE_REASON_MIN} 個字）`}
+        className="w-full bg-white border border-edge rounded-xl px-3 py-2.5 text-sm text-ink outline-none focus:border-brand resize-y"
+      />
+
+      <div className="flex items-center justify-between gap-3">
+        <span className={cn('text-[10px] font-bold', tooShort ? 'text-muted' : 'text-brand')}>
+          {trimmed.length} / {DISABLE_REASON_MAX}
+        </span>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={submitting}
+            className="px-4 py-2 rounded-full border border-edge bg-white text-xs sm:text-sm font-bold text-ink hover:bg-cream disabled:opacity-50"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            disabled={submitting || tooShort}
+            onClick={() => onSubmit(trimmed)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-red-600 text-white text-xs sm:text-sm font-bold hover:bg-red-700 disabled:opacity-50"
+          >
+            {submitting ? <Loader2 size={14} className="animate-spin" /> : <PowerOff size={14} />}
+            送出申請
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function CouponDetailModal({
   coupon,
   updating,
+  requestFormOpen,
+  onOpenRequestForm,
+  onCloseRequestForm,
   onClose,
-  onUpdateStatus,
+  onRequestDisable,
   onCopy,
   copied
 }) {
   if (!coupon) return null
 
-  const canActivate = coupon.status !== 'active'
-  const canDisable = coupon.status === 'active'
+  const pendingRequest = coupon.disableRequest?.status === 'pending'
+  const canRequestDisable = coupon.status === 'active' && !pendingRequest
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4">
@@ -320,8 +427,22 @@ function CouponDetailModal({
             />
           </div>
 
-          <div className="bg-mist border border-edge rounded-xl px-4 py-3 text-[10px] sm:text-xs font-bold text-muted leading-relaxed">
-            優惠碼在廠商核准接案申請時即會自動啟用，KOC 不需要等上傳作品連結。
+          <DisableRequestStatus request={coupon.disableRequest} />
+
+          {requestFormOpen && canRequestDisable && (
+            <DisableRequestForm
+              submitting={updating}
+              onCancel={onCloseRequestForm}
+              onSubmit={reason => onRequestDisable(coupon, reason)}
+            />
+          )}
+
+          <div className="bg-mist border border-edge rounded-xl px-4 py-3 text-[10px] sm:text-xs font-bold text-muted leading-relaxed flex gap-2">
+            <AlertCircle size={14} className="shrink-0 mt-0.5" />
+            <span>
+              優惠碼在廠商核准接案申請時即會自動啟用，KOC 不需要等上傳作品連結。
+              若需停用，請送出停用申請由平台審核，廠商無法直接停用或重新啟用。
+            </span>
           </div>
         </div>
 
@@ -334,31 +455,15 @@ function CouponDetailModal({
             關閉
           </button>
 
-          {canDisable && (
+          {canRequestDisable && !requestFormOpen && (
             <button
               type="button"
               disabled={updating}
-              onClick={() => onUpdateStatus(coupon, 'disabled')}
+              onClick={onOpenRequestForm}
               className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full border border-red-200 bg-red-50 text-sm font-bold text-red-600 hover:bg-red-600 hover:text-white disabled:opacity-50 w-full sm:w-auto order-2"
             >
               <PowerOff size={15} />
-              停用優惠碼
-            </button>
-          )}
-
-          {canActivate && (
-            <button
-              type="button"
-              disabled={updating}
-              onClick={() => onUpdateStatus(coupon, 'active')}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-brand text-white text-sm font-bold hover:bg-brand-dark disabled:opacity-50 w-full sm:w-auto order-1 sm:order-3"
-            >
-              {updating ? (
-                <Loader2 size={15} className="animate-spin" />
-              ) : (
-                <Power size={15} />
-              )}
-              啟用優惠碼
+              申請停用優惠碼
             </button>
           )}
         </div>
@@ -369,7 +474,6 @@ function CouponDetailModal({
 
 export default function KocManagement() {
   const { toast } = useToast()
-  const confirm = useConfirm()
 
   const vendorId = localStorage.getItem('vendor_id')
 
@@ -381,6 +485,7 @@ export default function KocManagement() {
   const [selectedCoupon, setSelectedCoupon] = useState(null)
   const [loading, setLoading] = useState(true)
   const [updating, setUpdating] = useState(false)
+  const [requestFormOpen, setRequestFormOpen] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -422,7 +527,9 @@ export default function KocManagement() {
             applicationId: coupon.application_id,
             campaignId: coupon.campaign_id,
             campaignName: coupon.campaign_name || '未命名活動',
-            campaignEndDate: coupon.campaign_end_date || null
+            campaignEndDate: coupon.campaign_end_date || null,
+            // 最新一筆停用申請（沒有申請過是 null）
+            disableRequest: coupon.disable_request || null
           }))
         )
       } catch (error) {
@@ -509,56 +616,52 @@ export default function KocManagement() {
     }, 1500)
   }
 
-  async function handleUpdateStatus(coupon, nextStatus) {
-    const actionLabel =
-      nextStatus === 'active'
-        ? '啟用'
-        : nextStatus === 'disabled'
-        ? '停用'
-        : '設為尚未啟用'
+  function openCoupon(coupon) {
+    setRequestFormOpen(false)
+    setSelectedCoupon(coupon)
+  }
 
-    const confirmed = await confirm({
-      title: `${actionLabel}優惠碼「${coupon.promotionCode}」？`,
-      confirmText: actionLabel,
-      danger: nextStatus === 'disabled'
-    })
-
-    if (!confirmed) return
-
+  async function handleRequestDisable(coupon, reason) {
     try {
       setUpdating(true)
       setError('')
 
-      const response = await updateVendorCouponStatus({
+      const response = await requestVendorCouponDisable({
         vendor_id: vendorId,
         coupon_id: coupon.couponId,
-        status: nextStatus
+        reason
       })
 
       if (response.data?.success === false) {
-        throw new Error(response.data.err || '優惠碼狀態更新失敗')
+        throw new Error(response.data.err || '停用申請送出失敗')
       }
 
-      const updatedStatus = response.data?.status || nextStatus
+      const disableRequest = response.data?.disable_request || {
+        status: 'pending',
+        reason,
+        review_note: '',
+        created_at: new Date().toISOString()
+      }
 
       setCoupons(previous =>
         previous.map(item =>
           item.couponId === coupon.couponId
-            ? { ...item, status: updatedStatus }
+            ? { ...item, disableRequest }
             : item
         )
       )
 
       setSelectedCoupon(previous =>
         previous && previous.couponId === coupon.couponId
-          ? { ...previous, status: updatedStatus }
+          ? { ...previous, disableRequest }
           : previous
       )
 
-      toast.success(`優惠碼已${actionLabel}`)
+      setRequestFormOpen(false)
+      toast.success('已送出停用申請，平台審核後會通知您')
     } catch (error) {
       toast.error(
-        getErrorMessage(error, '優惠碼狀態更新失敗')
+        getErrorMessage(error, '停用申請送出失敗')
       )
     } finally {
       setUpdating(false)
@@ -747,7 +850,7 @@ export default function KocManagement() {
                             <td className="p-3 sm:p-4">
                               <button
                                 type="button"
-                                onClick={() => setSelectedCoupon(coupon)}
+                                onClick={() => openCoupon(coupon)}
                                 className="flex items-center justify-between gap-2 sm:gap-3 bg-white border border-edge hover:border-brand rounded-xl px-3 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-mono font-bold text-ink transition-all shadow-sm w-full sm:w-auto"
                               >
                                 <span>{coupon.promotionCode}</span>
@@ -763,13 +866,16 @@ export default function KocManagement() {
                             </td>
 
                             <td className="p-3 sm:p-4">
-                              <CouponBadge status={coupon.status} />
+                              <div className="flex flex-col items-start gap-1">
+                                <CouponBadge status={coupon.status} />
+                                <DisableRequestTag request={coupon.disableRequest} />
+                              </div>
                             </td>
 
                             <td className="p-3 sm:p-4">
                               <button
                                 type="button"
-                                onClick={() => setSelectedCoupon(coupon)}
+                                onClick={() => openCoupon(coupon)}
                                 className="text-[11px] sm:text-xs font-bold text-brand hover:underline whitespace-nowrap"
                               >
                                 查看詳情
@@ -800,8 +906,14 @@ export default function KocManagement() {
         updating={updating}
         copied={copied}
         onCopy={copyCode}
-        onClose={() => setSelectedCoupon(null)}
-        onUpdateStatus={handleUpdateStatus}
+        requestFormOpen={requestFormOpen}
+        onOpenRequestForm={() => setRequestFormOpen(true)}
+        onCloseRequestForm={() => setRequestFormOpen(false)}
+        onClose={() => {
+          setRequestFormOpen(false)
+          setSelectedCoupon(null)
+        }}
+        onRequestDisable={handleRequestDisable}
       />
     </div>
   )

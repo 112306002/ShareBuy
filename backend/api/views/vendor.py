@@ -33,7 +33,7 @@ from api.models import (
     Submissions, Order, OrderItem, CouponNew, Earnings, ChatRoom, Message,
     Address, User, ShipmentInfo, VendorEmailVerificationCode, VendorPasswordResetCode, VendorLoginHistory, ReturnRequest,
     VendorReceivable, VendorReceivablePayout, VendorPayoutBatch, VendorPayoutAdjustment, KocLinkClickDaily,
-    ProductBundleItem, KOC,
+    ProductBundleItem, KOC, CouponDisableRequest,
 )
 from api.emails import (
     send_vendor_email_verification_email, send_invoice_notification_email,
@@ -44,6 +44,10 @@ from api.erp_api import item_cost_amount, item_unit_cost
 from payments.services import get_order_payment_status, is_payment_effectively_failed, pick_relevant_payment, mark_payment_refund_pending
 from .platform import (
     reverse_earning_and_vendor_income_for_return,
+    latest_coupon_disable_requests,
+    serialize_coupon_disable_request,
+    COUPON_DISABLE_REASON_MIN,
+    COUPON_DISABLE_REASON_MAX,
     _refunded_quantity,
     payout_batch_deductions,
     serialize_adjustment,
@@ -4049,6 +4053,9 @@ def vendor_coupon_get_usage_list(request):
 
     coupons = list(coupons)
 
+    # 每張優惠碼最新一筆停用申請（審核中／已核准／已退回），前端顯示審核狀態用
+    disable_requests = latest_coupon_disable_requests(coupon.coupon_id for coupon in coupons)
+
     # 折扣/分潤設定要看 CampaignProduct，不是 coupon 自己的欄位；
     # total_commission 也不用 coupon 上的快取欄位，直接從 Earnings 帳本算。
     campaign_ids = {
@@ -4099,6 +4106,7 @@ def vendor_coupon_get_usage_list(request):
             "status": coupon.status,
             "usage_count": coupon.usage_count,
             "total_commission": commission_by_kocmission_id.get(mission.kocmission_id, 0),
+            "disable_request": serialize_coupon_disable_request(disable_requests.get(coupon.coupon_id)),
 
             "kocmission_id": mission.kocmission_id,
             "koc_id": mission.koc_id,
@@ -4143,72 +4151,86 @@ def vendor_coupon_get_usage_list(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_coupon_update_status(request):
-    vendor_id = request.data.get("vendor_id")
-    coupon_id = request.data.get("coupon_id")
-    coupon_status = request.data.get("status")
+    """
+    已停用：廠商不能再直接停用／啟用 KOC 優惠碼（等於單方面終止合作）。
+    要停用請走 vendor/coupon/disableRequest 填理由送平台審核（見下方 vendor_coupon_disable_request）；
+    啟用不需要廠商操作，核准接案時就會自動啟用。route 保留，舊前端呼叫會拿到明確的錯誤訊息。
+    """
+    return Response({
+        "success": False,
+        "err": "廠商不能直接變更優惠碼狀態，停用請填寫理由送平台審核",
+    }, status=status.HTTP_403_FORBIDDEN)
+
+
+# 廠商停用 KOC 優惠碼：填理由送平台審核（審核在 platform.py 的 admin_coupon_disable_review）
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def vendor_coupon_disable_request(request):
+    vendor_id = request.data.get('vendor_id')
+    coupon_id = request.data.get('coupon_id')
+    reason = (request.data.get('reason') or '').strip()
 
     if not vendor_id:
-        return Response({
-            "success": False,
-            "err": "vendor_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
+        return Response({'success': False, 'err': 'vendor_id is required'}, status=status.HTTP_400_BAD_REQUEST)
     if not coupon_id:
+        return Response({'success': False, 'err': 'coupon_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+    if len(reason) < COUPON_DISABLE_REASON_MIN:
         return Response({
-            "success": False,
-            "err": "coupon_id is required"
+            'success': False,
+            'err': f'請填寫停用理由（至少 {COUPON_DISABLE_REASON_MIN} 個字），平台會依理由審核',
+        }, status=status.HTTP_400_BAD_REQUEST)
+    if len(reason) > COUPON_DISABLE_REASON_MAX:
+        return Response({
+            'success': False,
+            'err': f'停用理由最多 {COUPON_DISABLE_REASON_MAX} 個字',
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    if not coupon_status:
-        return Response({
-            "success": False,
-            "err": "status is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
+    vendor = Vendor.objects.filter(vendor_id=vendor_id).first()
+    if not vendor:
+        return Response({'success': False, 'err': 'Vendor not found'}, status=status.HTTP_404_NOT_FOUND)
 
-    valid_status = ["active", "inactive", "expired", "disabled"]
+    with transaction.atomic():
+        coupon = (
+            CouponNew.objects
+            .select_for_update()
+            .select_related('kocmission__application__campaign', 'kocmission__koc__user')
+            .filter(coupon_id=coupon_id)
+            .first()
+        )
+        if not coupon:
+            return Response({'success': False, 'err': 'Coupon not found'}, status=status.HTTP_404_NOT_FOUND)
 
-    if coupon_status not in valid_status:
-        return Response({
-            "success": False,
-            "err": "Invalid status"
-        }, status=status.HTTP_400_BAD_REQUEST)
+        campaign = coupon.kocmission.application.campaign
+        if str(campaign.vendor_id) != str(vendor.vendor_id):
+            return Response({
+                'success': False,
+                'err': 'This coupon does not belong to this vendor',
+            }, status=status.HTTP_403_FORBIDDEN)
 
-    try:
-        coupon = CouponNew.objects.select_related(
-            "kocmission__application__campaign"
-        ).get(coupon_id=coupon_id)
-    except CouponNew.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "Coupon not found"
-        }, status=status.HTTP_404_NOT_FOUND)
+        if coupon.status != 'active':
+            return Response({
+                'success': False,
+                'err': '只有啟用中的優惠碼可以申請停用',
+            }, status=status.HTTP_400_BAD_REQUEST)
 
-    campaign = coupon.kocmission.application.campaign
+        if CouponDisableRequest.objects.filter(coupon=coupon, status='pending').exists():
+            return Response({
+                'success': False,
+                'err': '這張優惠碼已經有停用申請在審核中',
+            }, status=status.HTTP_400_BAD_REQUEST)
 
-    if str(campaign.vendor_id) != str(vendor_id):
-        return Response({
-            "success": False,
-            "err": "This coupon does not belong to this vendor"
-        }, status=status.HTTP_403_FORBIDDEN)
-
-    # 只有「啟用中」的優惠碼才能被停用；尚未啟用/已過期/已停用
-    # 都不該再被改成 disabled，避免狀態轉換不合理
-    if coupon_status == "disabled" and coupon.status != "active":
-        return Response({
-            "success": False,
-            "err": f"Cannot disable a coupon with status '{coupon.status}'"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    coupon.status = coupon_status
-    coupon.save()
+        req = CouponDisableRequest.objects.create(
+            coupon=coupon,
+            vendor=vendor,
+            reason=reason,
+        )
 
     return Response({
-        "success": True,
-        "err": "",
-        "coupon_id": coupon.coupon_id,
-        "promotion_code": coupon.promotion_code,
-        "status": coupon.status
-    }, status=status.HTTP_200_OK)
+        'success': True,
+        'err': '',
+        'coupon_id': coupon.coupon_id,
+        'disable_request': serialize_coupon_disable_request(req),
+    }, status=status.HTTP_201_CREATED)
 
 # ==============================================================================
 # KOC 合作成效（計算邏輯見 api/koc_performance.py）。廠商端只看銷售成效，

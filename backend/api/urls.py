@@ -42,6 +42,8 @@ from .views.platform import (
     admin_retry_fee_invoice,
     admin_site_traffic,         
     admin_coupon_usage,     
+    admin_coupon_disable_list,
+    admin_coupon_disable_review,
     admin_performance,
     get_all_missions,
     get_earnings_tracking,
@@ -327,7 +329,10 @@ urlpatterns = [
 
     # Vendor 優惠碼 API
     path('vendor/coupon/getUsageList', vendor.vendor_coupon_get_usage_list, name='vendor-coupon-get-usage-list'),
+    # 已停用：廠商不能再自己改優惠碼狀態，route 保留回傳 403（見 vendor_coupon_update_status）
     path('vendor/coupon/updateStatus', vendor.vendor_coupon_update_status, name='vendor-coupon-update-status'),
+    # 停用優惠碼改為送平台審核
+    path('vendor/coupon/disableRequest', vendor.vendor_coupon_disable_request, name='vendor-coupon-disable-request'),
 
     # Vendor 貨款 API（ShareBuy 依成本價月結撥款，廠商不用自行申請）
     path('vendor/receivable/overview', vendor.get_vendor_receivable_overview, name='vendor-receivable-overview'),
@@ -409,6 +414,8 @@ urlpatterns = [
     path('platform/vendor/fee-invoice/retry', admin_retry_fee_invoice, name='platform-fee-invoice-retry'),
     path('platform/analytics/traffic', admin_site_traffic, name='admin-site-traffic'),
     path('platform/coupons', admin_coupon_usage, name='admin-coupon-usage'),
+    path('platform/coupon/disableRequests', admin_coupon_disable_list, name='admin-coupon-disable-list'),
+    path('platform/coupon/disableRequests/review', admin_coupon_disable_review, name='admin-coupon-disable-review'),
     path('platform/performance', admin_performance, name='admin-performance'),
 
     # Admin 商品／活動管理 API（代操任一廠商的商品與活動，限 super_admin / reviewer）
