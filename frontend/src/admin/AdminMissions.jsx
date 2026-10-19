@@ -305,19 +305,27 @@ export default function AdminMissions() {
   }, []);
 
   const [expandedIds, setExpandedIds] = useState(() => new Set());
-  const toggleExpanded = (id) => {
-    setExpandedIds((prev) => {
+  // 搜尋時活動預設展開，這裡記使用者在搜尋中手動收起的活動；換關鍵字就重來
+  const [searchCollapsedIds, setSearchCollapsedIds] = useState(() => new Set());
+  const toggleIn = (setter, id) => {
+    setter((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
   };
+  const handleKeywordChange = (value) => {
+    setKeyword(value);
+    setSearchCollapsedIds(new Set());
+  };
 
   // 依活動分組；活動依開始日期新到舊
   const campaigns = groupByCampaign(missions);
   const kw = keyword.trim().toLowerCase();
   const searching = Boolean(kw);
+  const toggleExpanded = (id) => toggleIn(searching ? setSearchCollapsedIds : setExpandedIds, id);
+  const isExpanded = (id) => (searching ? !searchCollapsedIds.has(id) : expandedIds.has(id));
   // 搜尋活動或廠商名稱時顯示整個活動；搜尋 KOC 時只留符合的 KOC
   const filteredCampaigns = !searching ? campaigns : campaigns
     .map((campaign) => {
@@ -432,7 +440,7 @@ export default function AdminMissions() {
               <input
                 type="text"
                 value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
+                onChange={(e) => handleKeywordChange(e.target.value)}
                 placeholder="搜尋活動、廠商或 KOC..."
                 className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-xl text-xs sm:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all shadow-sm"
               />
@@ -446,7 +454,7 @@ export default function AdminMissions() {
               <div className="p-10 text-center text-sm font-bold text-muted">目前沒有任務資料</div>
             )}
             {!loading && !error && filteredCampaigns.map((campaign) => {
-              const isOpen = searching || expandedIds.has(campaign.id);
+              const isOpen = isExpanded(campaign.id);
               const stageCounts = countStages(campaign.missions);
               return (
                 <div key={campaign.id}>

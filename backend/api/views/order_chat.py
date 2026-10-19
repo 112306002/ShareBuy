@@ -3,8 +3,8 @@
 
 消費者跟同一家廠商只有一個對話（InquiryRoom，見 inquiry.py），不再依訂單拆成不同聊天室：
 從訂單頁傳的訊息一樣存進那個對話，只是在訊息上標記是哪張訂單（InquiryMessage.order）。
-所以這裡的 getMessages 回傳的是「這位消費者跟這家廠商的完整對話」，
-sendMessage 則會把訊息標上這張訂單。網址與回傳格式維持原樣，前端訂單頁不用改呼叫方式。
+對話依訂單分成分頁，這裡的 getMessages 只回傳「這張訂單」分頁的訊息，sendMessage 會把訊息標上這張訂單。
+訂單結束後（取消、或完成且過了退貨期）對話關閉：getMessages 回傳 closed=true、不給訊息，sendMessage 會被擋。
 
 消費者端
 GET  /user/orderChat/getMessages?order_id=&user_id=
@@ -24,7 +24,10 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from api.models import InquiryMessage, InquiryRoom, Order, OrderItem, Vendor
-from api.views.inquiry import _serialize_message, _user_display_name
+from api.support_topics import is_topic_closed
+from api.views.inquiry import (
+    ORDER_CLOSED_ERROR, _serialize_message, _user_display_name, closed_order_ids, room_messages_payload,
+)
 
 
 def _order_vendor_id(order):
@@ -67,11 +70,12 @@ def _resolve_order_room(order_id, user_id=None, vendor_id=None):
     return order, vendor, room, None
 
 
-def _room_messages(room):
-    return [
-        _serialize_message(m)
-        for m in room.messages.select_related("product").order_by("created_at", "message_id")
-    ]
+def _order_thread_payload(room, order, reader_unread_role):
+    """訂單頁的聊天只看這張訂單的分頁；訂單結束了就不給訊息。"""
+    if is_topic_closed("order", order):
+        return {"closed": True, "messages": []}
+    payload = room_messages_payload(room, reader_unread_role, only_thread=f"order:{order.order_id}")
+    return {"closed": False, "messages": payload["messages"]}
 
 
 def _order_summaries(messages, unread_role):
@@ -102,8 +106,7 @@ def _order_summaries(messages, unread_role):
 @permission_classes([AllowAny])
 def user_order_chat_get_messages(request):
     """
-    消費者從訂單頁打開跟廠商的對話（沒有就自動建立），同時把廠商發的訊息標記為已讀。
-    回傳的是跟這家廠商的完整對話，不只這張訂單的訊息。
+    消費者從訂單頁打開跟廠商的對話（沒有就自動建立），只回傳這張訂單分頁的訊息，並把裡面廠商的訊息標為已讀。
     """
     order_id = request.GET.get("order_id")
     user_id = request.GET.get("user_id")
@@ -114,14 +117,12 @@ def user_order_chat_get_messages(request):
     if error:
         return error
 
-    room.messages.filter(sender_role="vendor", is_read=False).update(is_read=True)
-
     return Response({
         "success": True,
         "err": "",
         "room_id": room.room_id,
         "vendor": {"vendor_id": vendor.vendor_id, "vendor_name": vendor.company_name},
-        "messages": _room_messages(room),
+        **_order_thread_payload(room, order, "vendor"),
     }, status=status.HTTP_200_OK)
 
 
@@ -140,6 +141,8 @@ def user_order_chat_send_message(request):
     order, vendor, room, error = _resolve_order_room(order_id, user_id=user_id)
     if error:
         return error
+    if is_topic_closed("order", order):
+        return _error(ORDER_CLOSED_ERROR, status.HTTP_400_BAD_REQUEST)
 
     message = InquiryMessage.objects.create(
         room=room, order=order, sender_role="user", sender_id=str(user_id), content=content,
@@ -166,6 +169,8 @@ def user_order_chat_list(request):
         .select_related("room__vendor")
         .order_by("created_at", "message_id")
     )
+    closed = closed_order_ids(m.order_id for m in messages)
+    messages = [m for m in messages if m.order_id not in closed]
     vendor_by_order = {str(m.order_id): m.room.vendor for m in messages}
 
     result = []
@@ -188,8 +193,7 @@ def user_order_chat_list(request):
 @permission_classes([AllowAny])
 def vendor_order_chat_get_messages(request):
     """
-    廠商從訂單打開跟買家的對話（沒有就自動建立），同時把買家發的訊息標記為已讀。
-    回傳的是跟這位買家的完整對話，不只這張訂單的訊息。
+    廠商從訂單打開跟買家的對話（沒有就自動建立），只回傳這張訂單分頁的訊息，並把裡面買家的訊息標為已讀。
     """
     order_id = request.GET.get("order_id")
     vendor_id = request.GET.get("vendor_id")
@@ -200,14 +204,12 @@ def vendor_order_chat_get_messages(request):
     if error:
         return error
 
-    room.messages.filter(sender_role="user", is_read=False).update(is_read=True)
-
     return Response({
         "success": True,
         "err": "",
         "room_id": room.room_id,
         "user_name": _user_display_name(order.user),
-        "messages": _room_messages(room),
+        **_order_thread_payload(room, order, "user"),
     }, status=status.HTTP_200_OK)
 
 
@@ -226,6 +228,8 @@ def vendor_order_chat_send_message(request):
     order, vendor, room, error = _resolve_order_room(order_id, vendor_id=vendor_id)
     if error:
         return error
+    if is_topic_closed("order", order):
+        return _error(ORDER_CLOSED_ERROR, status.HTTP_400_BAD_REQUEST)
 
     message = InquiryMessage.objects.create(
         room=room, order=order, sender_role="vendor", sender_id=str(vendor_id), content=content,
@@ -255,6 +259,8 @@ def vendor_order_chat_list(request):
         .select_related("room__user")
         .order_by("created_at", "message_id")
     )
+    closed = closed_order_ids(m.order_id for m in messages)
+    messages = [m for m in messages if m.order_id not in closed]
     buyer_by_order = {str(m.order_id): m.room.user for m in messages}
 
     result = [

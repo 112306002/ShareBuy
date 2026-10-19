@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Headset, Loader2, Send, Store, Tag, User, ArrowLeft } from 'lucide-react';
+import { Headset, Info, Loader2, Send, Store, Tag, User, ArrowLeft } from 'lucide-react';
 
 import {
   getAdminSupportRooms,
@@ -9,7 +9,7 @@ import {
 } from '../api/platform';
 import { getErrorMessage } from '../errorMessage';
 import usePolling, { CHAT_POLL_INTERVAL_MS, hasNewMessages } from '../usePolling';
-import { TopicSeparator, withTopicSeparators } from '../supportTopics';
+import { GENERAL_THREAD, ThreadTabs, topicPayload } from '../supportTopics';
 import SupportTopicPanel from './SupportTopicPanel';
 
 function formatTime(value) {
@@ -32,20 +32,41 @@ export default function AdminSupport() {
 
   const [selectedRoom, setSelectedRoom] = useState(null);
   const [messages, setMessages] = useState([]);
+  // 對話分頁：一般問題＋每張訂單／每個任務／活動各一個；已結束的對方看不到，這裡唯讀
+  const [threads, setThreads] = useState([]);
+  const [activeKey, setActiveKey] = useState(GENERAL_THREAD);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [messageError, setMessageError] = useState('');
 
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
-  // 右側的問題主題資料面板：客服點對話裡的主題分隔線（任務／活動／訂單）時打開
+  // 右側的問題主題資料面板：客服點分頁的「查看資料」（任務／活動／訂單）時打開
   const [openTopic, setOpenTopic] = useState(null);
 
   useEffect(() => {
     loadRooms(participantType);
     setSelectedRoom(null);
     setMessages([]);
+    setThreads([]);
     setOpenTopic(null);
   }, [participantType]);
+
+  const activeThread = threads.find((t) => t.key === activeKey) || threads[0] || { key: GENERAL_THREAD, topic: null, closed: false };
+  const threadMessages = messages.filter((m) => m.thread === activeThread.key);
+  const activeKeyRef = useRef(activeKey);
+  activeKeyRef.current = activeKey;
+
+  // 切分頁：那個分頁的訊息標已讀、資料面板跟著換
+  async function selectThread(key) {
+    setActiveKey(key);
+    const thread = threads.find((t) => t.key === key);
+    setOpenTopic((current) => (current && thread?.topic ? thread.topic : null));
+    if (selectedRoom && thread?.unread_count > 0) {
+      setThreads((previous) => previous.map((t) => (t.key === key ? { ...t, unread_count: 0 } : t)));
+      await markAdminSupportRead(selectedRoom.room_id, key).catch(() => {});
+      await loadRooms(participantType, { silent: true });
+    }
+  }
 
   // 背景輪詢比對新舊訊息時要讀最新的 state
   const messagesRef = useRef(messages);
@@ -92,12 +113,17 @@ export default function AdminSupport() {
       // 抓回來時使用者已經切到別的聊天室，就丟掉這次結果
       if (selectedRoomIdRef.current !== roomId) return;
       const nextMessages = response.data?.messages || [];
+      const nextThreads = response.data?.threads || [];
       if (!hasNewMessages(messagesRef.current, nextMessages)) return;
       setMessages(nextMessages);
-      await markAdminSupportRead(roomId);
-      setRooms((previous) =>
-        previous.map((r) => (r.room_id === roomId ? { ...r, unread_count: 0 } : r))
-      );
+      // 正在看的分頁有新訊息就直接標已讀，其他分頁留著未讀數
+      const key = activeKeyRef.current;
+      if (nextThreads.some((t) => t.key === key && t.unread_count > 0)) {
+        await markAdminSupportRead(roomId, key);
+        setThreads(nextThreads.map((t) => (t.key === key ? { ...t, unread_count: 0 } : t)));
+      } else {
+        setThreads(nextThreads);
+      }
     } catch {
       // 背景更新失敗就等下一輪
     }
@@ -117,15 +143,21 @@ export default function AdminSupport() {
         throw new Error(response.data.err || '聊天室訊息載入失敗');
       }
 
+      const nextThreads = response.data?.threads || [];
       setMessages(response.data?.messages || []);
 
-      if (room.unread_count > 0) {
-        await markAdminSupportRead(room.room_id);
-        setRooms((previous) =>
-          previous.map((r) =>
-            r.room_id === room.room_id ? { ...r, unread_count: 0 } : r
-          )
-        );
+      // 先打開有未讀的分頁，沒有的話打開最近有訊息的
+      const byLatest = [...nextThreads].sort((a, b) => (b.last_message_at || '').localeCompare(a.last_message_at || ''));
+      const first = byLatest.find((t) => t.unread_count > 0) || byLatest[0];
+      const key = first?.key || GENERAL_THREAD;
+      setActiveKey(key);
+
+      if (first?.unread_count > 0) {
+        await markAdminSupportRead(room.room_id, key);
+        setThreads(nextThreads.map((t) => (t.key === key ? { ...t, unread_count: 0 } : t)));
+        await loadRooms(participantType, { silent: true });
+      } else {
+        setThreads(nextThreads);
       }
     } catch (error) {
       setMessageError(
@@ -148,6 +180,8 @@ export default function AdminSupport() {
         room_id: selectedRoom.room_id,
         admin_id: adminId,
         content,
+        // 回覆在目前這個分頁
+        ...topicPayload(activeThread.topic),
       });
 
       if (response.data?.success === false) {
@@ -156,6 +190,9 @@ export default function AdminSupport() {
 
       const message = response.data.message;
       setMessages((previous) => [...previous, message]);
+      setThreads((previous) =>
+        previous.map((t) => (t.key === message.thread ? { ...t, last_message: message.content, last_message_at: message.created_at } : t))
+      );
       setInput('');
 
       setRooms((previous) =>
@@ -187,7 +224,7 @@ export default function AdminSupport() {
       <div className="mb-4 md:mb-6 shrink-0">
         <h2 className="text-2xl md:text-3xl font-display font-black text-ink">客服聊天室</h2>
         <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">
-          即時回覆廠商、消費者與 KOC 的問題及需求。對方標記的任務、活動或訂單會顯示在對話中，點一下可以看詳細資料。
+          即時回覆廠商、消費者與 KOC 的問題及需求。每張訂單、每個任務／活動各自一個分頁，結束後對方就看不到（這裡保留唯讀紀錄）。
         </p>
       </div>
 
@@ -293,7 +330,7 @@ export default function AdminSupport() {
                 >
                   <ArrowLeft size={20} />
                 </button>
-                <div>
+                <div className="flex-1 min-w-0">
                   <div className="text-sm font-bold text-ink">
                     {selectedRoom.participant_name || selectedRoom.participant_id}
                   </div>
@@ -301,7 +338,18 @@ export default function AdminSupport() {
                     {participantType === 'vendor' ? '廠商' : selectedRoom.participant_kind === 'koc' ? 'KOC' : '消費者'}・{selectedRoom.participant_id}
                   </div>
                 </div>
+                {activeThread.topic && (
+                  <button
+                    type="button"
+                    onClick={() => setOpenTopic(activeThread.topic)}
+                    className="shrink-0 inline-flex items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-3 py-1.5 text-[11px] font-bold text-brand hover:border-brand"
+                  >
+                    <Info size={12} />查看資料
+                  </button>
+                )}
               </div>
+
+              <ThreadTabs threads={threads} activeKey={activeThread.key} onSelect={selectThread} />
 
               {messageError && (
                 <div className="mx-4 sm:mx-6 mt-3 sm:mt-4 bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-xs font-bold text-red-600">
@@ -315,12 +363,8 @@ export default function AdminSupport() {
                   <div className="h-full flex flex-col items-center justify-center">
                     <Loader2 size={24} className="animate-spin text-brand" />
                   </div>
-                ) : messages.length > 0 ? (
-                  withTopicSeparators(messages).map((row) => {
-                    if (row.kind === 'topic') {
-                      return <TopicSeparator key={row.key} topic={row.topic} onClick={() => setOpenTopic(row.topic)} />;
-                    }
-                    const { message } = row;
+                ) : threadMessages.length > 0 ? (
+                  threadMessages.map((message) => {
                     const isMine = message.sender_role === 'admin';
 
                     return (
@@ -349,6 +393,11 @@ export default function AdminSupport() {
 
               {/* 訊息輸入區塊 */}
               <div className="bg-white border-t border-edge px-4 sm:px-6 py-3 sm:py-4 shrink-0">
+                {activeThread.closed ? (
+                  <div className="flex items-center justify-center gap-1.5 py-2 text-xs font-bold text-muted">
+                    <Tag size={12} />這個訂單／任務已經結束，對方看不到這個對話，紀錄僅供查閱
+                  </div>
+                ) : (
                 <div className="flex items-center gap-2 sm:gap-3">
                   <textarea
                     rows={1}
@@ -369,6 +418,7 @@ export default function AdminSupport() {
                     {sending ? <Loader2 size={16} className="animate-spin sm:w-4 sm:h-4" /> : <Send size={16} className="sm:w-4 sm:h-4" />}
                   </button>
                 </div>
+                )}
               </div>
             </>
           )}
