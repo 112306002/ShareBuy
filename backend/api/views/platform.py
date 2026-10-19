@@ -4567,6 +4567,8 @@ def admin_revert_mission_stage(request):
 @permission_classes([AllowAny])
 @admin_role_required(REVIEW_ADMIN_ROLES)
 def get_all_missions(request):
+    from api.support_topics import campaign_status_label
+
     sync_expired_promoting_missions()
 
     # 🔥 用 select_related 一次帶出 koc/user/活動/廠商，避免迴圈內逐一查詢
@@ -4586,6 +4588,11 @@ def get_all_missions(request):
             "vendor_name": campaign.vendor.company_name,
             "stage": STAGE_CODE_MAP.get(mission.stage),
             "deadline": campaign.end_date.strftime('%Y-%m-%d') if campaign.end_date else None,
+            # 前端「任務與活動追蹤」依活動分組顯示
+            "campaign_id": str(campaign.campaign_id),
+            "campaign_name": campaign.name,
+            "campaign_status_label": campaign_status_label(campaign),
+            "campaign_start": campaign.start_date.strftime('%Y-%m-%d') if campaign.start_date else None,
         })
 
     return Response({
