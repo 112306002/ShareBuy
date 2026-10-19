@@ -5,7 +5,8 @@ import {
   FileText,
   AlertCircle,
   Clock,
-  CheckCircle2
+  CheckCircle2,
+  Search
 } from 'lucide-react'
 
 import { Avatar } from './components/ui'
@@ -180,6 +181,10 @@ export default function ContentReview() {
   // 打勾一次通過：勾選的申請、批次進度
   const [checkedIds, setCheckedIds] = useState(() => new Set())
   const [batchProgress, setBatchProgress] = useState(null)
+  // 依活動名稱搜尋
+  const [campaignKeyword, setCampaignKeyword] = useState('')
+  const campaignSearch = campaignKeyword.trim().toLowerCase()
+  const matchesCampaign = item => !campaignSearch || item.campaignName.toLowerCase().includes(campaignSearch)
   const batchRunning = Boolean(batchProgress)
 
   // ─── 載入接案申請 ──────────────────────────────────────────
@@ -222,9 +227,9 @@ export default function ContentReview() {
 
   // ─── 依篩選條件過濾後，依活動分組（有待審的活動排前面，同活動內新的申請在前） ───
   const campaignGroups = useMemo(() => {
-    const filtered = qualificationFilter === 'all'
-      ? applications
-      : applications.filter(item => item.status === qualificationFilter)
+    const filtered = applications.filter(item =>
+      (qualificationFilter === 'all' || item.status === qualificationFilter) && matchesCampaign(item)
+    )
     const groups = new Map()
     for (const application of filtered) {
       if (!groups.has(application.campaignId)) {
@@ -246,9 +251,11 @@ export default function ContentReview() {
     return list.sort((a, b) =>
       (b.pending.length > 0) - (a.pending.length > 0) || new Date(b.latestAt) - new Date(a.latestAt)
     )
-  }, [applications, qualificationFilter])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applications, qualificationFilter, campaignSearch])
 
-  const pendingApplications = applications.filter(item => item.status === 'pending')
+  // 搜尋活動時，「全部通過」只通過搜尋結果裡的待審申請
+  const pendingApplications = applications.filter(item => item.status === 'pending' && matchesCampaign(item))
   const checkedApplications = pendingApplications.filter(item => checkedIds.has(item.applicationId))
 
   const toggleChecked = applicationId => {
@@ -432,6 +439,18 @@ export default function ContentReview() {
         />
       </div>
 
+      {/* 依活動名稱搜尋 */}
+      <div className="relative w-full sm:w-72">
+        <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
+        <input
+          type="text"
+          value={campaignKeyword}
+          onChange={e => setCampaignKeyword(e.target.value)}
+          placeholder="搜尋活動名稱..."
+          className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-full text-xs sm:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all shadow-sm"
+        />
+      </div>
+
       {/* 打勾一次通過 */}
       {pendingApplications.length > 0 && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-edge rounded-2xl px-4 sm:px-5 py-3 shadow-sm">
@@ -469,7 +488,9 @@ export default function ContentReview() {
         <Card className="py-16 px-4 text-center text-xs sm:text-sm font-bold text-red-600">{applicationError}</Card>
       ) : campaignGroups.length === 0 ? (
         <Card className="py-16 text-center text-xs sm:text-sm font-bold text-muted">
-          {qualificationFilter === 'all' ? '目前沒有 KOC 接案申請' : '這個分類目前沒有資料'}
+          {campaignSearch
+            ? `找不到名稱包含「${campaignKeyword.trim()}」的活動`
+            : qualificationFilter === 'all' ? '目前沒有 KOC 接案申請' : '這個分類目前沒有資料'}
         </Card>
       ) : (
         campaignGroups.map(group => {

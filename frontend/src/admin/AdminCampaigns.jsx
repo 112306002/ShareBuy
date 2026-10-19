@@ -1,7 +1,7 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, Store, UserCheck } from 'lucide-react'
+import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, Store, UserCheck, Search } from 'lucide-react'
 import { formatCurrency, budgetUsedPct, cn } from '../vendor/lib/utils'
 import {
   getAdminVendorList,
@@ -25,6 +25,20 @@ const isValidUuid = value => {
 
 function Card({ children, className = "", hoverable, onClick }) {
   return <div onClick={onClick} className={cn(`bg-white rounded-[1.5rem] border border-edge shadow-sm ${hoverable ? 'hover:border-gold hover:shadow-[0_8px_28px_rgba(26,26,24,0.06)] transition-all cursor-pointer' : ''}`, className)}>{children}</div>
+}
+
+// 任務卡上的審核方式標籤（上架時設定：廠商審核／交給平台自動通過）
+function ReviewModeTag({ mode }) {
+  const isPlatform = mode === 'platform'
+  return (
+    <span className={cn(
+      'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold whitespace-nowrap',
+      isPlatform ? 'bg-brand-soft text-brand' : 'bg-cream text-ink'
+    )}>
+      <UserCheck size={11} className="shrink-0" />
+      {isPlatform ? '平台審核・自動通過' : '廠商審核'}
+    </span>
+  )
 }
 
 function Badge({ status }) {
@@ -1344,6 +1358,8 @@ export default function AdminCampaigns() {
   const [view, setView] = useState('grid')
   // 已結案的活動獨立放在下方一區，可以收合
   const [showClosed, setShowClosed] = useState(true)
+  // 依活動名稱搜尋
+  const [keyword, setKeyword] = useState('')
   const [existingProducts, setExistingProducts] = useState([])
   const [existingBundles, setExistingBundles] = useState([])
   const [productsVersion, setProductsVersion] = useState(0)
@@ -1567,11 +1583,16 @@ export default function AdminCampaigns() {
     )
   }
 
-  const openItems = items.filter(c => c.status !== 'closed')
-  const closedItems = items.filter(c => c.status === 'closed')
+  const searchText = keyword.trim().toLowerCase()
+  const shownItems = searchText
+    ? items.filter(c => (c.name || '').toLowerCase().includes(searchText))
+    : items
+  const openItems = shownItems.filter(c => c.status !== 'closed')
+  const closedItems = shownItems.filter(c => c.status === 'closed')
   const campaignSections = [
     { key: 'open', items: openItems, show: true },
-    { key: 'closed', items: closedItems, show: showClosed },
+    // 搜尋時已結案的也直接展開，才看得到搜尋結果
+    { key: 'closed', items: closedItems, show: showClosed || Boolean(searchText) },
   ].filter(section => section.items.length > 0)
 
   return (
@@ -1587,7 +1608,18 @@ export default function AdminCampaigns() {
           <VendorPicker vendors={vendors} loading={vendorsLoading} value={vendorId} onChange={handleVendorChange} />
         </div>
 
-        <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end sm:self-end">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:justify-end">
+          <div className="relative w-full sm:w-64">
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
+            <input
+              type="text"
+              value={keyword}
+              onChange={e => setKeyword(e.target.value)}
+              placeholder="搜尋活動名稱..."
+              className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-full text-xs sm:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all shadow-sm"
+            />
+          </div>
+        <div className="flex items-center gap-3 justify-between sm:justify-end">
           {/* 視圖切換 */}
           <div className="flex bg-white border border-edge rounded-full overflow-hidden shadow-sm p-1">
             <button
@@ -1612,7 +1644,14 @@ export default function AdminCampaigns() {
             <Plus size={16} /> 發佈 KOC 推廣活動
           </Button>
         </div>
+        </div>
       </div>
+
+      {items.length > 0 && searchText && shownItems.length === 0 && (
+        <div className="py-10 text-center text-sm font-bold text-muted">
+          找不到名稱包含「{keyword.trim()}」的活動
+        </div>
+      )}
 
       {items.length === 0 && (
         <div className="py-20 text-center text-sm font-bold text-muted">
@@ -1620,7 +1659,7 @@ export default function AdminCampaigns() {
         </div>
       )}
 
-      {items.length > 0 && openItems.length === 0 && (
+      {items.length > 0 && !searchText && openItems.length === 0 && (
         <div className="py-10 text-center text-sm font-bold text-muted">
           目前沒有進行中的活動
         </div>
@@ -1661,6 +1700,9 @@ export default function AdminCampaigns() {
                   </h3>
                   <div className="text-xs font-bold text-muted flex items-center gap-2">
                     <Package size={14} className="shrink-0" /> <span className="truncate">綁定：{c.prodName || '尚未選擇商品'}</span>
+                  </div>
+                  <div className="mt-2">
+                    <ReviewModeTag mode={c.reviewMode} />
                   </div>
                 </div>
                 <div className="flex items-center gap-2 self-start">
@@ -1731,6 +1773,9 @@ export default function AdminCampaigns() {
                       <td className="p-4 sm:p-5">
                         <div className={cn('text-sm font-bold', c.status === 'draft' ? 'text-muted' : 'text-ink')}>
                           {c.name || '未命名任務'}
+                        </div>
+                        <div className="mt-1.5">
+                          <ReviewModeTag mode={c.reviewMode} />
                         </div>
                       </td>
 
