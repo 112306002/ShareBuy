@@ -142,7 +142,8 @@ export default function ReviewDesk() {
       {error ? (
         <p className="py-8 text-center text-xs font-bold text-red-600">{error}</p>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4">
+        // 四類待辦等寬排列：手機一欄、平板兩欄（2×2）、寬螢幕一排四個；同一排的框高度一致
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
           {sections.map(section => {
             const Icon = section.icon
             const count = counts[section.key] || 0
