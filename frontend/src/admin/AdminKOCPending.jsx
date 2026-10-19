@@ -8,7 +8,9 @@ import { useConfirm } from '../vendor/components/ui/ConfirmDialog';
 
 const ROLE_LABELS = { 0: '廠商', 1: 'KOC', 2: '消費者' };
 
-export default function AdminKOCPending() {
+// embedded：放在「KOC 帳號管理」的「待審核申請」分頁裡，不顯示自己的頁面標題
+// onCountChange(count)：待審數量變動時通知外層（分頁旁的數字）
+export default function AdminKOCPending({ embedded = false, onCountChange } = {}) {
   const [pendingList, setPendingList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -50,6 +52,11 @@ export default function AdminKOCPending() {
   useEffect(() => {
     fetchPendingList();
   }, []);
+
+  useEffect(() => {
+    if (!loading && !error) onCountChange?.(pendingList.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingList.length, loading, error]);
 
   const handleApprove = async (koc) => {
     setActioningId(koc.koc_id);
@@ -195,8 +202,9 @@ export default function AdminKOCPending() {
   };
 
   return (
-    <div className="max-w-7xl mx-auto space-y-4 md:space-y-6 animate-in fade-in duration-500 pb-10">
+    <div className={embedded ? 'space-y-4 md:space-y-6' : 'max-w-7xl mx-auto space-y-4 md:space-y-6 animate-in fade-in duration-500 pb-10'}>
       {/* 頁面標題 */}
+      {!embedded && (
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-4 md:mb-8 gap-4">
         <div>
           <p className="font-mono text-brand font-medium text-[10px] md:text-xs tracking-[0.25em] mb-2 md:mb-2.5 uppercase">KOC REVIEW</p>
@@ -213,6 +221,7 @@ export default function AdminKOCPending() {
           </p>
         </div>
       </div>
+      )}
 
       {/* 列表內容區塊 */}
       <div className="bg-white rounded-[1.5rem] md:rounded-[2rem] shadow-sm border border-edge overflow-hidden">

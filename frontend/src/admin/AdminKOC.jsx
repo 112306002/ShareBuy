@@ -1,17 +1,23 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Search, ClipboardCheck, ChevronRight, Users } from 'lucide-react';
 import { getKOCList, getKOCPendingList } from '../api/platform';
 import { formatApiError } from '../errorMessage';
+import AdminKOCPending from './AdminKOCPending';
 
+// KOC 帳號管理：「已通過的 KOC」與「待審核申請」用分頁切換（網址 ?tab=pending 直接打開待審核），
+// 待審核分頁旁標出還有幾筆沒審
 export default function AdminKOC() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get('tab') === 'pending' ? 'pending' : 'accounts';
+  const setTab = (next) => setSearchParams(next === 'pending' ? { tab: 'pending' } : {}, { replace: true });
 
   const [kocs, setKocs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [keyword, setKeyword] = useState('');
-  // 待審核申請數，只用來在按鈕旁顯示數字；載入失敗就不顯示，不影響列表
+  // 待審核申請數，只用來在分頁旁顯示數字；載入失敗就不顯示，不影響列表
   const [pendingCount, setPendingCount] = useState(null);
 
   useEffect(() => {
@@ -22,7 +28,9 @@ export default function AdminKOC() {
       .catch((err) => console.error('載入待審核數量失敗', err));
   }, []);
 
+  // 每次切回「已通過的 KOC」都重新抓，剛在待審核分頁同意的人才會出現
   useEffect(() => {
+    if (tab !== 'accounts') return;
     const fetchList = async () => {
       setLoading(true);
       setError(null);
@@ -41,7 +49,7 @@ export default function AdminKOC() {
       }
     };
     fetchList();
-  }, []);
+  }, [tab]);
 
   const filteredKOCs = kocs.filter((koc) => {
     if (!keyword.trim()) return true;
@@ -83,15 +91,17 @@ export default function AdminKOC() {
           <p className="font-mono text-brand font-medium text-[10px] md:text-xs tracking-[0.25em] mb-2 md:mb-2.5 uppercase">KOC ACCOUNTS</p>
           <h1 className="text-2xl md:text-[28px] font-display font-bold text-ink flex items-center gap-3">
             KOC 帳號管理
-            <span className="text-[10px] md:text-xs font-bold bg-cream text-muted px-2.5 py-1 rounded-md tracking-wider font-sans border border-edge">
-              共 {filteredKOCs.length} 筆
-            </span>
           </h1>
-          <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">檢視平台所有已通過審核的 KOC 資料與社群狀態。</p>
+          <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">
+            {tab === 'accounts'
+              ? '檢視平台所有已通過審核的 KOC 資料與社群狀態。'
+              : '審核使用者申請成為 KOC 的資格，確認社群帳號後同意或拒絕。'}
+          </p>
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 w-full md:w-auto">
-          {/* 搜尋框 */}
+          {/* 搜尋框（只在已通過的 KOC 分頁） */}
+          {tab === 'accounts' && (
           <div className="relative flex-1 sm:w-64">
             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
             <input
@@ -102,22 +112,44 @@ export default function AdminKOC() {
               className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-xl text-xs md:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all shadow-sm"
             />
           </div>
-          <button
-            // 修正路徑以對應 AdminApp.jsx 中的設定
-            onClick={() => navigate('/admin/koc/pending')}
-            className="flex items-center justify-center gap-2 bg-brand text-white px-5 py-2.5 rounded-xl text-xs md:text-sm font-bold hover:bg-brand-dark transition-all shadow-sm shrink-0"
-          >
-            <ClipboardCheck size={16} /> 待審核申請
-            {pendingCount > 0 && (
-              <span className="ml-0.5 min-w-[1.375rem] h-[1.375rem] px-1.5 rounded-full bg-white text-brand text-[11px] md:text-xs font-black flex items-center justify-center" aria-label={`${pendingCount} 筆待審核`}>
-                {pendingCount > 99 ? '99+' : pendingCount}
-              </span>
-            )}
-          </button>
+          )}
         </div>
       </div>
 
+      {/* 分頁：已通過的 KOC／待審核申請（旁邊標還有幾筆沒審） */}
+      <div className="flex gap-1 sm:gap-4 border-b border-edge pb-px overflow-x-auto custom-scrollbar whitespace-nowrap">
+        <button
+          type="button"
+          onClick={() => setTab('accounts')}
+          className={`flex items-center gap-1.5 sm:gap-2 px-4 sm:px-6 py-2.5 sm:py-3 font-bold text-xs sm:text-sm border-b-2 transition-all ${
+            tab === 'accounts' ? 'border-brand text-brand' : 'border-transparent text-muted hover:text-ink'
+          }`}
+        >
+          <Users size={16} /> 已通過的 KOC
+          {tab === 'accounts' && !loading && (
+            <span className="text-[10px] sm:text-xs font-bold bg-cream text-muted px-2 py-0.5 rounded-md border border-edge">{filteredKOCs.length}</span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('pending')}
+          className={`flex items-center gap-1.5 sm:gap-2 px-4 sm:px-6 py-2.5 sm:py-3 font-bold text-xs sm:text-sm border-b-2 transition-all ${
+            tab === 'pending' ? 'border-brand text-brand' : 'border-transparent text-muted hover:text-ink'
+          }`}
+        >
+          <ClipboardCheck size={16} /> 待審核申請
+          {pendingCount > 0 && (
+            <span className="min-w-[1.25rem] h-5 px-1.5 rounded-full bg-brand text-white text-[10px] sm:text-[11px] font-black flex items-center justify-center" aria-label={`${pendingCount} 筆待審核`}>
+              {pendingCount > 99 ? '99+' : pendingCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {tab === 'pending' && <AdminKOCPending embedded onCountChange={setPendingCount} />}
+
       {/* 列表內容區塊 */}
+      {tab === 'accounts' && (
       <div className="bg-white rounded-[1.5rem] md:rounded-[2rem] shadow-sm border border-edge overflow-hidden">
         
         {/* === 手機版視圖 (卡片式) === */}
@@ -250,6 +282,7 @@ export default function AdminKOC() {
           </table>
         </div>
       </div>
+      )}
     </div>
   );
 }

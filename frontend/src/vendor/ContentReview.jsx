@@ -140,6 +140,15 @@ const reviewModeBadge = {
   platform: { label: '平台審核・自動通過', cls: 'bg-brand-soft text-brand' }
 }
 
+// 廠商自己審核的活動：申請超過 72 小時沒處理會自動通過，列表上顯示還剩多久
+function autoApproveText(autoApproveAt) {
+  if (!autoApproveAt) return ''
+  const hours = Math.ceil((new Date(autoApproveAt) - Date.now()) / 3600000)
+  if (hours <= 0) return '即將自動通過'
+  if (hours < 24) return `${hours} 小時後自動通過`
+  return `${Math.floor(hours / 24)} 天 ${hours % 24} 小時後自動通過`
+}
+
 function mapApplication(item) {
   return {
     id: item.application_id,
@@ -153,6 +162,7 @@ function mapApplication(item) {
     productName: item.product_name || '—',
     status: item.status || 'pending',
     rejectReason: item.reject_reason || '',
+    autoApproveAt: item.auto_approve_at || null,
     appliedAt: item.applied_at || item.created_at || null,
     couponCode: item.promotion_code || '',
     couponStatus: item.coupon_status || '',
@@ -459,7 +469,7 @@ export default function ContentReview() {
               ? `審核中… ${batchProgress.done} / ${batchProgress.total}`
               : checkedApplications.length > 0
                 ? `已勾選 ${checkedApplications.length} 筆待審申請`
-                : '勾選申請可以一次通過；每個活動標題的勾選框可以全選該活動'}
+                : '勾選申請可以一次通過；每個活動標題的勾選框可以全選該活動。申請超過 72 小時未處理會自動通過'}
           </div>
           <div className="flex gap-2">
             <Button
@@ -586,6 +596,11 @@ export default function ContentReview() {
                           </td>
                           <td className="p-4 sm:p-5 text-[11px] sm:text-xs font-medium text-muted whitespace-nowrap">
                             {application.appliedAt ? new Date(application.appliedAt).toLocaleString('zh-TW') : '—'}
+                            {canReview && application.autoApproveAt && (
+                              <div className="mt-1 flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-brand">
+                                <Clock size={11} /> {autoApproveText(application.autoApproveAt)}
+                              </div>
+                            )}
                           </td>
                           <td className="p-4 sm:p-5">
                             <Pill cfg={qualificationBadge[application.status]} />
@@ -710,7 +725,7 @@ export default function ContentReview() {
                 <AlertCircle size={16} className="shrink-0 mt-0.5" />
                 {selectedIsPlatformReview
                   ? '這個活動的接案申請由平台審核，廠商無法拒絕；如有疑問請聯絡平台客服。通過後系統會建立 KOC 任務並產生已啟用的優惠碼。'
-                  : '審核通過後，系統會建立 KOC 任務並產生已啟用的優惠碼，KOC 不需要等上傳作品連結就能先讓粉絲使用。'}
+                  : `審核通過後，系統會建立 KOC 任務並產生已啟用的優惠碼，KOC 不需要等上傳作品連結就能先讓粉絲使用。申請超過 72 小時未處理會自動通過${selectedApplication.autoApproveAt ? `（${autoApproveText(selectedApplication.autoApproveAt)}）` : ''}。`}
               </div>
               )}
 

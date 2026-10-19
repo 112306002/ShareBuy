@@ -170,43 +170,6 @@ export const deleteAdminCampaign = (data) => {
   return api.post('/platform/campaign/delete', data)
 }
 
-export const getAdminApplicationList = (
-  adminId,
-  vendorId,
-  campaignId = '',
-  applicationStatus = ''
-) => {
-  const params = {
-    Admin_id: adminId,
-    vendor_id: vendorId,
-  }
-
-  if (campaignId) {
-    params.campaign_id = campaignId
-  }
-
-  if (applicationStatus) {
-    params.status = applicationStatus
-  }
-
-  return api.get('/platform/application/getlist', { params })
-}
-
-export const reviewAdminApplication = (data) => {
-  return api.post('/platform/application/review', data)
-}
-
-// 審核接案申請時查看 KOC 的過往接案紀錄
-export const getAdminVendorKocHistory = (adminId, vendorId, kocId) => {
-  return api.get('/platform/vendor/koc/history', {
-    params: {
-      Admin_id: adminId,
-      vendor_id: vendorId,
-      koc_id: kocId,
-    },
-  })
-}
-
 // ======================================================
 // 平台資料查詢
 // ======================================================

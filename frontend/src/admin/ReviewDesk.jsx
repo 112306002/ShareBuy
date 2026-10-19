@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  AlarmClock, ArrowRight, ClipboardCheck, Loader2, RefreshCw, Store, Ban, UserCheck,
+  AlarmClock, ArrowRight, Loader2, RefreshCw, Store, Ban, UserCheck,
 } from 'lucide-react'
 import { getReviewDashboard } from '../api/platform'
 import { getErrorMessage } from '../errorMessage'
@@ -74,27 +74,13 @@ export default function ReviewDesk() {
       title: '待審 KOC',
       hint: '註冊成為 KOC、等待核准',
       icon: UserCheck,
-      path: '/admin/koc/pending',
+      path: '/admin/koc?tab=pending',
       rows: (data?.pending_kocs || []).map(item => ({
         id: item.koc_id,
         main: item.name,
         sub: `${dateText(item.since)} 註冊`,
         tag: waitingText(item.since),
-        path: '/admin/koc/pending',
-      })),
-    },
-    {
-      key: 'pending_applications',
-      title: '待審接案申請',
-      hint: 'KOC 報名廠商活動，等待審核',
-      icon: ClipboardCheck,
-      path: '/admin/applications',
-      rows: (data?.pending_applications || []).map(item => ({
-        id: item.application_id,
-        main: item.koc_name || '—',
-        sub: `${item.vendor_name || item.vendor_id}・${item.campaign_name || '—'}`,
-        tag: waitingText(item.since),
-        path: `/admin/applications?vendor_id=${encodeURIComponent(item.vendor_id)}`,
+        path: '/admin/koc?tab=pending',
       })),
     },
     {

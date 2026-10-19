@@ -285,10 +285,21 @@ def get_available_campaign_list(request):
 
 
 # 顯示已申請代言
+def _auto_approve_overdue_for_user(user_id):
+    """KOC 看自己的申請時，順便把超過 72 小時廠商沒處理的申請自動通過（見 vendor.auto_approve_overdue_applications）。"""
+    if not user_id:
+        return
+    from api.views.vendor import auto_approve_overdue_applications
+    koc = KOC.objects.filter(user_id=user_id).only('koc_id').first()
+    if koc:
+        auto_approve_overdue_applications(koc_id=koc.koc_id)
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def get_applied_campaign_list(request):
     user_id = request.query_params.get('user_id')
+    _auto_approve_overdue_for_user(user_id)
 
     if not user_id:
         return Response({
@@ -652,6 +663,7 @@ def save_draft(request):
 @permission_classes([AllowAny])
 def get_application_list(request):
     user_id = request.query_params.get('User_id')
+    _auto_approve_overdue_for_user(user_id)
     status_param = request.query_params.get('status', '0')
 
     if not user_id:

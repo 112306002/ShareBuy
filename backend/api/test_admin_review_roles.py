@@ -145,12 +145,10 @@ class ReviewDashboardTest(TestCase):
         self.assertEqual(res.data['counts'], {
             'pending_vendors': 1,
             'pending_kocs': 1,
-            'pending_applications': 1,
             'overdue_missions': 1,
             'pending_coupon_disables': 0,
         })
         self.assertEqual(res.data['pending_vendors'][0]['name'], '待審廠商')
-        self.assertEqual(res.data['pending_applications'][0]['vendor_id'], 'V00010')
 
     def test_catalog_cannot_open_dashboard(self):
         from api.views.platform import admin_review_dashboard
