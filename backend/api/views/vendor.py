@@ -2241,6 +2241,7 @@ def _vendor_campaign_getlist_impl(request):
             "commission_locked": campaign.campaign_id in commission_locked_campaign_ids,
             "products": products,
             "recruit_limit": campaign.recruit_limit,
+            "review_mode": campaign.review_mode,
             "approved_count": approved_count_by_campaign.get(
                 campaign.campaign_id, 0
             ),
@@ -2396,6 +2397,8 @@ def _vendor_application_getlist_impl(request):
                 application.campaign.campaign_id
             ),
             "campaign_name": application.campaign.name,
+            # 審核方式：vendor 廠商審核、platform 交給平台（廠商不能拒絕）
+            "review_mode": application.campaign.review_mode,
             "product_id": (
                 campaign_product.product.product_id
                 if campaign_product
@@ -2408,6 +2411,7 @@ def _vendor_application_getlist_impl(request):
             ),
             "status": application.status,
             "detail_status": application.status,
+            "reject_reason": application.reject_reason or "",
             "created_at": (
                 application.created_at.isoformat()
                 if application.created_at
@@ -2627,10 +2631,130 @@ def generate_promotion_code(koc_id):
             return code
 
 
-def _vendor_application_review_impl(request):
+def _approve_application_records(application):
     """
-    廠商審核 KOC 接案申請
+    通過接案申請要建立的資料（要在 transaction 裡呼叫）：申請改為 approved、建立 KOC 任務、建立已啟用的優惠碼。
+    廠商審核、平台審核、平台審核活動的自動通過共用。回傳 (mission, coupon, mission_created, coupon_created)。
+    """
+    coupon_created = False
+    application.status = "approved"
+    application.save(update_fields=["status"])
+
+    # 建立或取得 KOC 任務
+    mission, mission_created = (
+        KOCMissionNew.objects.get_or_create(
+            application=application,
+            defaults={
+                # koc 是 ForeignKey，
+                # 使用 koc_id 指定實際主鍵值
+                "koc_id": application.koc_id,
+                # 任務建立時直接進入待發佈：KOC 不再提交文案給廠商審核，
+                # 自行發文後上傳作品連結即可（對齊 STAGE_CODE_MAP 的 "publishing"）
+                "stage": "publishing",
+                # 進入 publishing 起算 SUBMISSION_REMINDER_DAYS 天的交件提醒期限
+                "submission_deadline_at": timezone.now() + timedelta(days=SUBMISSION_REMINDER_DAYS),
+            }
+        )
+    )
+
+    # 舊資料如果已經有任務，但沒有綁定 KOC，
+    # 就補上 KOC 關聯
+    mission_fields_to_update = []
+
+    if not mission.koc_id:
+        mission.koc_id = application.koc_id
+        mission_fields_to_update.append("koc")
+
+    if not mission.stage:
+        mission.stage = "publishing"
+        mission.submission_deadline_at = timezone.now() + timedelta(days=SUBMISSION_REMINDER_DAYS)
+        mission.submission_reminder_sent = False
+        mission_fields_to_update.append("stage")
+        mission_fields_to_update.append("submission_deadline_at")
+        mission_fields_to_update.append("submission_reminder_sent")
+
+    if mission_fields_to_update:
+        mission.save(
+            update_fields=mission_fields_to_update
+        )
+
+    # 建立或取得優惠碼
+    coupon = CouponNew.objects.filter(
+        kocmission=mission
+    ).first()
+
+    if not coupon:
+        # 取得這個任務所綁定商品的折扣與分潤設定
+        campaign_product = (
+            CampaignProduct.objects
+            .filter(campaign=application.campaign)
+            .first()
+        )
+
+        if not campaign_product:
+            raise ValueError(
+                "Campaign product configuration not found"
+            )
+
+        promotion_code = generate_promotion_code(
+            application.koc_id
+        )
+
+        coupon = CouponNew.objects.create(
+            kocmission=mission,
+            promotion_code=promotion_code,
+            status="active",
+            usage_count=0,
+        )
+
+        coupon_created = True
+
+    return mission, coupon, mission_created, coupon_created
+
+
+def _notify_application_result(application, review_result):
+    if application.koc:
+        create_notification(
+            user=application.koc.user,
+            category="koc",
+            title="接案申請已通過" if review_result == "approved" else "接案申請被拒絕",
+            body=(
+                f"您申請的案件「{application.campaign.name}」已通過審核，可以開始接案囉！"
+                if review_result == "approved"
+                else f"您申請的案件「{application.campaign.name}」很可惜未通過審核。"
+            ),
+            reference_type="koc_home",
+        )
+
+
+def auto_approve_application(application):
+    """
+    平台審核（review_mode=platform）的活動：KOC 一申請就自動通過。
+    名額已滿、申請沒有 KOC 或建立資料失敗時維持 pending，留給平台在「KOC 接案審核」處理。回傳是否通過。
+    """
+    campaign = application.campaign
+    if not application.koc_id or application.status != "pending":
+        return False
+    try:
+        with transaction.atomic():
+            if campaign.recruit_limit is not None:
+                approved_count = Application.objects.filter(campaign=campaign, status="approved").count()
+                if approved_count >= campaign.recruit_limit:
+                    return False
+            _approve_application_records(application)
+    except Exception:
+        application.status = "pending"
+        return False
+    _notify_application_result(application, "approved")
+    return True
+
+
+def _vendor_application_review_impl(request, from_platform=False):
+    """
+    廠商審核 KOC 接案申請（平台端 /platform/application/review 也共用，from_platform=True）
     URL: /vendor/application/review
+
+    活動交給平台審核（review_mode=platform）時，廠商不能拒絕，只有平台可以。
 
     通過時：
     1. Application 狀態改為 approved
@@ -2690,6 +2814,12 @@ def _vendor_application_review_impl(request):
             )
         }, status=status.HTTP_403_FORBIDDEN)
 
+    if review_result == "rejected" and not from_platform and application.campaign.review_mode == "platform":
+        return Response({
+            "success": False,
+            "err": "這個活動的接案申請由平台審核，廠商無法拒絕；如有疑問請聯絡平台客服"
+        }, status=status.HTTP_403_FORBIDDEN)
+
     # 目前新版 Model 中 application.koc 可以為空值
     if review_result == "approved" and not application.koc_id:
         return Response({
@@ -2717,88 +2847,14 @@ def _vendor_application_review_impl(request):
 
     try:
         with transaction.atomic():
-            # 更新接案申請狀態
-            application.status = review_result
-            update_fields = ["status"]
-
-            if review_result == "rejected":
-                application.reject_reason = reject_reason or ""
-                update_fields.append("reject_reason")
-
-            application.save(update_fields=update_fields)
-
             if review_result == "approved":
-                # 建立或取得 KOC 任務
-                mission, mission_created = (
-                    KOCMissionNew.objects.get_or_create(
-                        application=application,
-                        defaults={
-                            # koc 是 ForeignKey，
-                            # 使用 koc_id 指定實際主鍵值
-                            "koc_id": application.koc_id,
-                            # 任務建立時直接進入待發佈：KOC 不再提交文案給廠商審核，
-                            # 自行發文後上傳作品連結即可（對齊 STAGE_CODE_MAP 的 "publishing"）
-                            "stage": "publishing",
-                            # 進入 publishing 起算 SUBMISSION_REMINDER_DAYS 天的交件提醒期限
-                            "submission_deadline_at": timezone.now() + timedelta(days=SUBMISSION_REMINDER_DAYS),
-                        }
-                    )
+                created_mission, created_coupon, mission_created, coupon_created = (
+                    _approve_application_records(application)
                 )
-
-                # 舊資料如果已經有任務，但沒有綁定 KOC，
-                # 就補上 KOC 關聯
-                mission_fields_to_update = []
-
-                if not mission.koc_id:
-                    mission.koc_id = application.koc_id
-                    mission_fields_to_update.append("koc")
-
-                if not mission.stage:
-                    mission.stage = "publishing"
-                    mission.submission_deadline_at = timezone.now() + timedelta(days=SUBMISSION_REMINDER_DAYS)
-                    mission.submission_reminder_sent = False
-                    mission_fields_to_update.append("stage")
-                    mission_fields_to_update.append("submission_deadline_at")
-                    mission_fields_to_update.append("submission_reminder_sent")
-
-                if mission_fields_to_update:
-                    mission.save(
-                        update_fields=mission_fields_to_update
-                    )
-
-                # 建立或取得優惠碼
-                coupon = CouponNew.objects.filter(
-                    kocmission=mission
-                ).first()
-
-                if not coupon:
-                    # 取得這個任務所綁定商品的折扣與分潤設定
-                    campaign_product = (
-                        CampaignProduct.objects
-                        .filter(campaign=application.campaign)
-                        .first()
-                    )
-
-                    if not campaign_product:
-                        raise ValueError(
-                            "Campaign product configuration not found"
-                        )
-
-                    promotion_code = generate_promotion_code(
-                        application.koc_id
-                    )
-
-                    coupon = CouponNew.objects.create(
-                        kocmission=mission,
-                        promotion_code=promotion_code,
-                        status="active",
-                        usage_count=0,
-                    )
-
-                    coupon_created = True
-
-                created_mission = mission
-                created_coupon = coupon
+            else:
+                application.status = "rejected"
+                application.reject_reason = reject_reason or ""
+                application.save(update_fields=["status", "reject_reason"])
 
     except Exception:
         return Response({
@@ -2806,18 +2862,7 @@ def _vendor_application_review_impl(request):
             "err": internal_error_message("申請審核失敗")
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    if application.koc:
-        create_notification(
-            user=application.koc.user,
-            category="koc",
-            title="接案申請已通過" if review_result == "approved" else "接案申請被拒絕",
-            body=(
-                f"您申請的案件「{application.campaign.name}」已通過審核，可以開始接案囉！"
-                if review_result == "approved"
-                else f"您申請的案件「{application.campaign.name}」很可惜未通過審核。"
-            ),
-            reference_type="koc_home",
-        )
+    _notify_application_result(application, review_result)
 
     return Response({
         "success": True,

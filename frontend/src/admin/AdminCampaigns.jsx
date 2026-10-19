@@ -1,7 +1,7 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, Store } from 'lucide-react'
+import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, Store, UserCheck } from 'lucide-react'
 import { formatCurrency, budgetUsedPct, cn } from '../vendor/lib/utils'
 import {
   getAdminVendorList,
@@ -123,6 +123,11 @@ function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }) {
 
 const STEPS = ['任務與時程', '推廣商品', '分潤與折扣', '確認發佈']
 
+const REVIEW_MODE_OPTIONS = [
+  { value: 'vendor', label: '廠商審核', hint: '廠商在「審核管理」自己通過或拒絕 KOC 的接案申請' },
+  { value: 'platform', label: '交給平台（自動通過）', hint: 'KOC 申請後直接通過，廠商只能查看、不能拒絕' },
+]
+
 // ─── 發佈任務精靈 ────────────────────────────────────────────────────────
 // 組合內容的一列：商品 + 數量
 const newBundleRow = () => ({
@@ -183,6 +188,8 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     recruitEndDate: '',
     recruitLimit: '',
     promoDays: '7',
+    // KOC 接案申請由誰審核：先私下跟廠商確認，vendor 廠商自己審、platform 交給平台（申請後自動通過）
+    reviewMode: 'vendor',
 
     prodId: '',
     prodName: '',
@@ -595,6 +602,10 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         response = await createAdminCampaign(payload)
       }
 
+      if (response.data?.auto_approved_count > 0) {
+        toast.success(`已改為平台審核，原本待審的 ${response.data.auto_approved_count} 筆接案申請已自動通過`)
+      }
+
       onComplete({
         ...form,
         id: response.data.campaign_id,
@@ -639,6 +650,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       end_date: form.recruitEndDate,
       // 活動不再設定招募人數上限（欄位已從表單拿掉），新活動一律不限制
       recruit_limit: null,
+      review_mode: form.reviewMode || 'vendor',
       status: campaignStatus
     }
 
@@ -735,6 +747,29 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
               ))}
             </select>
             <p className="text-[10px] text-muted mt-0.5 ml-1">接案任務截止後，消費者仍可使用該折扣碼下單的天數</p>
+          </div>
+
+          <div className="flex flex-col gap-1.5 pt-2">
+            <label className="text-xs font-bold text-muted uppercase tracking-wider">KOC 接案審核方式 *</label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {REVIEW_MODE_OPTIONS.map(option => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => setForm(prev => ({ ...prev, reviewMode: option.value }))}
+                  className={cn(
+                    'text-left rounded-xl border px-4 py-3 transition-all',
+                    form.reviewMode === option.value
+                      ? 'border-brand bg-brand-soft ring-2 ring-brand/10'
+                      : 'border-edge bg-mist hover:border-brand/40'
+                  )}
+                >
+                  <div className={cn('text-sm font-bold', form.reviewMode === option.value ? 'text-brand' : 'text-ink')}>{option.label}</div>
+                  <div className="text-[11px] text-muted mt-0.5 leading-relaxed">{option.hint}</div>
+                </button>
+              ))}
+            </div>
+            <p className="text-[10px] text-muted mt-0.5 ml-1">請先跟廠商確認要不要自己審核；之後改成平台審核時，還在等審核的申請會一併自動通過</p>
           </div>
           {selectedBoundCampaigns.length > 0 && (
             <div className={cn(
@@ -1417,6 +1452,7 @@ export default function AdminCampaigns() {
       recruitEndDate: campaign.end_date || '',
       endDate: campaign.end_date || '',
       recruitLimit: campaign.recruit_limit != null ? String(campaign.recruit_limit) : '',
+      reviewMode: campaign.review_mode || 'vendor',
       approvedCount: campaign.approved_count || 0,
 
       promoDays: String(campaign.promo_days || 7),
@@ -1776,6 +1812,9 @@ export default function AdminCampaigns() {
                    </span>
                    <span className="flex items-center gap-1.5 bg-brand-soft text-brand px-3 py-1.5 rounded-lg border border-brand/20">
                      <Clock size={14}/> 截止後優惠碼展延：{selectedTask.promoDays || 7} 天
+                   </span>
+                   <span className="flex items-center gap-1.5 bg-mist text-muted px-3 py-1.5 rounded-lg border border-edge">
+                     <UserCheck size={14}/> 接案審核：{selectedTask.reviewMode === 'platform' ? '交給平台（自動通過）' : '廠商審核'}
                    </span>
                 </div>
               </div>

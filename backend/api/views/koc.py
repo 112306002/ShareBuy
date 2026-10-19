@@ -448,15 +448,25 @@ def apply_mission(request):
             status="pending"             
         )
 
-        # 通知廠商有新的 KOC 申請等待審核；通知寫入失敗不影響申請本身成功與否。
+        # 活動交給平台審核：一申請就自動通過（名額滿了或建立任務失敗就維持待審，留給平台處理）
+        auto_approved = False
+        if campaign_obj and campaign_obj.review_mode == 'platform':
+            from api.views.vendor import auto_approve_application
+            auto_approved = auto_approve_application(new_application)
+
+        # 通知廠商有新的 KOC 申請（或已自動加入）；通知寫入失敗不影響申請本身成功與否。
         if campaign_obj and campaign_obj.vendor_id:
             from api.notifications import create_notification
             koc_name = koc_profile.user.display_name or koc_profile.user.name if koc_profile.user else ''
             create_notification(
                 vendor=campaign_obj.vendor,
                 category='koc',
-                title='有新的 KOC 申請案件',
-                body=f'{koc_name} 申請了案件「{campaign_obj.name}」，請盡快審核。',
+                title='有新的 KOC 加入案件' if auto_approved else '有新的 KOC 申請案件',
+                body=(
+                    f'{koc_name} 加入了案件「{campaign_obj.name}」（此活動由平台審核，已自動通過）。'
+                    if auto_approved else
+                    f'{koc_name} 申請了案件「{campaign_obj.name}」，請盡快審核。'
+                ),
                 reference_type='vendor_review',
                 reference_id=str(new_application.application_id),
             )
@@ -465,7 +475,7 @@ def apply_mission(request):
             "success": True,
             "err": "",
             "application_id": str(new_application.application_id),
-            "status": "pending"           
+            "status": new_application.status
         })
         
     except Exception:

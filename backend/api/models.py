@@ -142,6 +142,15 @@ class Campaigns(models.Model):
     # 累計人數達到上限時，前台要顯示「已額滿」，不能再申請。
     recruit_limit = models.IntegerField(null=True, blank=True, db_column='recruit_limit')
 
+    # KOC 接案申請由誰審核（平台私下跟廠商確認後，由上架人員在平台端設定）：
+    #   vendor   廠商自己審核（廠商端「審核管理」可以通過或拒絕）
+    #   platform 交給平台：KOC 一申請就自動通過（名額滿了就不能申請），廠商端只能看、不能拒絕
+    REVIEW_MODE_CHOICES = [
+        ('vendor', '廠商審核'),
+        ('platform', '平台審核（自動通過）'),
+    ]
+    review_mode = models.CharField(max_length=10, choices=REVIEW_MODE_CHOICES, default='vendor', db_column='review_mode')
+
     # 廠商提供給 KOC 的制式推廣文案（KOC 發文時可參考或直接引用）；
     # 商品簡介則沿用 Product.description，跟商城商品頁同一份。
     promo_copy = models.TextField(blank=True, default='', db_column='promo_copy')
