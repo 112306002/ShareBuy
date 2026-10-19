@@ -27,6 +27,8 @@ import {
   getKocPerformance,
 
   getAdminKocPayouts,
+  getKocPayoutSummary,
+  generateKocPayouts,
   confirmAdminKocPayout,
   exportKocPayoutTransfers,
   getPayoutSignatures,
@@ -396,6 +398,9 @@ export default function AdminFinance() {
     useState([])
 
   // --- 網頁內建彈窗狀態 (Modal & Toast) ---
+  // KOC 分潤摘要（可產生撥款、勞報單審核中…）與上一次產生撥款時被略過的 KOC
+  const [kocSummary, setKocSummary] = useState(null)
+  const [kocSkipped, setKocSkipped] = useState([])
   const [toast, setToast] = useState({ show: false, msg: '', type: 'success' })
   const [modal, setModal] = useState({
     show: false,
@@ -455,6 +460,7 @@ export default function AdminFinance() {
           signatureRes,
           costRes,
           performanceRes,
+          kocSummaryRes,
         ] = await Promise.all([
           getMonthlyPayoutReadyVendors({
             Admin_id: adminId,
@@ -492,6 +498,13 @@ export default function AdminFinance() {
             console.error('KOC 合作成效載入失敗', err)
             return { failed: true, err }
           }),
+
+          getKocPayoutSummary({
+            Admin_id: adminId,
+          }).catch((err) => {
+            console.error('KOC 分潤摘要載入失敗', err)
+            return { failed: true, err }
+          }),
         ])
 
         setReadyVendors(
@@ -504,6 +517,10 @@ export default function AdminFinance() {
 
         setKocPayouts(
           normalizeKocList(kocRes.data)
+        )
+
+        setKocSummary(
+          kocSummaryRes.failed ? null : kocSummaryRes.data
         )
 
         setSignatures(
@@ -720,6 +737,38 @@ export default function AdminFinance() {
           await loadAll(false)
         } catch (err) {
           showToast(getErrorMessage(err, '批次產生貨款月結單失敗'), 'error')
+        } finally {
+          setProcessingKey('')
+        }
+      }
+    })
+  }
+
+
+  // 產生本期 KOC 撥款：勞報單都核准、金額達最低撥款金額的 KOC，各產生一筆待撥款，
+  // 出現在下方「KOC 待撥款」；沒產生的會列出原因
+  const handleGenerateKocPayouts = () => {
+    const ready = kocSummary?.ready
+    openModal({
+      type: 'confirm',
+      title: '產生本期 KOC 撥款',
+      msg: ready
+        ? `目前有 ${ready.count} 位 KOC、共 ${money(ready.amount)} 可以產生撥款，確定要產生嗎？`
+        : '確定要為勞報單已審核通過的 KOC 產生撥款嗎？',
+      onConfirm: async () => {
+        closeModal()
+        const key = 'koc-generate'
+        setProcessingKey(key)
+        try {
+          const res = await generateKocPayouts({ Admin_id: adminId })
+          if (res.data?.success === false) {
+            throw new Error(res.data.err || '產生 KOC 撥款失敗')
+          }
+          setKocSkipped(res.data?.skipped || [])
+          showToast(`已產生 ${res.data?.generated_count || 0} 筆 KOC 撥款。`, 'success')
+          await loadAll(false)
+        } catch (err) {
+          showToast(getErrorMessage(err, '產生 KOC 撥款失敗'), 'error')
         } finally {
           setProcessingKey('')
         }
@@ -1941,22 +1990,68 @@ export default function AdminFinance() {
       ================================================== */}
       {activeTab === 'koc' && (
         <section className="space-y-5">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {/* KOC 分潤流程：訂單完成 → 分潤可提領 → KOC 交勞報單 → 財務審核 → 產生撥款 → 匯款確認 */}
+          <div className="rounded-[1.5rem] border border-edge bg-mist px-5 py-4 text-[11px] leading-relaxed text-muted">
+            <span className="font-black text-ink">撥款流程：</span>
+            訂單完成後分潤進到 KOC 錢包 → KOC 交勞報單申報 → 在「勞報單審核」核准 →
+            按下方「產生本期 KOC 撥款」→ 匯款後在「KOC 待撥款」確認並完成電子簽核。
+            KOC 所有分潤都申報並核准、且金額達 {money(kocSummary?.min_payout_amount ?? 16)} 以上才會產生撥款。
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <SummaryCard
-              title="待撥 KOC 分潤"
+              title="KOC 待撥款"
               value={pendingKocAmount}
-              hint={`${kocPayouts.length} 筆待處理`}
+              hint={`已產生、等待匯款確認的撥款，共 ${kocPayouts.length} 筆`}
               icon={Banknote}
               emphasis
             />
 
             <SummaryCard
-              title="撥款原則"
-              value={0}
-              hint="KOC 分潤由平台負擔，訂單完成後即可申請提領。"
+              title="可產生撥款"
+              value={kocSummary?.ready?.amount ?? 0}
+              hint={`勞報單都已核准、還沒產生撥款，共 ${kocSummary?.ready?.count ?? 0} 位 KOC`}
               icon={CheckCircle2}
             />
+
+            <SummaryCard
+              title="勞報單審核中"
+              value={kocSummary?.reviewing?.amount ?? 0}
+              hint={`已交勞報單、等待審核，共 ${kocSummary?.reviewing?.count ?? 0} 張（到「勞報單審核」處理）`}
+              icon={ReceiptText}
+            />
+
+            <SummaryCard
+              title="尚未申報／被退回"
+              value={(kocSummary?.undeclared?.amount ?? 0) + (kocSummary?.rejected?.amount ?? 0)}
+              hint={`還沒交勞報單 ${money(kocSummary?.undeclared?.amount ?? 0)}・勞報單被退回 ${money(kocSummary?.rejected?.amount ?? 0)}，要等 KOC 申報或重新上傳`}
+              icon={ReceiptText}
+            />
           </div>
+
+          {kocSkipped.length > 0 && (
+            <div className="rounded-[1.5rem] border border-edge bg-white px-5 py-4">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-xs font-black text-ink">上次產生撥款時略過的 KOC（{kocSkipped.length} 位）</h3>
+                <button type="button" onClick={() => setKocSkipped([])} className="text-[10px] font-bold text-muted hover:text-ink">
+                  收起
+                </button>
+              </div>
+              <ul className="mt-2 divide-y divide-cream text-[11px]">
+                {kocSkipped.map((item) => (
+                  <li key={item.koc_id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                    <span className="font-bold text-ink">{item.koc_name || item.koc_id}</span>
+                    <span className="text-muted">
+                      {item.reason}
+                      {item.undeclared_amount ? `・未申報 ${money(item.undeclared_amount)}` : ''}
+                      {item.unapproved_amount ? `・未核准 ${money(item.unapproved_amount)}` : ''}
+                      {item.amount ? `・${money(item.amount)}` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
 
           <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
@@ -1967,26 +2062,36 @@ export default function AdminFinance() {
                 </h2>
 
                 <p className="mt-1 text-[10px] text-muted">
-                  KOC 申請提領後，在這裡確認匯款並完成電子簽核。
+                  勞報單審核通過後按「產生本期 KOC 撥款」產生，財務匯款後在這裡確認並完成電子簽核。
                 </p>
               </div>
 
-              <ActionButton
-                onClick={handleExportKoc}
-                disabled={
-                  kocPayouts.length === 0
-                }
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Download size={13} />
-                  匯出 CSV
-                </span>
-              </ActionButton>
+              <div className="flex flex-wrap gap-2">
+                <ActionButton
+                  primary
+                  onClick={handleGenerateKocPayouts}
+                  disabled={processingKey === 'koc-generate'}
+                >
+                  {processingKey === 'koc-generate' ? '產生中...' : '產生本期 KOC 撥款'}
+                </ActionButton>
+
+                <ActionButton
+                  onClick={handleExportKoc}
+                  disabled={
+                    kocPayouts.length === 0
+                  }
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Download size={13} />
+                    匯出 CSV
+                  </span>
+                </ActionButton>
+              </div>
             </div>
 
             {kocPayouts.length === 0 ? (
               <EmptyState>
-                目前沒有待撥的 KOC 分潤
+                目前沒有待撥款。勞報單審核通過後，按右上角「產生本期 KOC 撥款」就會出現在這裡
               </EmptyState>
             ) : (
               <div className="overflow-x-auto">

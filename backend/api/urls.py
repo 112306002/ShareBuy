@@ -53,6 +53,7 @@ from .views.platform import (
     admin_export_payout_transfers,
     admin_list_koc_payouts,
     admin_generate_koc_payouts,
+    admin_koc_payout_summary,
     admin_confirm_koc_payout,
     admin_list_product_costs,
     admin_koc_performance,
@@ -189,6 +190,7 @@ urlpatterns = [
     # 舊路徑暫時保留，避免第 8～10 步前端尚未更新時直接 404；內容已經走新結算流程。
 
     path('platform/koc/payouts', admin_list_koc_payouts, name='platform-koc-payouts'),
+    path('platform/koc/payouts/summary', admin_koc_payout_summary, name='platform-koc-payouts-summary'),
     path('platform/koc/payouts/generate', admin_generate_koc_payouts, name='platform-koc-payouts-generate'),
     path('platform/koc/payout/confirm', admin_confirm_koc_payout, name='platform-koc-payout-confirm'),
     path('platform/koc/performance', admin_koc_performance, name='platform-koc-performance'),
