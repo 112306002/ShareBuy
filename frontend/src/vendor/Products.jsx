@@ -10,6 +10,7 @@ import { vendorAuthHeaders } from '../vendorSession'
 import {
   ProductImagesField, ProductOptionsField, imagesFromApi, imagesOptionsPayload, optionsFromApi, optionsStockTotal, validateOptions,
 } from './components/ProductImagesOptionsEditor'
+import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
 
 const statusCfg = {
   active:   { label: '推廣中', cls: 'bg-brand-soft text-brand', dot: 'bg-brand' }, // 掛在一個進行中的活動
@@ -421,26 +422,33 @@ export default function Products() {
     loadCategories()
   }, [])
 
-  useEffect(() => {
-    async function loadProducts() {
-      if (!vendorId) {
-        setError('尚未登入廠商帳號')
-        setLoading(false)
-        return
-      }
-      try {
+  // silent：背景同步用（平台端代為上架、修改的商品會自動出現），不顯示載入中與錯誤
+  async function loadProducts({ silent = false } = {}) {
+    if (!vendorId) {
+      setError('尚未登入廠商帳號')
+      setLoading(false)
+      return
+    }
+    try {
+      if (!silent) {
         setLoading(true)
         setError('')
-        const response = await getVendorProducts(vendorId)
-        setProds(response.data.products.map(mapProductFromApi))
-      } catch (err) {
-        setError(getErrorMessage(err, '商品資料載入失敗'))
-      } finally {
-        setLoading(false)
       }
+      const response = await getVendorProducts(vendorId)
+      setProds(response.data.products.map(mapProductFromApi))
+    } catch (err) {
+      if (!silent) setError(getErrorMessage(err, '商品資料載入失敗'))
+    } finally {
+      if (!silent) setLoading(false)
     }
+  }
+
+  useEffect(() => {
     loadProducts()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vendorId])
+
+  usePolling(() => loadProducts({ silent: true }), CATALOG_SYNC_INTERVAL_MS, Boolean(vendorId))
 
   const filtered = prods.filter(p =>
     (filter === 'all' || p.status === filter) &&

@@ -8,6 +8,7 @@ import KocHistoryPanel from './KocHistoryPanel'
 import { useConfirm } from './components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
 import { vendorAuthHeaders } from '../vendorSession'
+import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
 
 
 // 取得今天的日期字串 (YYYY-MM-DD)，用於防呆與排程判斷
@@ -1510,27 +1511,34 @@ export default function Campaigns() {
   }
 
 
-  useEffect(() => {
-    async function loadCampaigns() {
-      if (!vendorId) {
-        setError('尚未登入廠商帳號')
-        setCampaignLoading(false)
-        return
-      }
+  // silent：背景同步用（平台端代為上架、修改的活動會自動出現），不顯示載入中與錯誤
+  async function loadCampaigns({ silent = false } = {}) {
+    if (!vendorId) {
+      setError('尚未登入廠商帳號')
+      setCampaignLoading(false)
+      return
+    }
 
-      try {
+    try {
+      if (!silent) {
         setCampaignLoading(true)
         setError('')
-        const response = await getVendorCampaigns(vendorId)
-        setItems((response.data.campaigns || []).map(mapCampaignFromApi))
-      } catch (error) {
-        setError(getErrorMessage(error, '任務資料載入失敗'))
-      } finally {
-        setCampaignLoading(false)
       }
+      const response = await getVendorCampaigns(vendorId)
+      setItems((response.data.campaigns || []).map(mapCampaignFromApi))
+    } catch (error) {
+      if (!silent) setError(getErrorMessage(error, '任務資料載入失敗'))
+    } finally {
+      if (!silent) setCampaignLoading(false)
     }
+  }
+
+  useEffect(() => {
     loadCampaigns()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vendorId])
+
+  usePolling(() => loadCampaigns({ silent: true }), CATALOG_SYNC_INTERVAL_MS, Boolean(vendorId))
 
   useEffect(() => {
       async function loadProducts() {
