@@ -42,7 +42,7 @@ export default function SupportChatPage({ onBack }) {
     initialTopic: topicFromSearch(searchParams),
     loadPage: (thread) => {
       const params = new URLSearchParams({ user_id: userId });
-      if (thread) params.set('thread', thread);
+      if (thread !== undefined) params.set('thread', thread);
       return fetchJson(`${API_BASE_URL}/api/user/support/getMessages?${params}`, undefined, '客服訊息載入失敗');
     },
     send: async (content, topic) => {

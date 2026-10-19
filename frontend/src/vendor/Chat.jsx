@@ -9,7 +9,8 @@ import {
 import ConversationPanel from './ConversationPanel'
 
 // ─── 廠商聊天室：顧客訊息 ─────────────────────
-// 每位顧客一個對話，商品詢問和訂單訊息都在裡面（訊息上會標出是哪個商品、哪張訂單）。
+// 每位顧客一個對話，對話裡再依訂單分頁：「一般問題」（商品詢問）一個分頁、每張訂單一個分頁，
+// 訂單結束（取消、或完成且過了退貨期）後那個分頁就不見了。
 // 以前還有「KOC 任務」分頁（廠商跟 KOC 針對任務的聊天室），已經拿掉：
 // KOC 對任務有疑問改找平台客服，廠商對任務或活動有疑問也一樣找客服（客服聊天可以標記是哪個任務）。
 // 網址參數：?room= 直接打開某個對話（站內通知點進來時使用）
@@ -42,13 +43,16 @@ export default function Chat() {
               unreadCount: r.unread_count,
             }))
           }}
-          fetchMessages={async conv => {
-            const data = throwIfFailed(await getVendorInquiryMessages(vendorId, conv.key), '訊息載入失敗')
-            return data.messages || []
+          fetchMessages={async (conv, thread) => {
+            const data = throwIfFailed(await getVendorInquiryMessages(vendorId, conv.key, thread), '訊息載入失敗')
+            return { messages: data.messages || [], threads: data.threads || [] }
           }}
-          sendMessage={async (conv, content) => {
+          sendMessage={async (conv, content, topic) => {
             const data = throwIfFailed(
-              await sendVendorInquiryMessage({ vendor_id: vendorId, room_id: conv.key, content }),
+              await sendVendorInquiryMessage({
+                vendor_id: vendorId, room_id: conv.key, content,
+                ...(topic?.type === 'order' ? { order_id: topic.id } : {}),
+              }),
               '訊息傳送失敗'
             )
             return data.message

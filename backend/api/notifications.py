@@ -69,9 +69,15 @@ def _stale_chat_groups(user_id=None, vendor_id=None):
         })
         group['body'] = message.content  # 訊息依時間由舊到新，最後留下的是最新一則
 
+    def stale(queryset):
+        # 已結束訂單的對話兩邊都看不到了，不再提醒
+        from api.views.inquiry import open_messages
+
+        return open_messages(list(queryset))[0]
+
     if vendor_id:
         # 顧客訊息（商品詢問、訂單訊息都在同一個對話）
-        for m in (
+        for m in stale(
             InquiryMessage.objects
             .filter(room__vendor_id=vendor_id, sender_role='user', is_read=False, created_at__lte=cutoff)
             .select_related('room__user')
@@ -81,7 +87,7 @@ def _stale_chat_groups(user_id=None, vendor_id=None):
                 f'{_display_name(m.room.user)} 的訊息已超過 {CHAT_UNREAD_NOTIFY_AFTER_HOURS} 小時未讀', m)
     elif user_id:
         # 廠商回覆（商品詢問、訂單訊息都在同一個對話），點通知會打開跟這家廠商的對話
-        for m in (
+        for m in stale(
             InquiryMessage.objects
             .filter(room__user_id=user_id, sender_role='vendor', is_read=False, created_at__lte=cutoff)
             .select_related('room__vendor')

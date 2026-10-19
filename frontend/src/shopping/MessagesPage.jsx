@@ -18,8 +18,8 @@ async function getJson(url, options) {
 }
 
 // 前台「我的訊息」：跟廠商的所有對話集中在這裡
-// - 廠商訊息：每家廠商一個對話，商品詢問（從廠商頁、商品頁發起）和訂單訊息（從訂單頁發起）
-//   都在同一個對話裡，訊息上會標出是在講哪個商品、哪張訂單
+// - 廠商訊息：每家廠商一個對話，對話裡依訂單分頁：「一般問題」（從廠商頁、商品頁發起的商品詢問）一個分頁，
+//   每張訂單（從訂單頁發起）一個分頁；訂單結束後那個分頁就不見了
 // 以前 KOC 還有「接案聊天」（跟廠商的任務對話），已經拿掉：任務有疑問改找客服（客服聊天可以選是哪個任務）
 // 網址參數 ?vendor= 直接打開某個對話
 export default function MessagesPage() {
@@ -40,7 +40,7 @@ export default function MessagesPage() {
         <div>
           <h2 className="text-2xl md:text-[28px] font-display font-bold text-ink">我的訊息</h2>
           <p className="text-xs text-muted">
-            {isKoc ? '與廠商間的商品諮詢皆可於此查看；如有任務相關疑問，請洽平台客服協助。' : '跟每家廠商的對話都在這裡，商品詢問和訂單訊息不再分開'}
+            {isKoc ? '與廠商間的商品諮詢皆可於此查看；如有任務相關疑問，請洽平台客服協助。' : '跟每家廠商的對話都在這裡，每張訂單各自一個分頁，訂單結束後會自動關閉'}
           </p>
         </div>
       </div>
@@ -91,17 +91,20 @@ export default function MessagesPage() {
                 unreadCount: r.unread_count,
               }));
             }}
-            fetchMessages={async (conv) => {
-              const data = await getJson(
-                `${API_BASE_URL}/api/consumer/inquiry/getMessages?user_id=${encodeURIComponent(userId)}&vendor_id=${encodeURIComponent(conv.key)}`
-              );
-              return data.messages || [];
+            fetchMessages={async (conv, thread) => {
+              const params = new URLSearchParams({ user_id: userId, vendor_id: conv.key });
+              if (thread !== undefined) params.set('thread', thread);
+              const data = await getJson(`${API_BASE_URL}/api/consumer/inquiry/getMessages?${params}`);
+              return { messages: data.messages || [], threads: data.threads || [] };
             }}
-            sendMessage={async (conv, content) => {
+            sendMessage={async (conv, content, topic) => {
               const data = await getJson(`${API_BASE_URL}/api/consumer/inquiry/sendMessage`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ user_id: userId, vendor_id: conv.key, content }),
+                body: JSON.stringify({
+                  user_id: userId, vendor_id: conv.key, content,
+                  ...(topic?.type === 'order' ? { order_id: topic.id } : {}),
+                }),
               });
               return data.message;
             }}

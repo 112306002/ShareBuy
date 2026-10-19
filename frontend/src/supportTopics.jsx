@@ -104,7 +104,7 @@ export function ThreadTabs({ threads, activeKey, onSelect, groups, onStartThread
 const EMPTY_THREAD = { key: GENERAL_THREAD, topic: null, closed: false, unread_count: 0, last_message_at: null }
 
 // 消費者／KOC、廠商的客服聊天：載入分頁與訊息、切換分頁、開新的分頁、送訊息。
-// loadPage(thread) → {threads, messages}；send(content, topic) → message；loadTopics() → groups
+// loadPage(thread) → {threads, messages}；thread 是空字串代表還沒選分頁（後端不標已讀）；send(content, topic) → message；loadTopics() → groups
 export function useSupportThreads({ enabled, loadPage, send, loadTopics, initialTopic }) {
   const [serverThreads, setServerThreads] = useState([EMPTY_THREAD])
   const [messages, setMessages] = useState([])
@@ -129,8 +129,8 @@ export function useSupportThreads({ enabled, loadPage, send, loadTopics, initial
         setLoading(true)
         setLoadError('')
       }
-      // 還沒決定打開哪個分頁（第一次載入）就先不標已讀
-      const data = await loadPage(activeKeyRef.current || undefined)
+      // 還沒決定打開哪個分頁（第一次載入）就傳空字串，後端先不標已讀
+      const data = await loadPage(activeKeyRef.current ?? '')
       const threads = data.threads?.length ? data.threads : [EMPTY_THREAD]
       setServerThreads(threads)
       const nextMessages = data.messages || []
