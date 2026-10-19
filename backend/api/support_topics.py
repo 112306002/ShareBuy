@@ -21,6 +21,26 @@ TOPIC_TYPES_BY_PARTICIPANT = {
     'vendor': ('mission', 'campaign', 'order'),
 }
 TOPIC_LIST_LIMIT = 30
+# 任務結案原因（KOCMissionNew.end_reason）的中文
+MISSION_END_REASON_LABELS = {'cancelled': 'KOC 取消', 'expired': '逾期未完成', 'admin_closed': '平台終止'}
+
+
+def campaign_status_label(campaign):
+    """活動狀態的中文：資料庫只存 active／inactive，排程中、推廣中、已結案依日期判斷（跟活動管理頁一致）。"""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    if campaign.status != 'active':
+        return '已停用'
+    now = timezone.now()
+    if campaign.start_date and now < campaign.start_date:
+        return '排程中'
+    if not campaign.end_date or now <= campaign.end_date:
+        return '招募中'
+    if now <= campaign.end_date + timedelta(days=campaign.promo_days or 0):
+        return '推廣中'
+    return '已結案'
 
 
 class SupportTopicError(ValueError):
@@ -200,6 +220,7 @@ def _mission_context(mission):
         'stage': mission.stage,
         'stage_label': MISSION_STAGE_LABELS.get(mission.stage, mission.stage),
         'end_reason': mission.end_reason,
+        'end_reason_label': MISSION_END_REASON_LABELS.get(mission.end_reason, '') if mission.end_reason else '',
         'submission_deadline_at': mission.submission_deadline_at,
         'missed_publishing_deadline': mission.missed_publishing_deadline,
         'latest_submission': {
@@ -228,6 +249,7 @@ def _campaign_context(campaign):
         'campaign_id': str(campaign.campaign_id),
         'name': campaign.name,
         'status': campaign.status,
+        'status_label': campaign_status_label(campaign),
         'start_date': campaign.start_date,
         'end_date': campaign.end_date,
         'promo_days': campaign.promo_days,

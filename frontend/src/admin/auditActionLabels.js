@@ -13,6 +13,7 @@ export const AUDIT_ACTION_LABELS = {
   generate_vendor_monthly_payout_batch: '產生廠商月撥款批次',
   confirm_vendor_monthly_payout: '確認廠商月撥款',
   vendor_monthly_payout_failed: '廠商月撥款失敗',
+  generate_koc_payouts: '產生 KOC 撥款',
   confirm_koc_payout_completed: '確認 KOC 撥款完成',
   confirm_koc_payout_failed: 'KOC 撥款失敗',
   settle_campaign_earnings: '結算活動分潤',
@@ -23,6 +24,10 @@ export const AUDIT_ACTION_LABELS = {
   update_product_cost: '設定商品成本價',
   admin_close_mission: '強制結案 KOC 任務',
   admin_revert_mission_stage: '退回 KOC 任務階段',
+  return_confirm_received: '平台確認收到退貨',
+  return_refund: '確認退貨退款',
+  return_manual_refunded: '人工退款完成',
+  return_reject: '退貨不予退款',
 };
 
 export const getAuditActionLabel = (log) =>
