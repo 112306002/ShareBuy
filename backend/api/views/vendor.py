@@ -3199,6 +3199,10 @@ def vendor_order_getlist(request):
             "err": "vendor_id is required"
         }, status=status.HTTP_400_BAD_REQUEST)
 
+    # 綠界物流的寄出／送達通知沒送到時，順便向綠界查一次（每張物流單 15 分鐘最多一次）
+    from api.views.shipping import refresh_open_ecpay_shipments
+    refresh_open_ecpay_shipments(Order.objects.filter(items__product__vendor_id=vendor_id).distinct())
+
     # 可選的下單日期區間（YYYY-MM-DD，台灣時間，含頭含尾）
     try:
         created_from, created_to = parse_optional_date_range(
@@ -4005,26 +4009,10 @@ def vendor_order_update_shipping(request):
             if shipment_fields:
                 shipment.save(update_fields=shipment_fields + ["updated_at"])
 
-    shipping_status_labels = {
-        "preparing": "備貨中",
-        "shipped": "已出貨",
-        "delivered": "已送達",
-    }
     # 只有狀態真的有變才通知消費者；單純回填/修正單號不重複推播
-    if status_changed and shipping_status in shipping_status_labels:
-        body = f"您的訂單出貨狀態已更新為「{shipping_status_labels[shipping_status]}」。"
-        if shipping_status == "shipped" and shipment and shipment.tracking_number:
-            carrier_text = f"{shipment.carrier} " if shipment.carrier else ""
-            body += f"物流單號：{carrier_text}{shipment.tracking_number}"
-
-        create_notification(
-            user=order.user,
-            category="order",
-            title=f"訂單{shipping_status_labels[shipping_status]}",
-            body=body,
-            reference_type="order",
-            reference_id=order.order_id,
-        )
+    if status_changed:
+        from api.views.shipping import notify_shipping_status
+        notify_shipping_status(order, shipping_status, shipment)
 
     return Response({
         "success": True,

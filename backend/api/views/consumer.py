@@ -1563,6 +1563,9 @@ def view_order(request):
     # 不查的話，超過 30 分鐘的 pending 會被當成付款失敗藏起來，付了錢的訂單反而看不到
     from payments.services import reconcile_user_pending_payments
     reconcile_user_pending_payments(current_user_id(request))
+    # 綠界物流的寄出／送達通知沒送到時，順便向綠界查一次（每張物流單 15 分鐘最多一次）
+    from api.views.shipping import refresh_open_ecpay_shipments
+    refresh_open_ecpay_shipments(Order.objects.filter(user_id=current_user_id(request)))
 
     user_id = request.query_params.get('User_id') or request.query_params.get('user_id')
     guest_id = request.query_params.get('Guest_id', None)

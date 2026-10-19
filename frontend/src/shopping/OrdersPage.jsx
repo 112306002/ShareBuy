@@ -1,5 +1,6 @@
 import { API_BASE_URL } from '../config';
 import React, { useMemo, useState, useEffect } from "react";
+import usePolling, { ORDER_SYNC_INTERVAL_MS } from "../usePolling";
 import { MessageCircle, ShoppingBag, ClipboardCheck, PackageSearch, Truck, CheckCircle2, XCircle } from "lucide-react";
 
 function formatNTD(amount) {
@@ -269,8 +270,8 @@ export default function OrdersPage({
     });
   };
 
-  useEffect(() => {
-    const fetchOrders = async () => {
+  // 背景同步也用這支（不顯示載入中），廠商出貨、綠界回報送達後不用重新整理
+  const fetchOrders = async () => {
       try {
         // 訂單與退貨狀態同時抓，不要等訂單回來才抓退貨狀態
         const returnsPromise = fetch(
@@ -303,9 +304,14 @@ export default function OrdersPage({
         setLoading(false);
       }
     };
+
+  useEffect(() => {
     if (userId) fetchOrders();
     else setLoading(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
+
+  usePolling(fetchOrders, ORDER_SYNC_INTERVAL_MS, Boolean(userId));
 
   const toActiveItem = (o) => ({
     id: o.Order_id,

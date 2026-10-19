@@ -1,5 +1,6 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect } from "react";
+import usePolling, { ORDER_SYNC_INTERVAL_MS } from "../usePolling";
 import { Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -135,13 +136,12 @@ export default function OrderDetailPage({ onBack, orderId }) {
 
   const token = localStorage.getItem("token");
 
-  useEffect(() => {
-    if (!orderId) {
-      setLoading(false);
-      return;
-    }
-
-    const fetchOrder = async () => {
+  // 背景同步也用這支（不顯示載入中），廠商出貨、綠界回報送達後不用重新整理
+  const fetchOrder = async () => {
+      if (!orderId) {
+        setLoading(false);
+        return;
+      }
       try {
         const res = await fetch(
           `${API_BASE_URL}/api/consumer/order/view?Order_id=${orderId}`,
@@ -166,8 +166,12 @@ export default function OrderDetailPage({ onBack, orderId }) {
       }
     };
 
+  useEffect(() => {
     fetchOrder();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderId, token]);
+
+  usePolling(fetchOrder, ORDER_SYNC_INTERVAL_MS, Boolean(orderId));
 
   const userId = localStorage.getItem("userId");
 
