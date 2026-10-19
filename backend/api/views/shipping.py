@@ -288,6 +288,135 @@ def generate_ecpay_check_mac_value(params):
     ).hexdigest().upper()
 
 
+# ── 綠界正向物流（出貨）狀態 → 平台出貨狀態 ──
+# 代碼出自綠界官方「物流狀態代碼一覽表」（https://developers.ecpay.com.tw/logistics_status/）。
+# 以前收到綠界的貨態通知只記「已建立」，訂單本身的出貨狀態不會跟著變，
+# 廠商用綠界出貨後消費者／KOC 端一直顯示待出貨，送達後也不會開始算鑑賞期、自動完成。
+# 對照表：代碼 → ShipmentInfo.shipping_status（廠商端物流明細顯示用）
+SHIPMENT_LOGISTICS_STATUS = {
+    'CVS': {
+        '2068': 'shipped',     # 賣家已到門市寄件
+        '2030': 'in_transit',  # 物流中心驗收成功
+        '2041': 'in_transit',  # 物流中心理貨中
+        '2043': 'in_transit',  # 門市指定時間不配送，後續配送中
+        '2058': 'in_transit',  # 天候不佳，後續配送中
+        '2062': 'in_transit',  # 包裹門市確認中
+        '2073': 'arrived',     # 包裹配達取件門市
+        '2098': 'arrived',     # 包裹重新配達取件門市
+        '2067': 'picked_up',   # 買家已到店取貨
+    },
+    'HOME': {
+        '3001': 'in_transit',  # 轉運中（黑貓已收件）
+        '3006': 'in_transit',  # 配送中
+        '3002': 'in_transit', '3007': 'in_transit', '3008': 'in_transit', '3009': 'in_transit',
+        '3010': 'in_transit', '3011': 'in_transit', '3012': 'in_transit', '3013': 'in_transit',
+        '3014': 'in_transit', '3015': 'in_transit',
+        '3118': 'in_transit', '3119': 'in_transit', '3120': 'in_transit', '3121': 'in_transit',
+        '3003': 'delivered',   # 配完
+    },
+}
+# 訂單出貨狀態只會往前走，不會因為晚到的舊通知倒退
+ORDER_SHIPPING_RANK = {'unshipped': 0, 'preparing': 1, 'shipped': 2, 'delivered': 3}
+ORDER_SHIPPING_LABELS = {'preparing': '備貨中', 'shipped': '已出貨', 'delivered': '已送達'}
+
+
+def notify_shipping_status(order, shipping_status, shipment=None):
+    """出貨狀態變了通知消費者（廠商手動改狀態、綠界貨態同步共用）。"""
+    from api.notifications import create_notification
+
+    label = ORDER_SHIPPING_LABELS.get(shipping_status)
+    if not label or not order.user_id:
+        return
+    body = f"您的訂單出貨狀態已更新為「{label}」。"
+    if shipping_status == "shipped" and shipment and shipment.tracking_number:
+        carrier_text = f"{shipment.carrier} " if shipment.carrier else ""
+        body += f"物流單號：{carrier_text}{shipment.tracking_number}"
+    create_notification(
+        user=order.user,
+        category="order",
+        title=f"訂單{label}",
+        body=body,
+        reference_type="order",
+        reference_id=order.order_id,
+    )
+
+
+def advance_order_shipping(order, shipping_status, shipment=None, notify=True):
+    """
+    把訂單出貨狀態往前推到 shipping_status（只進不退；已取消的訂單不動）。
+    第一次到「已出貨／已送達」補上出貨時間，第一次「已送達」寫入 delivered_at（鑑賞期起算點）。
+    回傳狀態是否有變。
+    """
+    if order.order_status == "cancelled" or order.shipping_status == "cancelled":
+        return False
+    if ORDER_SHIPPING_RANK.get(shipping_status, -1) <= ORDER_SHIPPING_RANK.get(order.shipping_status, -1):
+        return False
+    order.shipping_status = shipping_status
+    update_fields = ["shipping_status"]
+    if shipping_status == "delivered" and not order.delivered_at:
+        order.delivered_at = timezone.now()
+        update_fields.append("delivered_at")
+    order.save(update_fields=update_fields)
+    if shipment and shipping_status in ("shipped", "delivered") and not shipment.shipped_at:
+        shipment.shipped_at = timezone.now()
+        shipment.save(update_fields=["shipped_at", "updated_at"])
+    if notify:
+        notify_shipping_status(order, shipping_status, shipment)
+    return True
+
+
+def apply_shipment_logistics_status(shipment, code):
+    """
+    依綠界回報的出貨物流狀態代碼更新物流明細與訂單出貨狀態
+    （綠界貨態通知、廠商按「查詢物流」都會呼叫）。不認得的代碼只忽略，不會讓狀態倒退。
+    回傳訂單出貨狀態是否有變。
+    """
+    code = str(code or "").strip()
+    shipment_status = SHIPMENT_LOGISTICS_STATUS.get(shipment.logistics_type or "", {}).get(code)
+    if not shipment_status:
+        return False
+    if shipment.shipping_status != shipment_status and shipment.shipping_status not in ("cancelled",):
+        shipment.shipping_status = shipment_status
+        shipment.save(update_fields=["shipping_status", "updated_at"])
+    order_status = "delivered" if shipment_status in ("picked_up", "delivered") else "shipped"
+    return advance_order_shipping(shipment.order, order_status, shipment)
+
+
+# 綠界貨態通知沒送到時的補救：有人打開訂單列表時，順便向綠界查還沒送達的綠界物流單。
+# 同一張物流單 15 分鐘內只查一次（用 updated_at 判斷），一次最多查幾張、每張最多等 5 秒，避免拖慢頁面。
+SHIPMENT_RECHECK_MINUTES = 15
+SHIPMENT_RECHECK_LIMIT = 3
+SHIPMENT_RECHECK_TIMEOUT_SECONDS = 5
+
+
+def refresh_open_ecpay_shipments(order_queryset):
+    """order_queryset：要檢查的訂單範圍（某位消費者／某個廠商的訂單）。回傳出貨狀態有變的筆數。"""
+    import logging
+
+    cutoff = timezone.now() - timedelta(minutes=SHIPMENT_RECHECK_MINUTES)
+    shipments = (
+        ShipmentInfo.objects
+        .filter(order__in=order_queryset, ecpay_logistics_id__isnull=False, updated_at__lt=cutoff,
+                order__shipping_status__in=["preparing", "shipped"])
+        .exclude(ecpay_logistics_id="")
+        .exclude(order__order_status="cancelled")
+        .select_related("order", "order__user")
+        .order_by("updated_at")[:SHIPMENT_RECHECK_LIMIT]
+    )
+    changed = 0
+    for shipment in shipments:
+        try:
+            data = query_ecpay_logistics_status_raw(shipment.ecpay_logistics_id, timeout=SHIPMENT_RECHECK_TIMEOUT_SECONDS)
+            if apply_shipment_logistics_status(shipment, data.get("LogisticsStatus")):
+                changed += 1
+        except Exception as error:
+            logging.getLogger(__name__).warning("查詢綠界物流狀態失敗（shipment=%s）：%s", shipment.shipment_id, error)
+        finally:
+            # 記下這次查過的時間，15 分鐘內不再查
+            shipment.save(update_fields=["updated_at"])
+    return changed
+
+
 def create_ecpay_logistics_order(order):
     try:
         shipment = ShipmentInfo.objects.get(order=order)
@@ -558,6 +687,10 @@ def create_ecpay_logistics_order(order):
         ]
     )
 
+    # 物流單建好了，訂單從「待出貨」改成「備貨中」，消費者端才知道廠商已經在處理；
+    # 等綠界回報寄出、送達時再往下推（apply_shipment_logistics_status）
+    advance_order_shipping(order, "preparing", shipment)
+
     return {
         "success": True,
         "already_created": False,
@@ -669,16 +802,11 @@ def ecpay_logistics_status_callback(request):
     )
 
     # ---------------------------------
-    # 狀態映射
+    # 狀態映射：寄出、到店、取貨／配完時，訂單出貨狀態跟著更新
+    # （Stage 不會模擬貨態通知，測試環境只會停在「已建立」）
     # ---------------------------------
-    #
-    # 正式環境收到 callback 時，
-    # 再依實際 RtnCode / RtnMsg
-    # 對應平台物流狀態。
-    #
-    # Stage 不會模擬貨態通知，
-    # 因此目前先保存 callback 成功，
-    # 不自行假造物流公司的狀態。
+    if apply_shipment_logistics_status(shipment, rtn_code):
+        return HttpResponse("1|OK")
 
     if shipment.shipping_status == "pending":
         shipment.shipping_status = "created"
@@ -693,7 +821,7 @@ def ecpay_logistics_status_callback(request):
     return HttpResponse("1|OK")
 
 
-def query_ecpay_logistics_status_raw(logistics_id):
+def query_ecpay_logistics_status_raw(logistics_id, timeout=30):
     """
     用綠界物流編號（AllPayLogisticsID）查詢物流訂單，回傳已驗證 CheckMacValue 的欄位 dict
     （LogisticsStatus 是目前的物流狀態代碼）。出貨單與 7-ELEVEN 退貨交貨便共用。
@@ -732,7 +860,7 @@ def query_ecpay_logistics_status_raw(logistics_id):
     try:
         with urlopen(
             req,
-            timeout=30
+            timeout=timeout
         ) as response:
             raw_response = (
                 response
@@ -842,6 +970,9 @@ def query_ecpay_logistics_order(shipment):
             "updated_at",
         ]
     )
+
+    # 主動查詢到的物流狀態也同步到訂單（綠界通知沒送到時的補救）
+    apply_shipment_logistics_status(shipment, logistics_status)
 
     return {
         "shipment": shipment,

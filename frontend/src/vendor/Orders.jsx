@@ -42,7 +42,7 @@ import { useToast } from './components/ui/Toast'
 import { useConfirm } from './components/ui/ConfirmDialog'
 import { Modal } from './components/ui'
 import { formatApiError, getErrorMessage } from '../errorMessage'
-import usePolling, { UNREAD_POLL_INTERVAL_MS } from '../usePolling'
+import usePolling, { ORDER_SYNC_INTERVAL_MS, UNREAD_POLL_INTERVAL_MS } from '../usePolling'
 
 const shippingFilters = [
   'all',
@@ -1287,8 +1287,8 @@ export default function Orders() {
   const [bulkStatus, setBulkStatus] = useState('preparing')
   const [bulkUpdating, setBulkUpdating] = useState(false)
 
-  useEffect(() => {
-    async function loadOrders() {
+  // silent：背景同步用（綠界回報寄出／送達、消費者取消或完成訂單），不顯示載入中與錯誤
+  async function loadOrders({ silent = false } = {}) {
       if (!vendorId) {
         setError('尚未登入廠商帳號')
         setLoading(false)
@@ -1296,8 +1296,10 @@ export default function Orders() {
       }
 
       try {
-        setLoading(true)
-        setError('')
+        if (!silent) {
+          setLoading(true)
+          setError('')
+        }
 
         const response = await getVendorOrders(vendorId)
 
@@ -1349,17 +1351,22 @@ export default function Orders() {
           }))
         )
       } catch (error) {
+        if (silent) return
         console.error('訂單載入失敗：', error)
         setError(
           getErrorMessage(error, '訂單載入失敗')
         )
       } finally {
-        setLoading(false)
+        if (!silent) setLoading(false)
       }
     }
 
+  useEffect(() => {
     loadOrders()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vendorId])
+
+  usePolling(() => loadOrders({ silent: true }), ORDER_SYNC_INTERVAL_MS, Boolean(vendorId))
 
   useEffect(() => {
     setSelectedOrderIds([])
