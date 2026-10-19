@@ -2465,7 +2465,8 @@ class SupportMessage(models.Model):
 
     # 問題主題（選填）：這則訊息在問哪個任務／活動／訂單，客服端可以點開看詳細資料。
     # KOC 對任務有疑問改找客服（不再有廠商-KOC 任務聊天室），廠商可以選任務或活動，消費者可以選訂單。
-    # 一則訊息只會有一種主題；sender 是客服的訊息不帶主題（延續前面的對話）。
+    # 一則訊息只會有一種主題；沒有主題就是「一般問題」。畫面依主題分成對話分頁，客服回覆也帶那個分頁的主題
+    # （見 api/support_topics.py 的 build_threads）。
     TOPIC_TYPE_CHOICES = [
         ('mission', '任務'),
         ('campaign', '活動'),

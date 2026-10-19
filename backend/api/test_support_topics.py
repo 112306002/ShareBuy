@@ -119,3 +119,71 @@ class SupportTopicsTest(TestCase):
 
     def test_vendor_approval_no_longer_creates_mission_chat_room(self):
         self.assertEqual(self.client.get('/api/vendor/chatroom/getlist', {'vendor_id': 'V00001'}).status_code, 410)
+
+
+class SupportThreadsTest(SupportTopicsTest):
+    """依訂單／任務分成對話分頁，結束後使用者端隱藏、不能再傳；客服仍看得到（唯讀）。"""
+
+    def _room(self):
+        return SupportChatRoom.objects.get(participant_type='user', participant_id=self.koc_user.user_id)
+
+    def _admin_reply(self, **topic):
+        return self.client.post('/api/platform/support/sendMessage', {
+            'Admin_id': self.support.admin_id, 'admin_id': self.support.admin_id,
+            'room_id': self._room().room_id, 'content': '我們確認一下', **topic,
+        }, content_type='application/json')
+
+    def test_messages_grouped_into_threads_and_admin_replies_into_thread(self):
+        self._koc_send()
+        self._koc_send(topic_type='mission', topic_id=self.mission.kocmission_id)
+        res = self._admin_reply(topic_type='mission', topic_id=self.mission.kocmission_id)
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(res.json()['message']['thread'], f'mission:{self.mission.kocmission_id}')
+
+        body = self.client.get('/api/user/support/getMessages', {
+            'user_id': self.koc_user.user_id, 'thread': 'general'}).json()
+        keys = [t['key'] for t in body['threads']]
+        self.assertEqual(keys, ['general', f'mission:{self.mission.kocmission_id}'])
+        # 只打開「一般問題」，任務分頁的客服回覆還是未讀
+        self.assertEqual(body['threads'][1]['unread_count'], 1)
+        self.assertEqual(self.client.get('/api/user/support/unreadCount', {
+            'user_id': self.koc_user.user_id}).json()['unread_count'], 1)
+
+    def test_closed_mission_thread_hidden_and_read_only(self):
+        self._koc_send(topic_type='mission', topic_id=self.mission.kocmission_id)
+        self._admin_reply(topic_type='mission', topic_id=self.mission.kocmission_id)
+        self.mission.stage = 'completed'
+        self.mission.save(update_fields=['stage'])
+
+        body = self.client.get('/api/user/support/getMessages', {'user_id': self.koc_user.user_id}).json()
+        self.assertEqual([t['key'] for t in body['threads']], ['general'])
+        self.assertEqual(body['messages'], [])
+        self.assertEqual(self.client.get('/api/user/support/unreadCount', {
+            'user_id': self.koc_user.user_id}).json()['unread_count'], 0)
+        self.assertEqual(self._koc_send(topic_type='mission', topic_id=self.mission.kocmission_id).status_code, 400)
+        self.assertEqual(self._admin_reply(topic_type='mission', topic_id=self.mission.kocmission_id).status_code, 400)
+        topics = self.client.get('/api/user/support/topics', {'user_id': self.koc_user.user_id}).json()
+        self.assertEqual(topics['missions'], [])
+
+        # 客服還是看得到，標成已結束
+        body = self.client.get('/api/platform/support/getMessages', {
+            'Admin_id': self.support.admin_id, 'room_id': self._room().room_id}).json()
+        mission_thread = next(t for t in body['threads'] if t['key'].startswith('mission:'))
+        self.assertTrue(mission_thread['closed'])
+        self.assertEqual(len(body['messages']), 2)
+
+    def test_order_thread_closes_after_return_window(self):
+        self._koc_send(topic_type='order', topic_id=str(self.order.order_id))
+        thread = f'order:{self.order.order_id}'
+        keys = lambda: [t['key'] for t in self.client.get('/api/user/support/getMessages', {
+            'user_id': self.koc_user.user_id}).json()['threads']]
+
+        # 已完成但還在退貨期內：對話還開著
+        self.order.order_status = 'completed'
+        self.order.delivered_at = timezone.now() - timedelta(days=2)
+        self.order.save(update_fields=['order_status', 'delivered_at'])
+        self.assertIn(thread, keys())
+
+        self.order.delivered_at = timezone.now() - timedelta(days=30)
+        self.order.save(update_fields=['delivered_at'])
+        self.assertNotIn(thread, keys())

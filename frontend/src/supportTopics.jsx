@@ -1,106 +1,22 @@
-// 客服聊天的「問題主題」共用元件：訊息可以標記在問哪個任務／活動／訂單
-// （後端見 backend/api/support_topics.py）。消費者／KOC、廠商、平台客服三個聊天畫面共用。
-import React from 'react'
-import { ChevronRight, Tag, X } from 'lucide-react'
+// 客服聊天的「對話分頁」共用元件：「一般問題」一個分頁，每張訂單、每個任務（廠商還有活動）各自一個分頁
+// （後端見 backend/api/support_topics.py）。訂單／任務結束後分頁在使用者端就不見了，客服端顯示「已結束」唯讀。
+// 消費者／KOC、廠商、平台客服三個聊天畫面共用。
+import React, { useEffect, useRef, useState } from 'react'
+import { Plus } from 'lucide-react'
+
+import { getErrorMessage } from './errorMessage'
+import { hasNewMessages } from './usePolling'
 
 const GROUP_LABELS = { missions: '任務', campaigns: '活動', orders: '訂單' }
 
-export const topicKey = topic => (topic ? `${topic.type}:${topic.id}` : '')
+export const GENERAL_THREAD = 'general'
 
-// 把訊息排成畫面要顯示的樣子：主題換了的地方插入一條分隔線。
-// 客服的訊息不帶主題，延續前面的對話，不會打斷。
-export function withTopicSeparators(messages) {
-  const rows = []
-  let current = ''
-  for (const message of messages) {
-    const key = topicKey(message.topic)
-    if (key && key !== current) {
-      rows.push({ kind: 'topic', key: `topic-${message.message_id}`, topic: message.topic })
-      current = key
-    }
-    rows.push({ kind: 'message', key: message.message_id, message })
-  }
-  return rows
-}
+export const threadKeyOf = topic => (topic ? `${topic.type}:${topic.id}` : GENERAL_THREAD)
 
-export function TopicSeparator({ topic, onClick }) {
-  const content = (
-    <>
-      <Tag size={11} className="shrink-0" />
-      <span className="truncate">關於{topic.label}</span>
-      {onClick && <ChevronRight size={12} className="shrink-0" />}
-    </>
-  )
-  return (
-    <div className="flex items-center gap-2 py-1">
-      <div className="h-px flex-1 bg-edge" />
-      {onClick ? (
-        <button
-          type="button"
-          onClick={onClick}
-          className="inline-flex max-w-[80%] items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-3 py-1 text-[11px] font-bold text-brand hover:border-brand"
-          title="查看詳細資料"
-        >
-          {content}
-        </button>
-      ) : (
-        <span className="inline-flex max-w-[80%] items-center gap-1 rounded-full bg-mist px-3 py-1 text-[11px] font-bold text-muted">
-          {content}
-        </span>
-      )}
-      <div className="h-px flex-1 bg-edge" />
-    </div>
-  )
-}
+export const threadLabel = thread => (thread.key === GENERAL_THREAD ? '一般問題' : thread.topic?.label || '對話')
 
-// 輸入框上方的主題選擇：groups 是後端 topics API 回傳的 {missions, campaigns, orders}
-export function TopicPicker({ groups, value, onChange }) {
-  const options = Object.entries(groups || {})
-    .filter(([, items]) => Array.isArray(items) && items.length)
-  if (!options.length && !value) return null
-
-  const all = options.flatMap(([, items]) => items)
-  const selected = value && (all.find(item => topicKey(item) === topicKey(value)) || value)
-
-  return (
-    <div className="mb-2 flex flex-wrap items-center gap-2">
-      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-muted">
-        <Tag size={12} />問題主題
-      </span>
-      {selected ? (
-        <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-brand-soft px-3 py-1 text-[11px] font-bold text-brand">
-          <span className="truncate">正在詢問：{selected.label}</span>
-          <button type="button" onClick={() => onChange(null)} className="shrink-0 hover:text-ink" aria-label="不指定主題">
-            <X size={12} />
-          </button>
-        </span>
-      ) : (
-        <span className="text-[11px] text-muted">一般問題</span>
-      )}
-      {options.length > 0 && (
-        <select
-          value=""
-          onChange={event => {
-            const item = all.find(entry => topicKey(entry) === event.target.value)
-            if (item) onChange({ type: item.type, id: item.id, label: item.label })
-          }}
-          className="max-w-[60%] rounded-full border border-edge bg-white px-3 py-1 text-[11px] font-bold text-ink outline-none focus:border-brand"
-        >
-          <option value="">{selected ? '改問其他…' : '選擇任務／訂單…'}</option>
-          {options.map(([group, items]) => (
-            <optgroup key={group} label={GROUP_LABELS[group] || group}>
-              {items.map(item => (
-                <option key={topicKey(item)} value={topicKey(item)}>
-                  {item.label}{item.sub ? `（${item.sub}）` : ''}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-      )}
-    </div>
-  )
-}
+// 送訊息時帶的主題（一般問題不帶）
+export const topicPayload = topic => (topic ? { topic_type: topic.type, topic_id: topic.id } : {})
 
 // 網址帶的預設主題：?topic_type=mission&topic_id=12（從任務頁、訂單頁點「詢問客服」）
 export function topicFromSearch(searchParams) {
@@ -109,4 +25,192 @@ export function topicFromSearch(searchParams) {
   return type && id ? { type, id, label: '' } : null
 }
 
-export const topicPayload = topic => (topic ? { topic_type: topic.type, topic_id: topic.id } : {})
+// 預設打開最近有訊息的分頁
+function latestThreadKey(threads) {
+  let latest = null
+  for (const thread of threads) {
+    if (thread.last_message_at && (!latest || thread.last_message_at > latest.last_message_at)) latest = thread
+  }
+  return latest ? latest.key : GENERAL_THREAD
+}
+
+function CountDot({ count }) {
+  if (!count) return null
+  return (
+    <span className="shrink-0 bg-brand text-white text-[9px] min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full font-bold">
+      {count > 99 ? '99+' : count}
+    </span>
+  )
+}
+
+// 分頁列：groups 是後端 topics API 回傳的 {missions, campaigns, orders}，用來開新的對話分頁
+export function ThreadTabs({ threads, activeKey, onSelect, groups, onStartThread }) {
+  const existing = new Set(threads.map(thread => thread.key))
+  const options = Object.entries(groups || {})
+    .map(([group, items]) => [group, (items || []).filter(item => !existing.has(threadKeyOf(item)))])
+    .filter(([, items]) => items.length)
+  const all = options.flatMap(([, items]) => items)
+
+  return (
+    <div className="flex items-center gap-2 border-b border-edge bg-mist px-3 sm:px-4 py-2 shrink-0">
+      <div className="flex flex-1 min-w-0 gap-1.5 overflow-x-auto custom-scrollbar">
+        {threads.map(thread => (
+          <button
+            key={thread.key}
+            type="button"
+            onClick={() => onSelect(thread.key)}
+            title={threadLabel(thread)}
+            className={`flex max-w-[220px] shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] sm:text-xs font-bold transition-colors ${
+              thread.key === activeKey
+                ? 'border-brand bg-brand-soft text-brand'
+                : 'border-edge bg-white text-muted hover:text-ink'
+            }`}
+          >
+            <span className="truncate">{threadLabel(thread)}</span>
+            {thread.closed && <span className="shrink-0 rounded bg-edge px-1 text-[9px] text-muted">已結束</span>}
+            <CountDot count={thread.unread_count} />
+          </button>
+        ))}
+      </div>
+      {onStartThread && all.length > 0 && (
+        <label className="relative shrink-0 inline-flex items-center gap-1 rounded-full border border-dashed border-edge bg-white px-3 py-1.5 text-[11px] sm:text-xs font-bold text-ink hover:border-brand cursor-pointer">
+          <Plus size={12} />新的問題
+          <select
+            value=""
+            onChange={event => {
+              const item = all.find(entry => threadKeyOf(entry) === event.target.value)
+              if (item) onStartThread({ type: item.type, id: item.id, label: item.label })
+            }}
+            className="absolute inset-0 opacity-0 cursor-pointer"
+            aria-label="選擇要詢問的訂單或任務"
+          >
+            <option value="">選擇要詢問的訂單／任務…</option>
+            {options.map(([group, items]) => (
+              <optgroup key={group} label={GROUP_LABELS[group] || group}>
+                {items.map(item => (
+                  <option key={threadKeyOf(item)} value={threadKeyOf(item)}>
+                    {item.label}{item.sub ? `（${item.sub}）` : ''}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  )
+}
+
+const EMPTY_THREAD = { key: GENERAL_THREAD, topic: null, closed: false, unread_count: 0, last_message_at: null }
+
+// 消費者／KOC、廠商的客服聊天：載入分頁與訊息、切換分頁、開新的分頁、送訊息。
+// loadPage(thread) → {threads, messages}；send(content, topic) → message；loadTopics() → groups
+export function useSupportThreads({ enabled, loadPage, send, loadTopics, initialTopic }) {
+  const [serverThreads, setServerThreads] = useState([EMPTY_THREAD])
+  const [messages, setMessages] = useState([])
+  const [drafts, setDrafts] = useState(() => (initialTopic ? [{ ...EMPTY_THREAD, key: threadKeyOf(initialTopic), topic: initialTopic }] : []))
+  const [activeKey, setActiveKey] = useState(() => (initialTopic ? threadKeyOf(initialTopic) : null))
+  const [groups, setGroups] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const activeKeyRef = useRef(activeKey)
+  activeKeyRef.current = activeKey
+  const loadedRef = useRef(false)
+
+  async function load({ silent = false } = {}) {
+    if (!enabled) {
+      setLoading(false)
+      return
+    }
+    try {
+      if (!silent) {
+        setLoading(true)
+        setLoadError('')
+      }
+      // 還沒決定打開哪個分頁（第一次載入）就先不標已讀
+      const data = await loadPage(activeKeyRef.current || undefined)
+      const threads = data.threads?.length ? data.threads : [EMPTY_THREAD]
+      setServerThreads(threads)
+      const nextMessages = data.messages || []
+      setMessages(previous => (hasNewMessages(previous, nextMessages) ? nextMessages : previous))
+      if (!activeKeyRef.current) {
+        const key = latestThreadKey(threads)
+        activeKeyRef.current = key
+        setActiveKey(key)
+      }
+      loadedRef.current = true
+    } catch (error) {
+      if (!silent) setLoadError(getErrorMessage(error, '客服訊息載入失敗'))
+    } finally {
+      if (!silent) setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    load()
+    loadTopics?.().then(setGroups).catch(() => {
+      // 主題清單載不到不影響聊天，只是不能開新的分頁
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // 切到別的分頁時重新抓一次，順便把那個分頁的客服訊息標成已讀
+  useEffect(() => {
+    if (loadedRef.current && activeKey) load({ silent: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeKey])
+
+  // 網址帶進來的主題：補上名稱；如果已經結束（主題清單沒有、也沒有舊對話）就退回一般問題
+  useEffect(() => {
+    if (!groups || !loadedRef.current || !drafts.length) return
+    const all = Object.values(groups).flat()
+    let closedKey = null
+    const next = drafts.flatMap(draft => {
+      if (serverThreads.some(thread => thread.key === draft.key)) return []
+      const item = all.find(entry => threadKeyOf(entry) === draft.key)
+      if (!item) {
+        closedKey = draft.key
+        return []
+      }
+      return [draft.topic?.label ? draft : { ...draft, topic: { type: item.type, id: item.id, label: item.label } }]
+    })
+    if (closedKey) {
+      setNotice('這個訂單／任務已經結束，對話已關閉；如有其他問題請在「一般問題」詢問')
+      if (activeKeyRef.current === closedKey) setActiveKey(GENERAL_THREAD)
+    }
+    if (next.length !== drafts.length || next.some((draft, index) => draft !== drafts[index])) setDrafts(next)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groups, serverThreads])
+
+  const threads = [
+    ...serverThreads,
+    ...drafts.filter(draft => !serverThreads.some(thread => thread.key === draft.key)),
+  ]
+  const activeThread = threads.find(thread => thread.key === activeKey) || threads[0]
+  const activeMessages = messages.filter(message => message.thread === activeThread.key)
+
+  const selectThread = key => {
+    setNotice('')
+    setActiveKey(key)
+  }
+
+  const startThread = topic => {
+    const key = threadKeyOf(topic)
+    setDrafts(previous => (previous.some(draft => draft.key === key) ? previous : [...previous, { ...EMPTY_THREAD, key, topic }]))
+    selectThread(key)
+  }
+
+  async function sendMessage(content) {
+    const message = await send(content, activeThread.topic)
+    setMessages(previous => [...previous, message])
+    load({ silent: true })
+    return message
+  }
+
+  return {
+    threads, activeThread, activeMessages, groups, loading, loadError, notice,
+    selectThread, startThread, sendMessage, reload: load,
+  }
+}

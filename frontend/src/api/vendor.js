@@ -285,10 +285,12 @@ export const getOrCreateVendorSupportRoom = (
   })
 }
 
-export const getVendorSupportMessages = (vendorId) => {
+// thread：目前打開的對話分頁（general、order:<id>…），後端只把那個分頁的客服訊息標已讀
+export const getVendorSupportMessages = (vendorId, thread) => {
   return api.get('/vendor/support/getMessages', {
     params: {
       vendor_id: vendorId,
+      ...(thread ? { thread } : {}),
     },
   })
 }
