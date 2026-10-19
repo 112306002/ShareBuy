@@ -11,7 +11,6 @@ export default function ProductDetailPage({
   const [toastMsg, setToastMsg] = useState("");
   const [quantity, setQuantity] = useState(1);
   const [activeTab, setActiveTab] = useState('description');
-  const [isLoading, setIsLoading] = useState(false);
   const [relatedProducts, setRelatedProducts] = useState([]);
   const [campaignData, setCampaignData] = useState(null);
   const [isFavorited, setIsFavorited] = useState(false);
@@ -76,6 +75,7 @@ export default function ProductDetailPage({
   useEffect(() => {
     setImages(product?.image_url ? [product.image_url] : []);
     setActiveImage(0);
+    setQuantity(1);
     setOptions([]);
     setOptionLabel("");
     setSelectedOptionId(null);
@@ -259,28 +259,11 @@ export default function ProductDetailPage({
     });
   };
 
+  // 推薦商品直接換到那個商品的網址，照片、選項、活動、收藏狀態才會跟著重新載入
+  // （以前只在這頁換文字，照片和選項還停在上一個商品）
   const handleRecommendClick = (p) => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    setIsLoading(true);
-
-    setTimeout(() => {
-      const rawPrice = Number(p.discounted_price ?? p.price) || 0;
-
-      setProductDetail((prev) => ({
-        ...prev,
-        id: p.Product_id,
-        name: p.Product_name,
-        price: `NTD$ ${rawPrice}`,
-        rawPrice,
-        description: p.description || "",
-        vendorId: p.Vendor_id || "",
-        vendorName: p.Vendor_name || p.Vendor_id || "",
-        imageUrl: p.image_url || "",
-      }));
-      setCampaignData(null);
-      setQuantity(1);
-      setIsLoading(false);
-    }, 400);
+    onNavigate?.('product_detail', p);
   };
 
   const handleContactVendor = () => {
@@ -345,7 +328,7 @@ export default function ProductDetailPage({
           返回商品列表
         </button>
 
-        <div className={`flex flex-col md:flex-row gap-5 md:gap-12 lg:gap-16 mb-10 md:mb-16 transition-opacity duration-300 ${isLoading ? 'opacity-30' : 'opacity-100'}`}>
+        <div className={`flex flex-col md:flex-row gap-5 md:gap-12 lg:gap-16 mb-10 md:mb-16`}>
 
           <div className="w-full md:w-[45%] flex flex-col gap-2 md:gap-3">
             <div className="w-full aspect-square rounded-2xl md:rounded-3xl flex items-center justify-center shadow-sm relative overflow-hidden transition-all duration-500" style={images[activeImage] ? undefined : { background: productDetail.gradient }}>
