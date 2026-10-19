@@ -337,6 +337,36 @@ def admin_campaign_getlist(request):
     return _vendor_campaign_getlist_impl(request)
 
 
+def _review_mode_from_request(request):
+    """上架人員設定的審核方式（廠商審核／交給平台）；沒帶就不改。"""
+    review_mode = request.data.get('review_mode')
+    if review_mode in (None, ''):
+        return None, None
+    if review_mode not in ('vendor', 'platform'):
+        return None, Response({'success': False, 'err': '審核方式只能是廠商審核或平台審核'},
+                              status=http_status.HTTP_400_BAD_REQUEST)
+    return review_mode, None
+
+
+def _set_campaign_review_mode(campaign_id, review_mode):
+    """
+    寫入活動的審核方式。改成交給平台時，還在等廠商審核的申請一併自動通過（名額滿了的留給平台處理）。
+    回傳這次自動通過幾筆。
+    """
+    from api.views.vendor import auto_approve_application
+
+    campaign = Campaigns.objects.filter(campaign_id=campaign_id).first()
+    if not campaign:
+        return 0
+    if campaign.review_mode != review_mode:
+        campaign.review_mode = review_mode
+        campaign.save(update_fields=['review_mode'])
+    if review_mode != 'platform':
+        return 0
+    pending = Application.objects.filter(campaign=campaign, status='pending').select_related('campaign', 'koc__user')
+    return sum(1 for application in pending.order_by('created_at', 'application_id') if auto_approve_application(application))
+
+
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def admin_campaign_create(request):
@@ -347,7 +377,12 @@ def admin_campaign_create(request):
     cost_price, err = _catalog_cost_from_request(request)
     if err:
         return err
+    review_mode, err = _review_mode_from_request(request)
+    if err:
+        return err
     response = _vendor_campaign_create_impl(request)
+    if response.data.get('success') and review_mode:
+        _set_campaign_review_mode(response.data.get('campaign_id'), review_mode)
     # 只有「建立活動時一併建立的新商品」才套用這裡的成本價；綁既有商品不會改它原本的成本價
     if not response.data.get('product_created'):
         return response
@@ -361,7 +396,13 @@ def admin_campaign_update(request):
     _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
     if err:
         return err
-    return _vendor_campaign_update_impl(request)
+    review_mode, err = _review_mode_from_request(request)
+    if err:
+        return err
+    response = _vendor_campaign_update_impl(request)
+    if response.data.get('success') and review_mode:
+        response.data['auto_approved_count'] = _set_campaign_review_mode(request.data.get('campaign_id'), review_mode)
+    return response
 
 
 @api_view(["POST"])
@@ -391,7 +432,7 @@ def admin_application_review(request):
     _, err = require_admin_role(request, KOC_APPLICATION_ADMIN_ROLES, source='data')
     if err:
         return err
-    return _vendor_application_review_impl(request)
+    return _vendor_application_review_impl(request, from_platform=True)
 
 
 @api_view(["GET"])
