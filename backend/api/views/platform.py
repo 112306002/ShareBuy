@@ -3026,6 +3026,80 @@ def admin_get_payout_signature(request):
 # POST /platform/koc/payouts/generate
 # ==============================================================================
 
+def _koc_display_name(koc):
+    return (koc.user.display_name or koc.user.name) if koc.user_id else koc.koc_id
+
+
+def _koc_payout_state(koc):
+    """
+    這位 KOC 現在能不能產生撥款（產生撥款與財務頁的摘要共用同一套規則）：
+    - none：錢包沒有可撥的錢
+    - undeclared：還有分潤沒申報勞報單
+    - unapproved：已申報但勞報單還沒審核通過（待審核或被退回）
+    - too_small：都核准了，但金額未達最低撥款金額（跨行手續費 + 1）
+    - ready：可以產生撥款
+    """
+    try:
+        balance = koc.wallet.balance_available
+    except KocWallet.DoesNotExist:
+        balance = 0
+    undeclared = _get_undeclared_amount(koc)
+    unapproved = _get_unapproved_declared_amount(koc)
+    if balance <= 0:
+        state = 'none'
+    elif undeclared > 0:
+        state = 'undeclared'
+    elif unapproved > 0:
+        state = 'unapproved'
+    elif balance < MIN_PAYOUT_AMOUNT:
+        state = 'too_small'
+    else:
+        state = 'ready'
+    return {'state': state, 'balance': balance, 'undeclared_amount': undeclared, 'unapproved_amount': unapproved}
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def admin_koc_payout_summary(request):
+    """
+    財務頁 KOC 分潤的摘要：
+    - ready：勞報單都核准、可以產生撥款的金額與人數（按「產生本期 KOC 撥款」就會變成待撥款）
+    - reviewing：已交勞報單、等財務審核的金額（勞報單審核頁處理）
+    - rejected：勞報單被退回、等 KOC 重新上傳的金額
+    - undeclared：還沒申報勞報單的分潤
+    - too_small：都核准了但未達最低撥款金額（累積到下次）
+    URL: /platform/koc/payouts/summary
+    """
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
+    if err:
+        return err
+    _complete_due_orders()
+
+    totals = {key: {'amount': 0, 'count': 0} for key in ('ready', 'undeclared', 'too_small')}
+    for koc in KOC.objects.select_related('user', 'wallet'):
+        payout_state = _koc_payout_state(koc)
+        if payout_state['state'] in ('ready', 'too_small'):
+            totals[payout_state['state']]['amount'] += payout_state['balance']
+            totals[payout_state['state']]['count'] += 1
+        if payout_state['undeclared_amount'] > 0:
+            totals['undeclared']['amount'] += payout_state['undeclared_amount']
+            totals['undeclared']['count'] += 1
+
+    for form_status, key in (('pending_review', 'reviewing'), ('rejected', 'rejected')):
+        forms = RemunerationForm.objects.filter(status=form_status)
+        totals[key] = {
+            'amount': int(forms.aggregate(total=Sum('amount'))['total'] or 0),
+            'count': forms.count(),
+        }
+
+    return Response({
+        'success': True,
+        'err': '',
+        'min_payout_amount': MIN_PAYOUT_AMOUNT,
+        **totals,
+    }, status=status.HTTP_200_OK)
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def admin_generate_koc_payouts(request):
@@ -3056,24 +3130,23 @@ def admin_generate_koc_payouts(request):
     )
 
     for koc in kocs:
-        try:
-            wallet = koc.wallet
-        except KocWallet.DoesNotExist:
+        payout_state = _koc_payout_state(koc)
+        if payout_state['state'] == 'none':
             continue
 
-        if wallet.balance_available <= 0:
-            continue
-
-        undeclared_amount = _get_undeclared_amount(koc)
-        unapproved_amount = _get_unapproved_declared_amount(koc)
-        if undeclared_amount > 0 or unapproved_amount > 0:
+        if payout_state['state'] in ('undeclared', 'unapproved'):
             skipped.append({
                 'koc_id': koc.koc_id,
-                'reason': '有分潤尚未申報或審核未通過',
-                'undeclared_amount': undeclared_amount,
-                'unapproved_amount': unapproved_amount,
+                'koc_name': _koc_display_name(koc),
+                'reason': (
+                    '還有分潤沒申報勞報單' if payout_state['state'] == 'undeclared' else '勞報單還沒審核通過'
+                ),
+                'undeclared_amount': payout_state['undeclared_amount'],
+                'unapproved_amount': payout_state['unapproved_amount'],
             })
             continue
+
+        wallet = koc.wallet
 
         with transaction.atomic():
             locked_wallet = KocWallet.objects.select_for_update().get(pk=wallet.pk)
@@ -3082,7 +3155,8 @@ def admin_generate_koc_payouts(request):
             if payout_amount < MIN_PAYOUT_AMOUNT:
                 skipped.append({
                     'koc_id': koc.koc_id,
-                    'reason': f'確定撥款金額未達 NT$ {MIN_PAYOUT_AMOUNT}',
+                    'koc_name': _koc_display_name(koc),
+                    'reason': f'確定撥款金額未達 NT$ {MIN_PAYOUT_AMOUNT}，累積到下次再撥',
                     'amount': payout_amount,
                 })
                 continue

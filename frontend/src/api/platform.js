@@ -360,6 +360,16 @@ export const getAdminKocPayouts = (params = {}) => {
   return api.get('/platform/koc/payouts', { params })
 }
 
+// KOC 分潤摘要：可產生撥款、勞報單審核中、被退回、尚未申報的金額
+export const getKocPayoutSummary = (params = {}) => {
+  return api.get('/platform/koc/payouts/summary', { params })
+}
+
+// 產生本期 KOC 撥款：勞報單都核准、金額達最低撥款金額的 KOC 各產生一筆待撥款
+export const generateKocPayouts = (data = {}) => {
+  return api.post('/platform/koc/payouts/generate', data)
+}
+
 // Admin 確認 KOC 撥款結果
 export const confirmAdminKocPayout = (data) => {
   return api.post('/platform/koc/payout/confirm', data)
