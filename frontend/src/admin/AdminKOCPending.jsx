@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Check, X, Mail, Instagram, Clock } from 'lucide-react';
 import { getKOCPendingList, approveKOC, rejectKOC } from '../api/platform';
 import { formatApiError } from '../errorMessage';
+import { useToast } from '../vendor/components/ui/Toast';
+import { useConfirm } from '../vendor/components/ui/ConfirmDialog';
 
 const ROLE_LABELS = { 0: '廠商', 1: 'KOC', 2: '消費者' };
 
@@ -11,6 +13,12 @@ export default function AdminKOCPending() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actioningId, setActioningId] = useState(null);
+
+  // 批次同意：打勾選取的申請，以及處理進度（{ done, total }）
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [batchProgress, setBatchProgress] = useState(null);
+  const { toast } = useToast();
+  const confirm = useConfirm();
 
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [rejectTarget, setRejectTarget] = useState(null);
@@ -25,6 +33,7 @@ export default function AdminKOCPending() {
 
       if (res.data.success) {
         setPendingList(res.data.pending_list || []);
+        setSelectedIds(new Set());
       } else {
         setPendingList([]);
         setError(formatApiError(res.data.err) || '載入失敗');
@@ -62,6 +71,59 @@ export default function AdminKOCPending() {
       alert('審核失敗，請稍後再試');
     } finally {
       setActioningId(null);
+    }
+  };
+
+  const batchRunning = batchProgress !== null;
+  const allSelected = pendingList.length > 0 && pendingList.every((koc) => selectedIds.has(koc.koc_id));
+  const selectedKocs = pendingList.filter((koc) => selectedIds.has(koc.koc_id));
+
+  const toggleSelected = (kocId) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(kocId)) next.delete(kocId);
+      else next.add(kocId);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    setSelectedIds(allSelected ? new Set() : new Set(pendingList.map((koc) => koc.koc_id)));
+  };
+
+  // 一筆一筆呼叫原本的「同意」（每筆都會寄通過通知信）；有幾筆失敗不影響其他筆，最後列出失敗原因
+  const handleBatchApprove = async (targets) => {
+    if (!targets.length) return;
+    const confirmed = await confirm({
+      title: `確定要同意 ${targets.length} 位使用者成為 KOC 嗎？`,
+      description: '同意後每位申請人都會收到通過通知信，並可以開始接案。',
+      confirmText: `同意 ${targets.length} 筆申請`,
+    });
+    if (!confirmed) return;
+
+    const adminId = Number(localStorage.getItem('admin_id'));
+    const approvedIds = [];
+    const failures = [];
+    setBatchProgress({ done: 0, total: targets.length });
+    for (const [index, koc] of targets.entries()) {
+      try {
+        const res = await approveKOC({ koc_id: koc.koc_id, admin_id: adminId });
+        if (!res.data.success) throw new Error(formatApiError(res.data.err) || '審核失敗');
+        approvedIds.push(koc.koc_id);
+      } catch (err) {
+        const reason = formatApiError(err?.response?.data?.err) || (/[一-鿿]/.test(err?.message || '') ? err.message : '審核失敗');
+        failures.push(`${koc.name || koc.koc_id}：${reason}`);
+      }
+      setBatchProgress({ done: index + 1, total: targets.length });
+    }
+    setBatchProgress(null);
+
+    setPendingList((previous) => previous.filter((koc) => !approvedIds.includes(koc.koc_id)));
+    setSelectedIds(new Set());
+    if (failures.length) {
+      toast.error(`已同意 ${approvedIds.length} 筆，${failures.length} 筆失敗：${failures.join('；')}`);
+    } else {
+      toast.success(`已同意 ${approvedIds.length} 筆 KOC 申請`);
     }
   };
 
@@ -154,6 +216,41 @@ export default function AdminKOCPending() {
 
       {/* 列表內容區塊 */}
       <div className="bg-white rounded-[1.5rem] md:rounded-[2rem] shadow-sm border border-edge overflow-hidden">
+        {/* 批次同意：全選／打勾選取後一次同意，或直接全部同意 */}
+        {!loading && !error && pendingList.length > 0 && (
+          <div className="flex flex-col gap-2 border-b border-edge bg-mist px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-muted cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                disabled={batchRunning}
+                onChange={toggleSelectAll}
+                className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed"
+              />
+              {batchRunning
+                ? `處理中 ${batchProgress.done} / ${batchProgress.total}...`
+                : `全選（已選 ${selectedKocs.length} / ${pendingList.length} 筆）`}
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={batchRunning || selectedKocs.length === 0}
+                onClick={() => handleBatchApprove(selectedKocs)}
+                className="inline-flex items-center gap-1 rounded-xl border border-brand bg-white px-4 py-2 text-xs font-bold text-brand hover:bg-brand-soft disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Check size={14} /> 同意所選（{selectedKocs.length}）
+              </button>
+              <button
+                type="button"
+                disabled={batchRunning}
+                onClick={() => handleBatchApprove(pendingList)}
+                className="inline-flex items-center gap-1 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-white hover:bg-brand-dark disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Check size={14} /> 全部同意（{pendingList.length}）
+              </button>
+            </div>
+          </div>
+        )}
         
         <div className="md:hidden flex flex-col divide-y divide-edge">
           {loading && <div className="p-10 text-center text-sm font-bold text-muted">載入中...</div>}
@@ -181,6 +278,14 @@ export default function AdminKOCPending() {
               <div key={koc.koc_id} className="p-5 sm:p-6 hover:bg-cream/30 transition-colors">
                 {/* 申請人資訊 */}
                 <div className="flex items-center gap-3 mb-4">
+                  <input
+                    type="checkbox"
+                    aria-label={`選取 ${koc.name || koc.koc_id}`}
+                    checked={selectedIds.has(koc.koc_id)}
+                    disabled={batchRunning}
+                    onChange={() => toggleSelected(koc.koc_id)}
+                    className="h-4 w-4 shrink-0 cursor-pointer accent-brand disabled:cursor-not-allowed"
+                  />
                   <div className="w-12 h-12 rounded-full bg-mist text-ink border border-edge flex items-center justify-center font-display font-black text-xl shrink-0 shadow-sm">
                     {koc.name?.charAt(0) || '?'}
                   </div>
@@ -227,10 +332,10 @@ export default function AdminKOCPending() {
 
                 {/* 操作按鈕 */}
                 <div className="flex gap-2.5">
-                  <button type="button" onClick={() => openRejectModal(koc)} disabled={isActioning} className="flex-1 inline-flex justify-center items-center gap-1 bg-white border border-edge text-muted py-2.5 rounded-xl text-xs font-bold hover:border-brand hover:text-brand transition-all shadow-sm disabled:opacity-50">
+                  <button type="button" onClick={() => openRejectModal(koc)} disabled={isActioning || batchRunning} className="flex-1 inline-flex justify-center items-center gap-1 bg-white border border-edge text-muted py-2.5 rounded-xl text-xs font-bold hover:border-brand hover:text-brand transition-all shadow-sm disabled:opacity-50">
                     <X size={14} /> 拒絕
                   </button>
-                  <button type="button" onClick={() => handleApprove(koc)} disabled={isActioning} className="flex-1 inline-flex justify-center items-center gap-1 bg-brand text-white py-2.5 rounded-xl text-xs font-bold hover:bg-brand-dark transition-all shadow-sm disabled:opacity-50">
+                  <button type="button" onClick={() => handleApprove(koc)} disabled={isActioning || batchRunning} className="flex-1 inline-flex justify-center items-center gap-1 bg-brand text-white py-2.5 rounded-xl text-xs font-bold hover:bg-brand-dark transition-all shadow-sm disabled:opacity-50">
                     <Check size={14} /> {isActioning ? '處理中' : '同意申請'}
                   </button>
                 </div>
@@ -243,6 +348,16 @@ export default function AdminKOCPending() {
           <table className="w-full text-left border-collapse whitespace-nowrap">
             <thead>
               <tr className="bg-mist border-b border-edge">
+                <th className="pl-6 py-4 w-10">
+                  <input
+                    type="checkbox"
+                    aria-label="全選"
+                    checked={allSelected}
+                    disabled={pendingList.length === 0 || batchRunning}
+                    onChange={toggleSelectAll}
+                    className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed"
+                  />
+                </th>
                 <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">申請人</th>
                 <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">社群帳號</th>
                 <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">申請時間</th>
@@ -250,10 +365,10 @@ export default function AdminKOCPending() {
               </tr>
             </thead>
             <tbody className="divide-y divide-edge">
-              {loading && <tr><td colSpan={4}><div className="py-20 text-center text-muted font-bold">載入中...</div></td></tr>}
+              {loading && <tr><td colSpan={5}><div className="py-20 text-center text-muted font-bold">載入中...</div></td></tr>}
               {!loading && error && (
                 <tr>
-                  <td colSpan={4}>
+                  <td colSpan={5}>
                     <div className="py-20 text-center text-brand font-bold flex flex-col items-center gap-3">
                       <p>{error}</p>
                       <button type="button" onClick={fetchPendingList} className="rounded-full bg-brand px-6 py-2.5 text-sm font-bold text-white transition-colors hover:bg-brand-dark">
@@ -265,7 +380,7 @@ export default function AdminKOCPending() {
               )}
               {!loading && !error && pendingList.length === 0 && (
                 <tr>
-                  <td colSpan={4}>
+                  <td colSpan={5}>
                     <div className="py-20 text-center text-muted font-bold flex flex-col items-center gap-3">
                       <Clock size={32} className="text-edge" />
                       <span>目前沒有待審核的 KOC 申請</span>
@@ -276,7 +391,17 @@ export default function AdminKOCPending() {
               {!loading && !error && pendingList.map((koc) => {
                 const isActioning = actioningId === koc.koc_id;
                 return (
-                  <tr key={koc.koc_id} className="hover:bg-cream/50 transition-colors group">
+                  <tr key={koc.koc_id} className={`hover:bg-cream/50 transition-colors group ${selectedIds.has(koc.koc_id) ? 'bg-brand-soft/40' : ''}`}>
+                    <td className="pl-6 py-4 w-10">
+                      <input
+                        type="checkbox"
+                        aria-label={`選取 ${koc.name || koc.koc_id}`}
+                        checked={selectedIds.has(koc.koc_id)}
+                        disabled={batchRunning}
+                        onChange={() => toggleSelected(koc.koc_id)}
+                        className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed"
+                      />
+                    </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
                         <div className="w-10 h-10 rounded-full bg-mist text-ink border border-edge flex items-center justify-center font-display font-black text-lg">
@@ -319,10 +444,10 @@ export default function AdminKOCPending() {
                     </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center justify-center gap-2">
-                        <button type="button" onClick={() => handleApprove(koc)} disabled={isActioning} className="inline-flex items-center gap-1 bg-brand text-white px-4 py-2.5 rounded-xl text-xs font-bold hover:bg-brand-dark transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
+                        <button type="button" onClick={() => handleApprove(koc)} disabled={isActioning || batchRunning} className="inline-flex items-center gap-1 bg-brand text-white px-4 py-2.5 rounded-xl text-xs font-bold hover:bg-brand-dark transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
                           <Check size={14} /> {isActioning ? '處理中' : '同意'}
                         </button>
-                        <button type="button" onClick={() => openRejectModal(koc)} disabled={isActioning} className="inline-flex items-center gap-1 bg-white border border-edge text-muted px-4 py-2.5 rounded-xl text-xs font-bold hover:border-brand hover:text-brand transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
+                        <button type="button" onClick={() => openRejectModal(koc)} disabled={isActioning || batchRunning} className="inline-flex items-center gap-1 bg-white border border-edge text-muted px-4 py-2.5 rounded-xl text-xs font-bold hover:border-brand hover:text-brand transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
                           <X size={14} /> 拒絕
                         </button>
                       </div>

@@ -67,6 +67,9 @@ export default function AdminApplications() {
   const [error, setError] = useState('')
   const [reviewingId, setReviewingId] = useState(null)
   const [historyRowId, setHistoryRowId] = useState(null)
+  // 批次通過：打勾選取的待審核申請，以及處理進度（{ done, total }）
+  const [selectedIds, setSelectedIds] = useState(() => new Set())
+  const [batchProgress, setBatchProgress] = useState(null)
 
   useEffect(() => {
     let cancelled = false
@@ -105,6 +108,7 @@ export default function AdminApplications() {
       setError('')
       const response = await getAdminApplicationList(adminId, vendorId, campaignId, statusFilter)
       setApplications((response.data.applications || []).map(mapApplication))
+      setSelectedIds(new Set())
     } catch (err) {
       setApplications([])
       setError(getErrorMessage(err, 'KOC 接案申請載入失敗'))
@@ -174,10 +178,66 @@ export default function AdminApplications() {
     }
   }
 
-  const pendingCount = useMemo(
-    () => applications.filter(item => item.status === 'pending').length,
+  const pendingApplications = useMemo(
+    () => applications.filter(item => item.status === 'pending'),
     [applications]
   )
+  const pendingCount = pendingApplications.length
+  const allPendingSelected = pendingCount > 0 && pendingApplications.every(item => selectedIds.has(item.applicationId))
+  const batchRunning = batchProgress !== null
+
+  const toggleSelected = applicationId => {
+    setSelectedIds(previous => {
+      const next = new Set(previous)
+      if (next.has(applicationId)) next.delete(applicationId)
+      else next.add(applicationId)
+      return next
+    })
+  }
+
+  const toggleSelectAll = () => {
+    setSelectedIds(allPendingSelected ? new Set() : new Set(pendingApplications.map(item => item.applicationId)))
+  }
+
+  // 一筆一筆呼叫原本的「通過」，每筆都照單筆審核的規則檢查（例如招募上限）；
+  // 有幾筆失敗不影響其他筆，最後列出失敗的原因
+  const handleBatchApprove = async targets => {
+    if (!targets.length) return
+    const confirmed = await confirm({
+      title: `確定要通過 ${targets.length} 筆 KOC 接案申請嗎？`,
+      description: '通過後系統會為每一筆建立任務並產生已啟用的優惠碼。',
+      confirmText: `通過 ${targets.length} 筆申請`,
+    })
+    if (!confirmed) return
+
+    const failures = []
+    setBatchProgress({ done: 0, total: targets.length })
+    for (const [index, application] of targets.entries()) {
+      try {
+        const response = await reviewAdminApplication({
+          Admin_id: adminId,
+          vendor_id: vendorId,
+          application_id: application.applicationId,
+          status: 'approved',
+        })
+        if (response.data?.success === false) throw new Error(response.data.err || '審核失敗')
+      } catch (err) {
+        failures.push(`${application.name}（${application.campaignName || '活動'}）：${getErrorMessage(err, '審核失敗')}`)
+      }
+      setBatchProgress({ done: index + 1, total: targets.length })
+    }
+    setBatchProgress(null)
+
+    const succeeded = targets.length - failures.length
+    if (failures.length) {
+      toast.error(`已通過 ${succeeded} 筆，${failures.length} 筆失敗：${failures.join('；')}`)
+    } else {
+      toast.success(`已通過 ${succeeded} 筆申請，已建立任務與已啟用優惠碼`)
+    }
+    await loadApplications()
+  }
+
+  const selectedApplications = pendingApplications.filter(item => selectedIds.has(item.applicationId))
 
   return (
     <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-300 p-4 sm:p-0">
@@ -256,10 +316,48 @@ export default function AdminApplications() {
             </div>
           </div>
 
+          {pendingCount > 0 && (
+            <div className="flex flex-col gap-2 border-b border-edge px-4 sm:px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <span className="text-xs font-bold text-muted">
+                {batchRunning
+                  ? `處理中 ${batchProgress.done} / ${batchProgress.total}...`
+                  : `已選 ${selectedApplications.length} 筆（待審核共 ${pendingCount} 筆）`}
+              </span>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={batchRunning || selectedApplications.length === 0}
+                  onClick={() => handleBatchApprove(selectedApplications)}
+                  className="px-3.5 py-1.5 rounded-full border border-brand bg-white text-brand text-xs font-bold hover:bg-brand-soft disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                >
+                  通過所選（{selectedApplications.length}）
+                </button>
+                <button
+                  type="button"
+                  disabled={batchRunning}
+                  onClick={() => handleBatchApprove(pendingApplications)}
+                  className="px-3.5 py-1.5 rounded-full bg-brand text-white text-xs font-bold hover:bg-brand-dark disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                >
+                  全部通過（{pendingCount}）
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse min-w-[860px]">
               <thead>
                 <tr className="border-b border-edge">
+                  <th className="p-4 sm:p-5 w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="全選待審核申請"
+                      checked={allPendingSelected}
+                      disabled={pendingCount === 0 || batchRunning}
+                      onChange={toggleSelectAll}
+                      className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed"
+                    />
+                  </th>
                   {['KOC', '申請活動', '狀態', '歷史違規', '平均接案銷售額', '審核'].map(h => (
                     <th key={h} className="p-4 sm:p-5 text-xs font-bold text-muted tracking-widest whitespace-nowrap">
                       {h}
@@ -270,25 +368,37 @@ export default function AdminApplications() {
               <tbody className="divide-y divide-edge">
                 {loading ? (
                   <tr>
-                    <td colSpan={6} className="py-16 text-center text-sm font-bold text-muted">
+                    <td colSpan={7} className="py-16 text-center text-sm font-bold text-muted">
                       <Loader2 size={18} className="inline animate-spin mr-2" />
                       申請載入中...
                     </td>
                   </tr>
                 ) : error ? (
                   <tr>
-                    <td colSpan={6} className="py-16 text-center text-sm font-bold text-red-600">{error}</td>
+                    <td colSpan={7} className="py-16 text-center text-sm font-bold text-red-600">{error}</td>
                   </tr>
                 ) : applications.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-16 text-center text-sm font-bold text-muted">
+                    <td colSpan={7} className="py-16 text-center text-sm font-bold text-muted">
                       {statusFilter === 'pending' ? '目前沒有待審核的申請' : '沒有符合條件的申請'}
                     </td>
                   </tr>
                 ) : (
                   applications.map(koc => (
                     <React.Fragment key={koc.id}>
-                      <tr className="hover:bg-mist transition-colors">
+                      <tr className={cn('hover:bg-mist transition-colors', selectedIds.has(koc.applicationId) && 'bg-brand-soft/40')}>
+                        <td className="p-4 sm:p-5 w-10">
+                          {koc.status === 'pending' && (
+                            <input
+                              type="checkbox"
+                              aria-label={`選取 ${koc.name}`}
+                              checked={selectedIds.has(koc.applicationId)}
+                              disabled={batchRunning}
+                              onChange={() => toggleSelected(koc.applicationId)}
+                              className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed"
+                            />
+                          )}
+                        </td>
                         <td className="p-4 sm:p-5">
                           <div className="text-sm font-bold text-ink">{koc.name}</div>
                           <div className="text-[11px] font-bold text-muted">{koc.kocId}</div>
@@ -340,7 +450,7 @@ export default function AdminApplications() {
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                disabled={reviewingId === koc.applicationId}
+                                disabled={reviewingId === koc.applicationId || batchRunning}
                                 onClick={() => handleReview(koc, 'approved')}
                                 className="px-3 py-1.5 rounded-full bg-brand text-white text-xs font-bold hover:bg-brand-dark disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                               >
@@ -348,7 +458,7 @@ export default function AdminApplications() {
                               </button>
                               <button
                                 type="button"
-                                disabled={reviewingId === koc.applicationId}
+                                disabled={reviewingId === koc.applicationId || batchRunning}
                                 onClick={() => handleReview(koc, 'rejected')}
                                 className="px-3 py-1.5 rounded-full border border-edge bg-white text-muted text-xs font-bold hover:text-red-600 hover:border-red-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                               >
@@ -362,7 +472,7 @@ export default function AdminApplications() {
                       </tr>
                       {historyRowId === koc.id && (
                         <tr className="bg-mist">
-                          <td colSpan={6} className="p-3 sm:p-5">
+                          <td colSpan={7} className="p-3 sm:p-5">
                             <KocHistoryPanel koc={koc} vendorId={vendorId} />
                           </td>
                         </tr>
