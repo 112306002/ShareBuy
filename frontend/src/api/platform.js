@@ -431,9 +431,11 @@ export const sendAdminSupportMessage = (data) => {
 }
 
 // 標記已讀
-export const markAdminSupportRead = (roomId) => {
+// thread 有給就只標那個對話分頁
+export const markAdminSupportRead = (roomId, thread) => {
   return api.post('/platform/support/markRead', {
     room_id: roomId,
+    ...(thread ? { thread } : {}),
   })
 }
 

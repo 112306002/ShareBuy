@@ -5,8 +5,10 @@
 - 消費者：訂單
 - 廠商：任務、活動、訂單
 
-每個人還是只有一間客服聊天室，主題只是訊息上的標記；客服端看到主題分隔線，
-點開可以看那個任務／活動／訂單的資料（topic_context），不用一次載入這個人的全部資料。
+每個人還是只有一間客服聊天室，但畫面上依主題分成不同對話分頁（thread）：
+「一般問題」一個分頁，每張訂單、每個任務（廠商還有活動）各自一個分頁，客服回覆也會標在那個分頁。
+訂單／任務／活動結束後（is_topic_closed），那個分頁在消費者、KOC、廠商端就隱藏、不能再傳訊息；
+資料不刪，客服端仍可以查看（唯讀）。客服點分頁可以看那個任務／活動／訂單的資料（topic_context）。
 任何主題都會確認屬於聊天室的那個人，避免標記或查看別人的任務／訂單。
 """
 from django.db.models import Count, Q, Sum
@@ -99,8 +101,89 @@ def resolve_message_topic(participant_type, participant_id, data):
     obj = get_topic_object(participant_type, participant_id, topic_type, topic_id)
     if obj is None:
         raise SupportTopicError('找不到這個問題主題，請重新選擇')
+    if is_topic_closed(topic_type, obj):
+        raise SupportTopicError(f'這個{TOPIC_TYPE_LABELS[topic_type]}已經結束，對話已關閉；如有其他問題請在「一般問題」詢問')
     field = {'mission': 'kocmission', 'campaign': 'campaign', 'order': 'order'}[topic_type]
     return {'topic_type': topic_type, field: obj}
+
+
+# ── 對話分頁（thread）與結束判斷 ──
+
+GENERAL_THREAD = 'general'
+TOPIC_TYPE_LABELS = {'mission': '任務', 'campaign': '活動', 'order': '訂單'}
+TOPIC_FIELDS = {'mission': 'kocmission', 'campaign': 'campaign', 'order': 'order'}
+
+
+def thread_key(topic_type, topic_id):
+    return f'{topic_type}:{topic_id}' if topic_type and topic_id else GENERAL_THREAD
+
+
+def message_thread_key(message):
+    field = TOPIC_FIELDS.get(message.topic_type)
+    return thread_key(message.topic_type, getattr(message, f'{field}_id', None) if field else None)
+
+
+def is_topic_closed(topic_type, obj):
+    """
+    訂單／任務／活動結束了沒，結束後那個對話分頁就關閉（使用者端隱藏、不能再傳訊息）。
+    - 訂單：取消且沒有待退款；或已完成、過了退貨期、沒有處理中的退貨
+    - 任務：已結案（含 KOC 取消、逾期、平台終止）
+    - 活動：已結案或已停用
+    """
+    if obj is None:
+        return True
+    if topic_type == 'mission':
+        return obj.stage == 'completed'
+    if topic_type == 'campaign':
+        return campaign_status_label(obj) in ('已結案', '已停用')
+    if topic_type == 'order':
+        from api.views.constants import has_unresolved_return_request, is_return_window_open
+
+        if obj.order_status == 'cancelled':
+            return obj.payment_status != 'refund_pending'
+        if obj.order_status == 'completed':
+            return not is_return_window_open(obj) and not has_unresolved_return_request(obj)
+        return False
+    return False
+
+
+def message_topic_object(message):
+    field = TOPIC_FIELDS.get(message.topic_type)
+    return getattr(message, field) if field else None
+
+
+def build_threads(messages, participant_type, unread_role):
+    """
+    把聊天室的訊息依主題分成對話分頁。messages 要依時間排序、帶好主題物件（select_related）。
+    unread_role：哪一方發的未讀訊息要算進未讀數（使用者端看 admin，客服端看 vendor／user）。
+    回傳 (threads, closed_keys)；threads 是 [{key, topic, closed, unread_count, last_message, last_message_at}]，
+    「一般問題」永遠在第一個，其他依最後訊息時間新到舊。
+    """
+    by_key = {}
+    for message in messages:
+        key = message_thread_key(message)
+        thread = by_key.get(key)
+        if thread is None:
+            obj = message_topic_object(message) if key != GENERAL_THREAD else None
+            thread = by_key[key] = {
+                'key': key,
+                'topic': serialize_message_topic(message, participant_type) if obj else None,
+                'closed': is_topic_closed(message.topic_type, obj) if obj else False,
+                'unread_count': 0,
+                'last_message': '',
+                'last_message_at': None,
+            }
+        thread['last_message'] = message.content
+        thread['last_message_at'] = message.created_at
+        if message.sender_role == unread_role and not message.is_read:
+            thread['unread_count'] += 1
+    general = by_key.pop(GENERAL_THREAD, None) or {
+        'key': GENERAL_THREAD, 'topic': None, 'closed': False, 'unread_count': 0,
+        'last_message': '', 'last_message_at': None,
+    }
+    others = sorted(by_key.values(), key=lambda t: t['last_message_at'], reverse=True)
+    threads = [general, *others]
+    return threads, {t['key'] for t in threads if t['closed']}
 
 
 # ── 顯示名稱 ──
@@ -152,18 +235,28 @@ def serialize_message_topic(message, participant_type='user'):
 
 # ── 可以選的主題清單（送訊息時的下拉選單） ──
 
+def _open_orders(orders):
+    """還沒結束的訂單（最近 TOPIC_LIST_LIMIT 筆）；已取消且不用退款的先在查詢排除，其他逐筆判斷。"""
+    candidates = (
+        orders.exclude(Q(order_status='cancelled') & ~Q(payment_status='refund_pending'))
+        .order_by('-created_at')[:TOPIC_LIST_LIMIT * 2]
+    )
+    return [o for o in candidates if not is_topic_closed('order', o)][:TOPIC_LIST_LIMIT]
+
+
 def list_user_topics(user_id):
     from api.views.platform import MISSION_STAGE_LABELS
 
     missions = [
         {'type': 'mission', 'id': str(m.kocmission_id), 'label': mission_label(m),
          'sub': MISSION_STAGE_LABELS.get(m.stage, m.stage)}
-        for m in _user_missions(user_id).select_related('application__campaign').order_by('-kocmission_id')[:TOPIC_LIST_LIMIT]
+        for m in _user_missions(user_id).exclude(stage='completed')
+        .select_related('application__campaign').order_by('-kocmission_id')[:TOPIC_LIST_LIMIT]
     ]
     orders = [
         {'type': 'order', 'id': str(o.order_id), 'label': order_label(o),
          'sub': o.created_at.strftime('%Y/%m/%d') if o.created_at else ''}
-        for o in Order.objects.filter(user_id=user_id).order_by('-created_at')[:TOPIC_LIST_LIMIT]
+        for o in _open_orders(Order.objects.filter(user_id=user_id))
     ]
     return {'missions': missions, 'orders': orders}
 
@@ -174,19 +267,20 @@ def list_vendor_topics(vendor_id):
     campaigns = [
         {'type': 'campaign', 'id': str(c.campaign_id), 'label': campaign_label(c),
          'sub': c.start_date.strftime('%Y/%m/%d') if c.start_date else ''}
-        for c in Campaigns.objects.filter(vendor_id=vendor_id).order_by('-start_date')[:TOPIC_LIST_LIMIT]
-    ]
+        for c in Campaigns.objects.filter(vendor_id=vendor_id).order_by('-start_date')[:TOPIC_LIST_LIMIT * 2]
+        if not is_topic_closed('campaign', c)
+    ][:TOPIC_LIST_LIMIT]
     missions = [
         {'type': 'mission', 'id': str(m.kocmission_id), 'label': mission_label(m, with_koc=True),
          'sub': MISSION_STAGE_LABELS.get(m.stage, m.stage)}
-        for m in _vendor_missions(vendor_id)
+        for m in _vendor_missions(vendor_id).exclude(stage='completed')
         .select_related('application__campaign', 'koc__user', 'application__koc__user')
         .order_by('-kocmission_id')[:TOPIC_LIST_LIMIT]
     ]
     orders = [
         {'type': 'order', 'id': str(o.order_id), 'label': order_label(o),
          'sub': o.created_at.strftime('%Y/%m/%d') if o.created_at else ''}
-        for o in _vendor_orders(vendor_id).order_by('-created_at')[:TOPIC_LIST_LIMIT]
+        for o in _open_orders(_vendor_orders(vendor_id))
     ]
     return {'campaigns': campaigns, 'missions': missions, 'orders': orders}
 
