@@ -4,8 +4,13 @@
 
 GET /vendor/report/summary?vendor_id=&start_date=&end_date=
     一次回傳銷售、訂單、結算三個報表（日期區間預設最近 30 天）
-GET /vendor/report/export?vendor_id=&type=&start_date=&end_date=[&shipping_status=]
-    匯出 CSV，type：sales_daily / sales_products / orders / settlement
+GET /vendor/report/export?vendor_id=&type=&start_date=&end_date=[&...]
+    匯出 CSV，type：
+    - sales_daily / sales_products（可加 campaign_id）：成效分析頁的匯出
+    - product_performance（可加 campaign_id，日期可不帶 = 不限）：成效分析頁「商品成效明細」
+    - orders（可加 shipping_status 或 shipping_group=unshipped/shipped）：訂單管理頁的匯出
+    - settlement（可加 status_group=unpaid/paid/refunded）：金流管理頁的匯出
+    原本獨立的「報表」頁已拿掉，匯出功能分散回各自的頁面。
 
 日期依據：
 - 銷售、訂單：訂單建立時間（Order.created_at，台灣時間）。退款也歸在原訂單的日期，
@@ -25,6 +30,7 @@ from collections import OrderedDict, defaultdict
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import status
@@ -35,6 +41,7 @@ from rest_framework.response import Response
 from api.models import (
     Address,
     CampaignProduct,
+    Campaigns,
     Earnings,
     Order,
     OrderItem,
@@ -113,8 +120,24 @@ BATCH_STATUS_LABELS = {
 EXPORT_TYPES = {
     "sales_daily": "銷售日報",
     "sales_products": "商品銷售",
+    "product_performance": "商品成效",
     "orders": "訂單明細",
     "settlement": "結算明細",
+}
+
+# 訂單匯出的出貨分類（訂單管理頁「匯出 CSV」的選項）
+# - unshipped：還要出貨的訂單（待出貨＋備貨中），只含已付款、沒被取消的，可直接當出貨清單
+# - shipped：已經寄出的訂單（已出貨＋已送達）
+SHIPPING_GROUPS = {
+    "unshipped": ("unshipped", "preparing"),
+    "shipped": ("shipped", "delivered"),
+}
+
+# 結算匯出的狀態分類（金流管理頁「匯出 CSV」的選項）
+SETTLEMENT_STATUS_GROUPS = {
+    "unpaid": lambda status_value: status_value not in ("paid", "refunded", "cancelled"),
+    "paid": lambda status_value: status_value == "paid",
+    "refunded": lambda status_value: status_value in ("refunded", "cancelled"),
 }
 
 
@@ -208,6 +231,7 @@ def _vendor_items_in_range(vendor_id, start_dt, end_dt, shipping_status=None, pr
     """
     這個廠商在日期區間內下單的品項（只有自家商品），已排除付款失敗的訂單。
     start_dt / end_dt 可以是 None（不限）；product_ids 可限定商品（例如某個活動綁定的商品）。
+    shipping_status 可以是單一狀態字串，或多個狀態的 list/tuple。
     回傳 (items, orders_by_id)，orders_by_id 依下單時間由新到舊排序。
     """
     items_qs = (
@@ -222,7 +246,10 @@ def _vendor_items_in_range(vendor_id, start_dt, end_dt, shipping_status=None, pr
     if end_dt:
         items_qs = items_qs.filter(order__created_at__lt=end_dt)
     if shipping_status:
-        items_qs = items_qs.filter(order__shipping_status=shipping_status)
+        if isinstance(shipping_status, str):
+            items_qs = items_qs.filter(order__shipping_status=shipping_status)
+        else:
+            items_qs = items_qs.filter(order__shipping_status__in=list(shipping_status))
     if product_ids is not None:
         items_qs = items_qs.filter(product_id__in=list(product_ids))
 
@@ -818,8 +845,43 @@ def _csv_response(filename, header, rows):
     return response
 
 
+class ExportParamError(ValueError):
+    """匯出參數不合法，vendor_report_export 會轉成 400。"""
+
+
+def _vendor_campaign_id(vendor, request):
+    """讀 campaign_id 並確認是這個廠商的活動；沒帶回傳 None，格式錯或不是自己的活動回傳 400。"""
+    campaign_id = (request.GET.get("campaign_id") or "").strip()
+    if not campaign_id:
+        return None
+    try:
+        exists = Campaigns.objects.filter(campaign_id=campaign_id, vendor_id=vendor.vendor_id).exists()
+    except (ValueError, DjangoValidationError):
+        exists = False
+    if not exists:
+        raise ExportParamError("找不到這個活動")
+    return campaign_id
+
+
+def _campaign_product_ids(vendor, request):
+    """
+    成效分析頁有選活動時，只匯出該活動綁定的商品（跟頁面上的篩選一致）。
+    沒帶 campaign_id 回傳 None（不限商品）；活動不是這個廠商的回傳 400。
+    """
+    campaign_id = _vendor_campaign_id(vendor, request)
+    if not campaign_id:
+        return None
+    return set(
+        CampaignProduct.objects
+        .filter(campaign_id=campaign_id)
+        .values_list("product_id", flat=True)
+    )
+
+
 def _export_sales_daily(vendor, start_day, end_day, start_dt, end_dt, request):
-    items, orders_by_id = _vendor_items_in_range(vendor.vendor_id, start_dt, end_dt)
+    items, orders_by_id = _vendor_items_in_range(
+        vendor.vendor_id, start_dt, end_dt, product_ids=_campaign_product_ids(vendor, request)
+    )
     report = build_sales_report(vendor.vendor_id, start_day, end_day, items, orders_by_id)
     header = ["日期", "訂單數", "銷售件數", "銷售額", "退款金額", "淨銷售額"]
     rows = [
@@ -832,7 +894,9 @@ def _export_sales_daily(vendor, start_day, end_day, start_dt, end_dt, request):
 
 
 def _export_sales_products(vendor, start_day, end_day, start_dt, end_dt, request):
-    items, orders_by_id = _vendor_items_in_range(vendor.vendor_id, start_dt, end_dt)
+    items, orders_by_id = _vendor_items_in_range(
+        vendor.vendor_id, start_dt, end_dt, product_ids=_campaign_product_ids(vendor, request)
+    )
     report = build_sales_report(vendor.vendor_id, start_day, end_day, items, orders_by_id)
     header = ["商品編號", "商品名稱", "類型", "訂單數", "銷售件數", "銷售額", "退款金額", "淨銷售額"]
     rows = [
@@ -842,6 +906,32 @@ def _export_sales_products(vendor, start_day, end_day, start_dt, end_dt, request
         ]
         for row in report["products"]
     ]
+    return header, rows
+
+
+def _export_product_performance(vendor, start_day, end_day, start_dt, end_dt, request):
+    """成效分析頁「商品成效明細」：數字跟頁面一樣用 build_product_performance 算。KOC 分潤不給廠商看。"""
+    campaign_id = _vendor_campaign_id(vendor, request)
+
+    header = [
+        "商品編號", "商品名稱", "類型", "銷售件數", "訂單數",
+        "銷售額", "退款金額", "淨銷售額", "優惠碼訂單", "優惠碼占比(%)",
+    ]
+    rows = []
+    for row in build_product_performance(vendor.vendor_id, start_dt, end_dt, campaign_id=campaign_id):
+        total_orders = row["total_orders"]
+        rows.append([
+            row["product_id"],
+            row["product_name"],
+            "組合" if row["is_bundle"] else "一般",
+            row["quantity_sold"],
+            total_orders,
+            row["gross_sales"],
+            row["refund_amount"],
+            row["total_sales"],
+            row["coupon_orders"],
+            round(row["coupon_orders"] / total_orders * 100, 1) if total_orders else 0,
+        ])
     return header, rows
 
 
@@ -858,11 +948,28 @@ def _shipping_method_text(shipment):
 
 
 def _export_orders(vendor, start_day, end_day, start_dt, end_dt, request):
+    shipping_group = (request.GET.get("shipping_group") or "").strip()
     shipping_status = (request.GET.get("shipping_status") or "").strip()
-    if shipping_status == "all" or shipping_status not in SHIPPING_STATUS_LABELS:
+
+    if shipping_group and shipping_group != "all":
+        if shipping_group not in SHIPPING_GROUPS:
+            raise ExportParamError(f"shipping_group 必須是 {'、'.join(SHIPPING_GROUPS)} 其中之一")
+        shipping_status = SHIPPING_GROUPS[shipping_group]
+    elif shipping_status == "all" or shipping_status not in SHIPPING_STATUS_LABELS:
         shipping_status = None
 
     items, orders_by_id = _vendor_items_in_range(vendor.vendor_id, start_dt, end_dt, shipping_status)
+
+    if shipping_group == "unshipped":
+        # 出貨清單只要真的該寄的：已付款、沒被取消（未付款或已取消的訂單停在待出貨不用處理）
+        items = [
+            item for item in items
+            if _counts_as_sale(item.order) and item.order.payment_status != "refunded"
+        ]
+        orders_by_id = OrderedDict(
+            (order_id, order) for order_id, order in orders_by_id.items()
+            if any(item.order_id == order_id for item in items)
+        )
     order_ids = list(orders_by_id)
 
     shipments = {
@@ -946,6 +1053,11 @@ def _export_orders(vendor, start_day, end_day, start_dt, end_dt, request):
 
 
 def _export_settlement(vendor, start_day, end_day, start_dt, end_dt, request):
+    status_group = (request.GET.get("status_group") or "").strip()
+    if status_group and status_group != "all" and status_group not in SETTLEMENT_STATUS_GROUPS:
+        raise ExportParamError(f"status_group 必須是 {'、'.join(SETTLEMENT_STATUS_GROUPS)} 其中之一")
+    keep = SETTLEMENT_STATUS_GROUPS.get(status_group, lambda status_value: True)
+
     header = [
         "訂單編號", "訂單完成時間", "貨款建立時間", "貨款金額", "調整金額", "應撥金額",
         "可結算時間", "狀態", "月結月份", "月結單編號", "撥款時間", "交易編號",
@@ -966,6 +1078,7 @@ def _export_settlement(vendor, start_day, end_day, start_dt, end_dt, request):
             row["transaction_reference"],
         ]
         for row in _settlement_rows(vendor.vendor_id, start_dt, end_dt)
+        if keep(row["status"])
     ]
     return header, rows
 
@@ -973,6 +1086,7 @@ def _export_settlement(vendor, start_day, end_day, start_dt, end_dt, request):
 EXPORTERS = {
     "sales_daily": _export_sales_daily,
     "sales_products": _export_sales_products,
+    "product_performance": _export_product_performance,
     "orders": _export_orders,
     "settlement": _export_settlement,
 }
@@ -993,15 +1107,37 @@ def vendor_report_export(request):
         }, status=status.HTTP_400_BAD_REQUEST)
 
     try:
-        start_day, end_day, start_dt, end_dt = parse_report_date_range(
-            request.GET.get("start_date"),
-            request.GET.get("end_date"),
-        )
+        if export_type == "product_performance":
+            # 跟成效分析頁一樣：日期沒帶就是不限（全部期間），也不受 366 天限制
+            start_dt, end_dt = parse_optional_date_range(
+                request.GET.get("start_date"),
+                request.GET.get("end_date"),
+            )
+            start_day = _local_date(start_dt) if start_dt else None
+            end_day = (_local_date(end_dt) - timedelta(days=1)) if end_dt else None
+        else:
+            start_day, end_day, start_dt, end_dt = parse_report_date_range(
+                request.GET.get("start_date"),
+                request.GET.get("end_date"),
+            )
     except ValueError as exc:
         return Response({"success": False, "err": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
-    header, rows = EXPORTERS[export_type](vendor, start_day, end_day, start_dt, end_dt, request)
+    try:
+        header, rows = EXPORTERS[export_type](vendor, start_day, end_day, start_dt, end_dt, request)
+    except ExportParamError as exc:
+        return Response({"success": False, "err": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
     # 檔名只用英數字，避免 Content-Disposition 的中文檔名在部分瀏覽器變亂碼
-    filename = f"{export_type}_{vendor.vendor_id}_{start_day:%Y%m%d}-{end_day:%Y%m%d}.csv"
+    suffix_parts = [
+        (request.GET.get("shipping_group") or request.GET.get("status_group") or "").strip(),
+    ]
+    suffix = "".join(f"_{part}" for part in suffix_parts if part and part != "all" and part.isalnum())
+    range_text = (
+        f"{start_day:%Y%m%d}-{end_day:%Y%m%d}" if start_day and end_day
+        else f"{start_day:%Y%m%d}-" if start_day
+        else f"-{end_day:%Y%m%d}" if end_day
+        else "all"
+    )
+    filename = f"{export_type}{suffix}_{vendor.vendor_id}_{range_text}.csv"
     return _csv_response(filename, header, rows)

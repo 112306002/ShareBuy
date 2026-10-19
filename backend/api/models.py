@@ -2984,3 +2984,40 @@ class VendorApiKey(models.Model):
 
     def __str__(self):
         return f"{self.vendor_id} {self.prefix}…"
+
+
+class CouponDisableRequest(models.Model):
+    """
+    廠商申請停用 KOC 優惠碼。廠商不能直接停用（等於單方面終止跟 KOC 的合作），
+    要填停用理由送平台審核；審核員核准後優惠碼才會改成 disabled，退回則維持啟用。
+    同一張優惠碼同時間只能有一筆 pending 申請（view 層檢查）。
+    """
+    STATUS_CHOICES = [
+        ('pending', '待審核'),
+        ('approved', '已核准'),
+        ('rejected', '已退回'),
+    ]
+
+    request_id = models.AutoField(primary_key=True)
+    coupon = models.ForeignKey(
+        CouponNew, on_delete=models.CASCADE, related_name='disable_requests', db_column='coupon_id'
+    )
+    vendor = models.ForeignKey(
+        Vendor, on_delete=models.CASCADE, related_name='coupon_disable_requests', db_column='vendor_id'
+    )
+    reason = models.TextField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', db_index=True)
+    review_note = models.TextField(blank=True, default='')
+    reviewed_by = models.ForeignKey(
+        Admins, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='coupon_disable_reviews', db_column='reviewed_by'
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'Coupon_Disable_Request'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"CouponDisableRequest {self.request_id} ({self.status}) coupon={self.coupon_id}"

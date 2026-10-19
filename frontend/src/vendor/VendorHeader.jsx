@@ -16,6 +16,7 @@ const NOTIFICATION_PATH_MAP = {
   vendor_return: '/vendor/orders',
   vendor_finance: '/vendor/finance',
   vendor_order: '/vendor/orders',
+  vendor_koc: '/vendor/koc',
 };
 
 // 聊天訊息通知：直接打開統一聊天室裡對應的對話
@@ -125,7 +126,6 @@ export default function VendorHeader() {
     { label: '審核管理', path: '/vendor/review' },
     { label: 'KOC管理', path: '/vendor/koc' },
     { label: '成效分析', path: '/vendor/analytics' },
-    { label: '報表', path: '/vendor/reports' },
     { label: '金流管理', path: '/vendor/finance' }
   ];
 

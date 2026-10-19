@@ -51,6 +51,7 @@ from api.models import (
     ReturnRequest,
     Submissions,
     PayoutSignature,
+    CouponDisableRequest,
 )
 
 from api.serializers import KOCApproveSerializer, KOCRejectSerializer
@@ -3296,6 +3297,12 @@ def admin_review_dashboard(request):
         .select_related('koc__user', 'application__campaign')
         .order_by('submission_deadline_at')
     )
+    # 廠商申請停用 KOC 優惠碼，等平台審核（見 admin_coupon_disable_list）
+    pending_coupon_disables = (
+        CouponDisableRequest.objects.filter(status='pending')
+        .select_related('vendor', 'coupon__kocmission__koc__user')
+        .order_by('created_at')
+    )
     preview = REVIEW_DASHBOARD_PREVIEW
     return Response({
         'success': True,
@@ -3305,6 +3312,7 @@ def admin_review_dashboard(request):
             'pending_kocs': pending_kocs.count(),
             'pending_applications': pending_applications.count(),
             'overdue_missions': overdue_missions.count(),
+            'pending_coupon_disables': pending_coupon_disables.count(),
         },
         'pending_vendors': [
             {
@@ -3354,6 +3362,19 @@ def admin_review_dashboard(request):
                 'deadline': mission.submission_deadline_at,
             }
             for mission in overdue_missions[:preview]
+        ],
+        'pending_coupon_disables': [
+            {
+                'request_id': req.request_id,
+                'promotion_code': req.coupon.promotion_code,
+                'vendor_name': req.vendor.company_name if req.vendor else '',
+                'koc_name': (
+                    (req.coupon.kocmission.koc.user.display_name or req.coupon.kocmission.koc.user.name)
+                    if req.coupon.kocmission.koc and req.coupon.kocmission.koc.user else ''
+                ),
+                'since': req.created_at,
+            }
+            for req in pending_coupon_disables[:preview]
         ],
     }, status=status.HTTP_200_OK)
 
@@ -3899,6 +3920,228 @@ def admin_coupon_usage(request):
         "coupons": data,
 
     }, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# 廠商停用 KOC 優惠碼申請（平台審核）
+# 廠商不能直接停用優惠碼（等於單方面終止跟 KOC 的合作），要填理由送審：
+# - 廠商：vendor.py 的 vendor_coupon_disable_request 送出申請
+# - 平台：admin_coupon_disable_list 看申請、admin_coupon_disable_review 核准（優惠碼改 disabled）或退回
+# 下面兩個 helper vendor.py 也會用（優惠碼列表附上最新一筆申請狀態）。
+# ==============================================================================
+
+COUPON_DISABLE_REASON_MIN = 10
+COUPON_DISABLE_REASON_MAX = 500
+COUPON_DISABLE_NOTE_MAX = 500
+
+COUPON_DISABLE_STATUS_LABELS = dict(CouponDisableRequest.STATUS_CHOICES)
+
+
+def _coupon_disable_koc_name(mission):
+    koc = mission.koc if mission else None
+    if not koc or not koc.user:
+        return ''
+    return koc.user.display_name or koc.user.name or ''
+
+
+def serialize_coupon_disable_request(req):
+    """廠商端與平台端共用的格式；廠商端用不到的欄位多給也無妨（都是自己的資料）。"""
+    if not req:
+        return None
+    return {
+        'request_id': req.request_id,
+        'status': req.status,
+        'status_label': COUPON_DISABLE_STATUS_LABELS.get(req.status, req.status),
+        'reason': req.reason,
+        'review_note': req.review_note or '',
+        'created_at': req.created_at,
+        'reviewed_at': req.reviewed_at,
+    }
+
+
+def latest_coupon_disable_requests(coupon_ids):
+    """{coupon_id: 最新一筆停用申請}，給廠商優惠碼列表用（一次查完，不在迴圈裡查）。"""
+    latest = {}
+    for req in (
+        CouponDisableRequest.objects
+        .filter(coupon_id__in=list(coupon_ids))
+        .order_by('coupon_id', '-created_at', '-request_id')
+    ):
+        latest.setdefault(req.coupon_id, req)
+    return latest
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def admin_coupon_disable_list(request):
+    _, err = require_admin_role(request, REVIEW_ADMIN_ROLES, source='query')
+    if err:
+        return err
+
+    status_filter = (request.query_params.get('status') or 'pending').strip()
+
+    qs = (
+        CouponDisableRequest.objects
+        .select_related(
+            'vendor',
+            'reviewed_by',
+            'coupon__kocmission__koc__user',
+            'coupon__kocmission__application__campaign',
+        )
+        .order_by('created_at' if status_filter == 'pending' else '-created_at')
+    )
+    if status_filter != 'all':
+        if status_filter not in COUPON_DISABLE_STATUS_LABELS:
+            return Response({
+                'success': False,
+                'err': 'status 必須是 pending、approved、rejected 或 all',
+            }, status=status.HTTP_400_BAD_REQUEST)
+        qs = qs.filter(status=status_filter)
+
+    rows = []
+    for req in qs[:200]:
+        coupon = req.coupon
+        mission = coupon.kocmission
+        campaign = mission.application.campaign if mission and mission.application else None
+        row = serialize_coupon_disable_request(req)
+        row.update({
+            'coupon_id': coupon.coupon_id,
+            'promotion_code': coupon.promotion_code,
+            'coupon_status': coupon.status,
+            'usage_count': coupon.usage_count,
+            'vendor_id': req.vendor_id,
+            'vendor_name': req.vendor.company_name if req.vendor else '',
+            'koc_id': mission.koc_id if mission else '',
+            'koc_name': _coupon_disable_koc_name(mission),
+            'kocmission_id': mission.kocmission_id if mission else None,
+            'mission_stage': mission.stage if mission else '',
+            'campaign_id': str(campaign.campaign_id) if campaign else '',
+            'campaign_name': campaign.name if campaign else '',
+            'campaign_end_date': campaign.end_date if campaign else None,
+            'reviewed_by': req.reviewed_by.name if req.reviewed_by else '',
+        })
+        rows.append(row)
+
+    return Response({
+        'success': True,
+        'err': '',
+        'pending_count': CouponDisableRequest.objects.filter(status='pending').count(),
+        'requests': rows,
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_coupon_disable_review(request):
+    admin_obj, err = require_admin_role(request, REVIEW_ADMIN_ROLES, source='data')
+    if err:
+        return err
+
+    request_id = request.data.get('request_id')
+    action = (request.data.get('action') or '').strip()
+    review_note = (request.data.get('review_note') or '').strip()
+
+    if not request_id:
+        return Response({'success': False, 'err': 'request_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+    if action not in ('approve', 'reject'):
+        return Response({'success': False, 'err': 'action 必須是 approve 或 reject'}, status=status.HTTP_400_BAD_REQUEST)
+    if action == 'reject' and not review_note:
+        return Response({'success': False, 'err': '退回申請時請填寫退回理由，會通知廠商'}, status=status.HTTP_400_BAD_REQUEST)
+    if len(review_note) > COUPON_DISABLE_NOTE_MAX:
+        return Response({
+            'success': False,
+            'err': f'審核備註最多 {COUPON_DISABLE_NOTE_MAX} 個字',
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    with transaction.atomic():
+        req = (
+            CouponDisableRequest.objects
+            .select_for_update()
+            .select_related(
+                'vendor',
+                'coupon__kocmission__koc__user',
+                'coupon__kocmission__application__campaign',
+            )
+            .filter(request_id=request_id)
+            .first()
+        )
+        if not req:
+            return Response({'success': False, 'err': '找不到這筆停用申請'}, status=status.HTTP_404_NOT_FOUND)
+        if req.status != 'pending':
+            return Response({
+                'success': False,
+                'err': f'這筆申請{COUPON_DISABLE_STATUS_LABELS.get(req.status, req.status)}，不能重複審核',
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        coupon = CouponNew.objects.select_for_update().get(coupon_id=req.coupon_id)
+        mission = coupon.kocmission
+        campaign = mission.application.campaign
+
+        coupon_changed = False
+        if action == 'approve' and coupon.status == 'active':
+            coupon.status = 'disabled'
+            coupon.save(update_fields=['status'])
+            coupon_changed = True
+
+        req.status = 'approved' if action == 'approve' else 'rejected'
+        req.review_note = review_note
+        req.reviewed_by = admin_obj
+        req.reviewed_at = timezone.now()
+        req.save(update_fields=['status', 'review_note', 'reviewed_by', 'reviewed_at'])
+
+        AdminAuditLogs.objects.create(
+            admin_id=admin_obj,
+            action_type='approve_coupon_disable' if action == 'approve' else 'reject_coupon_disable',
+            tasks_id=str(mission.kocmission_id),
+            koc=mission.koc,
+            vendor=req.vendor,
+            action_reason=(
+                f'優惠碼 {coupon.promotion_code}｜廠商理由：{req.reason}'
+                + (f'｜審核備註：{review_note}' if review_note else '')
+            ),
+        )
+
+    # 通知放在交易外：寫通知失敗不影響審核結果
+    if action == 'approve':
+        create_notification(
+            vendor=req.vendor,
+            category='koc',
+            title='優惠碼停用申請已核准',
+            body=(
+                f'活動「{campaign.name}」的優惠碼 {coupon.promotion_code} 已停用。'
+                + (f'平台備註：{review_note}' if review_note else '')
+            ),
+            reference_type='vendor_koc',
+            reference_id=str(coupon.coupon_id),
+        )
+        if coupon_changed and mission.koc and mission.koc.user:
+            create_notification(
+                user=mission.koc.user,
+                category='koc',
+                title='優惠碼已停用',
+                body=f'案件「{campaign.name}」的優惠碼 {coupon.promotion_code} 已由平台停用，之後的訂單無法再使用這組優惠碼。',
+                reference_type='koc_home',
+                reference_id=str(mission.kocmission_id),
+            )
+    else:
+        create_notification(
+            vendor=req.vendor,
+            category='koc',
+            title='優惠碼停用申請未通過',
+            body=f'活動「{campaign.name}」的優惠碼 {coupon.promotion_code} 維持啟用。平台說明：{review_note}',
+            reference_type='vendor_koc',
+            reference_id=str(coupon.coupon_id),
+        )
+
+    return Response({
+        'success': True,
+        'err': '',
+        'request_id': req.request_id,
+        'status': req.status,
+        'coupon_id': coupon.coupon_id,
+        'coupon_status': coupon.status,
+    }, status=status.HTTP_200_OK)
+
 
 # ==============================================================================
 # Platform Admin - 查看每月成效追蹤資料
@@ -5023,6 +5266,8 @@ AUDIT_ACTION_LABELS = {
     'return_manual_refunded': '人工退款完成',
     'return_reject': '退貨不予退款',
     'admin_close_mission': '強制結案 KOC 任務',
+    'approve_coupon_disable': '核准廠商停用優惠碼',
+    'reject_coupon_disable': '退回廠商停用優惠碼申請',
     'admin_revert_mission_stage': '退回 KOC 任務階段',
 }
 

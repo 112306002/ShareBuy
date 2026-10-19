@@ -47,6 +47,8 @@ from .platform import (
     admin_revert_mission_stage,
     admin_list_return_disputes,
     admin_resolve_return_dispute,
+    admin_coupon_disable_list,
+    admin_coupon_disable_review,
 )
 
 from .admin_auth import (

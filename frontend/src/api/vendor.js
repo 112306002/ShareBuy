@@ -263,8 +263,10 @@ export const getVendorCouponUsage = (
   })
 }
 
-export const updateVendorCouponStatus = (data) => {
-  return api.post('/vendor/coupon/updateStatus', data)
+// 廠商不能直接停用／啟用 KOC 優惠碼：停用要填理由送平台審核，核准後才停用
+// data: { vendor_id, coupon_id, reason }（reason 至少 10 字）
+export const requestVendorCouponDisable = (data) => {
+  return api.post('/vendor/coupon/disableRequest', data)
 }
 
 // ======================================================
@@ -442,19 +444,8 @@ export const getVendorKocHistory = (vendorId, kocId) => {
 }
 
 // ======================================================
-// 報表（銷售／訂單／結算）、CSV 匯出、出貨回填
+// CSV 匯出（分散在訂單管理／金流管理／成效分析頁）、出貨回填
 // ======================================================
-
-// 報表：銷售／訂單／結算一次回來
-export const getVendorReportSummary = (vendorId, { startDate, endDate } = {}) => {
-  return api.get('/vendor/report/summary', {
-    params: {
-      vendor_id: vendorId,
-      start_date: startDate || undefined,
-      end_date: endDate || undefined,
-    },
-  })
-}
 
 // 出貨回填：shippingStatus 可省略（只存單號、不改狀態）
 export const fillVendorShipment = ({
@@ -471,11 +462,16 @@ export const fillVendorShipment = ({
   return api.post('/vendor/order/updateShipping', data)
 }
 
-// CSV 匯出並直接觸發下載。type：sales_daily / sales_products / orders / settlement
+// CSV 匯出並直接觸發下載。
+// type：sales_daily / sales_products / product_performance / orders / settlement
+// - shippingStatus：訂單，單一出貨狀態（依目前頁籤）
+// - shippingGroup：訂單，unshipped（待出貨＋備貨中，只含已付款）/ shipped（已出貨＋已送達）
+// - statusGroup：結算，unpaid / paid / refunded
+// - campaignId：成效分析的活動篩選
 export const downloadVendorReportCsv = async (
   vendorId,
   type,
-  { startDate, endDate, shippingStatus } = {}
+  { startDate, endDate, shippingStatus, shippingGroup, statusGroup, campaignId } = {}
 ) => {
   let response
   try {
@@ -486,6 +482,9 @@ export const downloadVendorReportCsv = async (
         start_date: startDate || undefined,
         end_date: endDate || undefined,
         shipping_status: shippingStatus || undefined,
+        shipping_group: shippingGroup || undefined,
+        status_group: statusGroup || undefined,
+        campaign_id: campaignId || undefined,
       },
       responseType: 'blob',
     })
