@@ -12,6 +12,7 @@ import { useToast } from '../vendor/components/ui/Toast'
 import { commissionModeHint, commissionTiersText } from '../commissionText'
 import { useConfirm } from '../vendor/components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
+import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
 
 
 // 取得今天的日期字串 (YYYY-MM-DD)，用於防呆與排程判斷
@@ -1508,28 +1509,41 @@ export default function AdminCampaigns() {
   }
 
 
-  useEffect(() => {
-    async function loadCampaigns() {
-      if (!vendorId) {
-        setItems([])
-        setCampaignLoading(false)
-        return
-      }
+  // silent：背景同步用（廠商自己新增、修改的活動會自動出現），不顯示載入中與錯誤
+  const vendorIdRef = useRef(vendorId)
+  vendorIdRef.current = vendorId
 
-      try {
+  async function loadCampaigns({ silent = false } = {}) {
+    if (!vendorId) {
+      setItems([])
+      setCampaignLoading(false)
+      return
+    }
+
+    const requestedVendorId = vendorId
+    try {
+      if (!silent) {
         setCampaignLoading(true)
         setError('')
-        const response = await getAdminCampaignList(adminId, vendorId)
-        setItems((response.data.campaigns || []).map(mapCampaignFromApi))
-        if (response.data.platform_commission) setPlatformCommission(response.data.platform_commission)
-      } catch (error) {
-        setError(getErrorMessage(error, '任務資料載入失敗'))
-      } finally {
-        setCampaignLoading(false)
       }
+      const response = await getAdminCampaignList(adminId, requestedVendorId)
+      // 抓回來時已經切到別的廠商，就丟掉這次結果
+      if (vendorIdRef.current !== requestedVendorId) return
+      setItems((response.data.campaigns || []).map(mapCampaignFromApi))
+      if (response.data.platform_commission) setPlatformCommission(response.data.platform_commission)
+    } catch (error) {
+      if (!silent) setError(getErrorMessage(error, '任務資料載入失敗'))
+    } finally {
+      if (!silent) setCampaignLoading(false)
     }
+  }
+
+  useEffect(() => {
     loadCampaigns()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vendorId])
+
+  usePolling(() => loadCampaigns({ silent: true }), CATALOG_SYNC_INTERVAL_MS, Boolean(vendorId))
 
   useEffect(() => {
       async function loadProducts() {
