@@ -124,7 +124,7 @@ export default function AdminLogs() {
     <div className="max-w-7xl mx-auto space-y-4 md:space-y-6 animate-in fade-in duration-500 pb-10">
 
       {/* 頂部標題與工具列 (自適應排列) */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-4 md:mb-8 gap-4">
+      <div className="flex flex-col xl:flex-row justify-between items-stretch xl:items-end mb-4 md:mb-8 gap-4">
         <div>
           <p className="font-mono text-brand font-medium text-[10px] md:text-xs tracking-[0.25em] mb-2 md:mb-2.5 uppercase">SYSTEM LOGS</p>
           <h1 className="text-2xl md:text-[28px] font-display font-bold text-ink">
@@ -133,7 +133,7 @@ export default function AdminLogs() {
           <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">追蹤所有管理員的審核、停權與狀態變更紀錄，以確保系統安全。</p>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 w-full md:w-auto">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 w-full xl:w-auto">
           <select
             value={filterType}
             onChange={(e) => setFilterType(e.target.value)}

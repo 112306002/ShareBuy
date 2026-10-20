@@ -81,7 +81,7 @@ export default function SiteTrafficChart() {
   const hasTraffic = daily.some(day => day.page_views || day.visitors);
 
   return (
-    <div className="lg:col-span-2 bg-white p-5 sm:p-8 rounded-[1.5rem] shadow-sm border border-edge flex flex-col">
+    <div className="xl:col-span-2 bg-white p-5 sm:p-8 rounded-[1.5rem] shadow-sm border border-edge flex flex-col">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-0 mb-4 sm:mb-6">
         <div>
           <h2 className="text-lg sm:text-xl font-display font-bold text-ink">網站流量趨勢</h2>

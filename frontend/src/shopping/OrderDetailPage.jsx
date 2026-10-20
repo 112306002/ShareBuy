@@ -966,8 +966,8 @@ export default function OrderDetailPage({ onBack, orderId }) {
                     <Smartphone size={20} className="text-muted" />
                   )}
                 </div>
-                <div className="flex-1 flex flex-col justify-between">
-                  <div className="text-[13px] font-bold text-ink leading-snug line-clamp-2">
+                <div className="flex-1 min-w-0 flex flex-col justify-between gap-1">
+                  <div className="text-[13px] font-bold text-ink leading-snug line-clamp-2 break-words">
                     {item.product_name || `商品 ${item.Product_id}`}{item.option_name ? `（${item.option_name}）` : ''}
                   </div>
                   <div className="flex justify-between items-end">
@@ -1111,7 +1111,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
       {/* 退貨申請彈窗 */}
       {showReturnModal && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-ink/50 p-4 backdrop-blur-sm overflow-y-auto py-8">
-          <div className="w-full max-w-lg rounded-[2rem] bg-white p-8 shadow-2xl">
+          <div className="w-full max-w-lg rounded-2xl md:rounded-[2rem] bg-white p-5 sm:p-8 shadow-2xl">
             <h3 className="text-xl font-display font-black text-ink">申請退貨退款</h3>
             <p className="mt-2 text-sm text-muted">
               請選擇要退貨的商品與數量，退款金額依商品實付金額（已扣優惠碼折扣）計算；單一商品退貨不退運費，整張訂單退貨才會連運費一起退。

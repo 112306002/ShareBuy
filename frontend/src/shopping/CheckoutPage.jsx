@@ -930,7 +930,7 @@ export default function CheckoutPage({
                         className="flex items-start justify-between py-2 md:py-2.5 gap-2"
                       >
 
-                        <span className="leading-snug">
+                        <span className="leading-snug min-w-0 break-words">
                           {item.name} <span className="whitespace-nowrap">× {item.qty}</span>
                         </span>
 
@@ -1054,7 +1054,7 @@ export default function CheckoutPage({
                         )
                       }
                       placeholder="輸入優惠碼"
-                      className="flex-1 w-full rounded-[10px] border-[1.5px] border-edge bg-white px-3 md:px-4 py-2 md:py-2.5 font-mono text-[13px] outline-none focus:border-ink tracking-[0.08em]"
+                      className="flex-1 w-full min-w-0 rounded-[10px] border-[1.5px] border-edge bg-white px-3 md:px-4 py-2 md:py-2.5 font-mono text-[13px] outline-none focus:border-ink tracking-[0.08em]"
                     />
 
                     <button
@@ -1066,7 +1066,7 @@ export default function CheckoutPage({
                         couponLoading ||
                         !couponCode.trim()
                       }
-                      className="rounded-[10px] bg-brand px-4 md:px-2.5 py-2 md:py-2.5 text-[12px] font-bold text-white transition-colors hover:bg-brand-dark disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                      className="shrink-0 whitespace-nowrap rounded-[10px] bg-brand px-4 md:px-2.5 py-2 md:py-2.5 text-[12px] font-bold text-white transition-colors hover:bg-brand-dark disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                     >
 
                       {couponLoading
@@ -1142,7 +1142,7 @@ export default function CheckoutPage({
             </h1>
 
             {!isLoggedIn && (
-              <div className="mb-5 md:mb-7 flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4 rounded-[14px] border-[1.5px] border-brand bg-[#FBEAE3] px-4 md:px-5 py-3 md:py-4">
+              <div className="mb-5 md:mb-7 flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4 rounded-[14px] border-[1.5px] border-brand bg-brand-soft px-4 md:px-5 py-3 md:py-4">
 
                 <span className="text-xs md:text-[14px] text-ink">
                   需要登入會員才能結帳，目前不提供訪客結帳。

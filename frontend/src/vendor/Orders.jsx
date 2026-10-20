@@ -2015,9 +2015,9 @@ export default function Orders() {
 
       <div className={pageTab === 'orders' ? 'space-y-6 sm:space-y-8' : 'hidden'}>
 
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4 w-full">
+      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 sm:gap-4 w-full">
         {/* 手機版橫向滾動頁籤 */}
-        <div className="flex gap-2 p-1 bg-edge/30 rounded-full w-full sm:w-auto overflow-x-auto scrollbar-hide shrink-0">
+        <div className="flex gap-2 p-1 bg-edge/30 rounded-full w-full lg:w-auto overflow-x-auto scrollbar-hide shrink-0">
           {shippingFilters.map(status => (
             <button
               key={status}
@@ -2035,7 +2035,7 @@ export default function Orders() {
           ))}
         </div>
 
-        <div className="bg-white border border-edge px-4 sm:px-6 py-2 sm:py-2.5 rounded-full shadow-sm text-xs sm:text-sm font-bold text-muted flex items-center justify-center gap-2 w-full sm:w-auto">
+        <div className="bg-white border border-edge px-4 sm:px-6 py-2 sm:py-2.5 rounded-full shadow-sm text-xs sm:text-sm font-bold text-muted flex items-center justify-center gap-2 w-full lg:w-auto whitespace-nowrap shrink-0">
           共 <span className="text-ink">{filteredOrders.length}</span> 筆訂單
           <span className="w-1 h-1 bg-edge rounded-full mx-1 sm:mx-2" />
           貨款合計{' '}

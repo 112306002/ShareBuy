@@ -95,7 +95,7 @@ export default function Header({
           </div>
 
           {/* 新增的身份標籤 */}
-          <span className={`px-2 py-0.5 md:py-1 rounded-md text-[10px] md:text-xs font-bold tracking-wider ${
+          <span className={`shrink-0 whitespace-nowrap px-2 py-0.5 md:py-1 rounded-md text-[10px] md:text-xs font-bold tracking-wider ${
             userRole === 'koc' 
               ? 'bg-brand-soft text-brand border border-brand/30' 
               : 'bg-cream text-muted border border-edge'
@@ -113,7 +113,7 @@ export default function Header({
               <button
                 key={item.key}
                 onClick={() => handleNavigate(item.key)}
-                className={`text-sm transition-colors px-4 py-2 rounded-full ${
+                className={`text-sm whitespace-nowrap transition-colors px-3 lg:px-4 py-2 rounded-full ${
                   isActive
                     ? 'bg-brand-soft text-brand font-black'
                     : 'text-muted font-bold hover:text-ink hover:bg-cream'
@@ -128,7 +128,7 @@ export default function Header({
 
       <div className="flex items-center gap-2 md:gap-5">
 
-        <div className="hidden md:flex items-center gap-2 md:gap-5">
+        <div className="hidden md:flex items-center gap-2 md:gap-3 lg:gap-5">
           {/* 滑鼠移上去會顯示收藏預覽，點圖示一樣進收藏頁 */}
           <HeaderPreview kind="favorites" isGuest={userRole === 'guest'} onViewAll={() => handleNavigate('favorites')}>
             <div
