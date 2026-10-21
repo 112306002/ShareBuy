@@ -1,4 +1,5 @@
 import functools
+import logging
 import random, string, re, uuid
 from django.contrib.auth.hashers import make_password, check_password
 from rest_framework.decorators import api_view, permission_classes
@@ -14,6 +15,8 @@ from django.db.models import Sum, Count, Min
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from api.error_messages import internal_error_message, serializer_error_message
 from api.r2_storage import upload_image_to_r2
+
+logger = logging.getLogger(__name__)
 
 from api.views.constants import (
     sync_expired_promoting_missions,
@@ -147,6 +150,7 @@ def vendor_register(request):
             # 「已被註冊但帳號永遠拿不到驗證碼」的死狀態
             send_vendor_email_verification_email(vendor, code)
     except Exception as email_error:
+        logger.warning(f"廠商註冊寄送驗證信失敗（email={email}）: {email_error}")
         return Response({
             "success": False,
             "err": "驗證信寄送失敗，請稍後再試"
@@ -251,6 +255,7 @@ def vendor_resend_verification_code(request):
     try:
         send_vendor_email_verification_email(vendor, code)
     except Exception as email_error:
+        logger.warning(f"重新寄送廠商驗證信失敗（vendor_id={vendor.vendor_id}）: {email_error}")
         return Response({
             "success": False,
             "err": "驗證信寄送失敗，請稍後再試"
@@ -465,7 +470,8 @@ def vendor_forgot_password(request):
 
     try:
         send_vendor_password_reset_email(vendor, code)
-    except Exception:
+    except Exception as email_error:
+        logger.warning(f"寄送廠商忘記密碼驗證碼失敗（vendor_id={vendor.vendor_id}）: {email_error}")
         return Response({
             "success": False,
             "err": "驗證碼寄送失敗，請稍後再試"
