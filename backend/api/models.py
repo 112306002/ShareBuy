@@ -26,8 +26,14 @@ class User(models.Model):
     def save(self, *args, **kwargs):
         if not self.user_id:
             with transaction.atomic():
-                last_user = User.objects.select_for_update().order_by('-user_id').first()
-                if last_user and last_user.user_id.startswith('U'):
+                # 只看 U+數字 格式的編號，避免 demo 資料（如 UDEMO1）排在最後導致 int() 失敗
+                last_user = (
+                    User.objects.select_for_update()
+                    .filter(user_id__regex=r'^U[0-9]+$')
+                    .order_by('-user_id')
+                    .first()
+                )
+                if last_user:
                     next_num = int(last_user.user_id[1:]) + 1
                 else:
                     next_num = 1
@@ -113,8 +119,14 @@ class KOC(models.Model):
     def save(self, *args, **kwargs):
         if not self.koc_id:
             with transaction.atomic():
-                last_koc = KOC.objects.select_for_update().order_by('-koc_id').first()
-                if last_koc and last_koc.koc_id.startswith('KOC'):
+                # 只看 KOC+數字 格式的編號，避免 demo 資料排在最後導致 int() 失敗
+                last_koc = (
+                    KOC.objects.select_for_update()
+                    .filter(koc_id__regex=r'^KOC[0-9]+$')
+                    .order_by('-koc_id')
+                    .first()
+                )
+                if last_koc:
                     next_num = int(last_koc.koc_id[3:]) + 1
                 else:
                     next_num = 1
@@ -981,7 +993,9 @@ class Vendor(models.Model):
                 last_vendor = (
                     Vendor.objects
                     .select_for_update()
-                    .filter(vendor_id__startswith='V')
+                    # 只看 V+數字 格式的編號，demo 資料（如 VDEMO1）字串排序會排在
+                    # V00012 之後，被當成最後一筆拿去 int() 就會整個註冊失敗
+                    .filter(vendor_id__regex=r'^V[0-9]+$')
                     .order_by('-vendor_id')
                     .first()
                 )
