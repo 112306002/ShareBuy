@@ -69,9 +69,13 @@ class SendGridEmailBackend(BaseEmailBackend):
                 response = requests.post(SENDGRID_API_URL, json=payload, headers=headers, timeout=10)
                 response.raise_for_status()
                 sent_count += 1
-            except requests.RequestException:
+            except requests.RequestException as e:
+                # SendGrid 的錯誤原因（例如寄件人沒通過 Single Sender Verification、
+                # API key 權限不足）寫在 response body 裡，一併記下來才查得到
+                body = e.response.text if e.response is not None else ""
                 logger.exception(
-                    "透過 SendGrid 寄信失敗：subject=%s, to=%s", message.subject, message.to
+                    "透過 SendGrid 寄信失敗：subject=%s, to=%s, response=%s",
+                    message.subject, message.to, body,
                 )
                 if not self.fail_silently:
                     raise
