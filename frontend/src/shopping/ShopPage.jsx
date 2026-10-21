@@ -619,12 +619,12 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                     </>
                   ) : (
                     <>
-                      <h2 className="font-display text-[28px] md:text-[38px] font-bold leading-snug text-brand-dark mb-3 md:mb-4">成為專屬 KOC<br />將影響力變現！</h2>
-                      <p className="text-brand-dark/75 text-sm md:text-[15px] leading-relaxed mb-6 md:mb-7 max-w-md mx-auto md:mx-0">加入 KOC 行銷接案計畫，領取專屬優惠碼。每一筆使用您優惠碼的訂單都能帶來分潤。</p>
+                      <h2 className="font-display text-[28px] md:text-[38px] font-bold leading-snug text-brand-dark mb-3 md:mb-4">分享喜歡的好物，<br />也能獲得額外回饋</h2>
+                      <p className="text-brand-dark/75 text-sm md:text-[15px] leading-relaxed mb-6 md:mb-7 max-w-md mx-auto md:mx-0">申請成為 ShareBuy 的分享夥伴（KOC），領取專屬優惠碼。親友用你的優惠碼下單，你就能獲得分潤回饋。</p>
                     </>
                   )}
                   <button onClick={handleKocClick} className="w-full md:w-auto rounded-full bg-brand px-7 md:px-8 py-3.5 text-sm font-bold text-white transition-colors hover:bg-brand-dark">
-                    {userRole === "koc" ? "進入接案大廳 →" : "了解 KOC 計畫 →"}
+                    {userRole === "koc" ? "進入接案大廳 →" : "看看怎麼開始 →"}
                   </button>
                 </div>
 

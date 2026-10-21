@@ -35,8 +35,8 @@ export default function Header({
 }) {
 
   const allNavItems = [
-    { label: '購物頁面', key: 'shop', isKocOnly: false },
-    { label: '接案中心', key: 'home', isKocOnly: true },
+    { label: '購物', key: 'shop', isKocOnly: false },
+    { label: '接案', key: 'home', isKocOnly: true },
   ];
 
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
@@ -74,33 +74,33 @@ export default function Header({
       <div className="relative mx-auto max-w-6xl h-14 md:h-[60px] bg-white rounded-full pl-2 pr-2 md:pl-2.5 md:pr-3 flex justify-between items-center shadow-[0_2px_14px_rgba(26,26,24,0.06)]">
       <div className="flex items-center gap-3 md:gap-6">
 
-        <div className="flex items-center gap-2 md:gap-3">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2 md:gap-3">
           <div
-            className="bg-cream px-3 md:px-4 py-1.5 rounded-full flex items-center gap-2 md:gap-2.5 cursor-pointer hover:bg-edge transition-colors"
+            className="shrink-0 bg-cream px-2 sm:px-3 md:px-4 py-1.5 rounded-full flex items-center gap-1.5 sm:gap-2 md:gap-2.5 cursor-pointer hover:bg-edge transition-colors"
             onClick={() => handleNavigate('shop')}
           >
             {/* 左側：圓形 Icon */}
             <img
               src={LogoIcon}
               alt="ShareBuy Icon"
-              className="h-7 w-7 md:h-8 md:w-8 object-cover rounded-full shadow-sm"
+              className="h-6 w-6 sm:h-7 sm:w-7 md:h-8 md:w-8 object-cover rounded-full shadow-sm"
             />
 
             {/* 右側：文字 Logo */}
             <img
               src={LogoText}
               alt="ShareBuy Text"
-              className="h-5 md:h-7 w-auto object-contain mix-blend-multiply translate-y-0.5"
+              className="h-4 sm:h-5 md:h-7 w-auto object-contain mix-blend-multiply translate-y-0.5"
             />
           </div>
 
           {/* 新增的身份標籤 */}
-          <span className={`shrink-0 whitespace-nowrap px-2 py-0.5 md:py-1 rounded-md text-[10px] md:text-xs font-bold tracking-wider ${
+          <span className={`shrink-0 whitespace-nowrap text-center sm:text-left leading-tight sm:leading-normal px-1.5 sm:px-2 py-0.5 md:py-1 rounded-md text-[10px] md:text-xs font-bold tracking-wider ${
             userRole === 'koc' 
               ? 'bg-brand-soft text-brand border border-brand/30' 
               : 'bg-cream text-muted border border-edge'
           }`}>
-            {userRole === 'koc' ? 'KOC' : '消費者'}
+            <span className="block sm:inline text-[8px] sm:text-[length:inherit] leading-tight sm:leading-[inherit] font-medium opacity-70">身分別<span className="hidden sm:inline">：</span></span>{userRole === 'koc' ? 'KOC' : '消費者'}
           </span>
         </div>
 
@@ -329,7 +329,7 @@ export default function Header({
       {mobileMenuOpen && (
         <div className="absolute top-full left-0 mt-2 w-full bg-white rounded-3xl shadow-[0_10px_30px_rgba(26,26,24,0.10)] md:hidden flex flex-col z-50 animate-in slide-in-from-top-2 fade-in duration-200 max-h-[75vh] overflow-y-auto">
 
-          {/* 第一區：頂部主要導航 (購物頁面 / 接案中心) */}
+          {/* 第一區：頂部主要導航 (購物 / 接案) */}
           <div className="p-4 flex flex-col gap-2 border-b border-edge/30">
             {navItems.map((item) => {
               const isActive = currentActiveKey === item.key;
