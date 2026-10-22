@@ -130,7 +130,7 @@ export default function AdminLogs() {
           <h1 className="text-2xl md:text-[28px] font-display font-bold text-ink">
             系統操作紀錄
           </h1>
-          <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">追蹤所有管理員的審核、停權與狀態變更紀錄，以確保系統安全。</p>
+          <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">追蹤所有管理員的確認、停權與狀態變更紀錄，以確保系統安全。</p>
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 w-full md:w-auto">

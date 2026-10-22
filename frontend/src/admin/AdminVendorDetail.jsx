@@ -118,11 +118,11 @@ export default function AdminVendorDetail() {
         Admin_id: Number(adminId),
         Vendor_id: vendor.id,
         Status: reviewStatus,
-        Action_reason: actionType === 'approve' ? '廠商資料確認無誤' : '廠商申請資料未通過審核',
+        Action_reason: actionType === 'approve' ? '廠商資料確認無誤' : '廠商申請資料未通過確認',
       });
 
       if (!response.data.success) {
-        alert(formatApiError(response.data.err) || '審核失敗');
+        alert(formatApiError(response.data.err) || '確認失敗');
         return;
       }
 
@@ -130,8 +130,8 @@ export default function AdminVendorDetail() {
       alert(actionType === 'approve' ? `已核准【${vendor.companyName}】的廠商申請。` : `已拒絕【${vendor.companyName}】的廠商申請。`);
       navigate('/admin/vendors');
     } catch (error) {
-      console.error('審核廠商失敗：', error);
-      alert(error.response?.data?.err || '審核廠商失敗，請稍後再試。');
+      console.error('確認廠商失敗：', error);
+      alert(error.response?.data?.err || '確認廠商失敗，請稍後再試。');
     }
   };
 
@@ -154,7 +154,7 @@ export default function AdminVendorDetail() {
               {actionType === 'reactivate' && '確認恢復權限？'}
             </h3>
             <p className="text-muted text-center text-xs sm:text-sm mb-6 sm:mb-8 font-medium leading-relaxed">
-              即將對 <span className="font-bold text-ink">{vendor.companyName}</span> 執行此操作，系統將自動記錄審核操作日誌並發送通知。
+              即將對 <span className="font-bold text-ink">{vendor.companyName}</span> 執行此操作，系統將自動記錄操作日誌並發送通知。
             </p>
             <div className="flex gap-3 sm:gap-4">
               <button onClick={() => setShowConfirmModal(false)} className="flex-1 px-4 py-3 sm:py-3.5 bg-white border border-edge text-muted hover:text-ink hover:bg-mist rounded-xl font-bold transition-colors text-xs sm:text-sm">取消</button>
@@ -197,7 +197,7 @@ export default function AdminVendorDetail() {
                   vendor.status === 'pending' ? 'bg-cream text-gold border-gold/30' :
                   'bg-mist text-muted border-edge'
                 }`}>
-                  {vendor.status === 'approved' ? '🟢 已通過' : vendor.status === 'pending' ? '⏳ 待審核' : '⚫️ 已拒絕'}
+                  {vendor.status === 'approved' ? '🟢 已通過' : vendor.status === 'pending' ? '⏳ 待確認' : '⚫️ 已拒絕'}
                 </span>
               </div>
             </div>

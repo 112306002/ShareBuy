@@ -104,7 +104,7 @@ def authenticate_erp_request(request):
     if not api_key:
         return None, _error('API 金鑰無效或已撤銷', status.HTTP_401_UNAUTHORIZED)
     if api_key.vendor.status != 'approved':
-        return None, _error('廠商帳號尚未通過審核或已停用', status.HTTP_403_FORBIDDEN)
+        return None, _error('廠商帳號尚未通過確認或已停用', status.HTTP_403_FORBIDDEN)
 
     # 簡單的每分鐘次數限制（每把金鑰分開算）
     bucket = f'erp-rate:{api_key.key_id}:{timezone.now().strftime("%Y%m%d%H%M")}'
@@ -448,7 +448,7 @@ def vendor_api_key_create(request):
     if not vendor:
         return _error('找不到廠商', status.HTTP_404_NOT_FOUND)
     if vendor.status != 'approved':
-        return _error('廠商帳號通過審核後才能產生 API 金鑰', status.HTTP_403_FORBIDDEN)
+        return _error('廠商帳號通過確認後才能產生 API 金鑰', status.HTTP_403_FORBIDDEN)
     if vendor.api_keys.filter(revoked_at__isnull=True).count() >= MAX_ACTIVE_KEYS_PER_VENDOR:
         return _error(f'最多同時有 {MAX_ACTIVE_KEYS_PER_VENDOR} 把有效金鑰，請先撤銷不用的金鑰', status.HTTP_400_BAD_REQUEST)
     api_key, raw_key = create_api_key(vendor, request.data.get('name'))

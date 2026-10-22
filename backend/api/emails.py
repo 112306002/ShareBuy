@@ -13,10 +13,10 @@ def send_koc_approval_email(user):
     寄信失敗不應該讓審核流程跟著失敗或卡住 API 回應，
     呼叫端要自己包 try/except，這裡只負責寄信本身。
     """
-    subject = "您的 KOC 申請已通過審核！"
+    subject = "您的 KOC 申請已通過確認！"
     message = (
         f"{user.display_name or user.name} 您好，\n\n"
-        "恭喜您！您申請成為 KOC 的審核已經通過。\n"
+        "恭喜您！您申請成為 KOC 的資格確認已經通過。\n"
         "請重新登入帳號，即可開始使用 KOC 專屬功能（接案、撰寫文案、查看分潤等）。\n\n"
         "KOC Platform 團隊"
     )
@@ -63,11 +63,11 @@ def send_vendor_approval_email(vendor):
     寄信失敗不應該讓審核流程跟著失敗或卡住 API 回應，
     呼叫端要自己包 try/except，這裡只負責寄信本身。
     """
-    subject = "您的廠商申請已通過審核！"
+    subject = "您的廠商申請已通過確認！"
     message = (
         f"{vendor.contact_name or vendor.company_name} 您好，\n\n"
-        f"恭喜！{vendor.company_name} 申請成為廠商的審核已經通過。\n"
-        "請重新登入帳號，即可開始使用廠商專屬功能（建立代言活動、審核 KOC 文案、查看成效分析等）。\n\n"
+        f"恭喜！{vendor.company_name} 申請成為廠商的資格確認已經通過。\n"
+        "請重新登入帳號，即可開始使用廠商專屬功能（建立代言活動、確認 KOC 合作申請、查看成效分析等）。\n\n"
         "KOC Platform 團隊"
     )
 

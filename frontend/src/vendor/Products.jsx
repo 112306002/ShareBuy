@@ -310,7 +310,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
               </select>
             </div>
             <div className="flex flex-col gap-1.5 w-full sm:col-span-2">
-              <label className="text-xs font-bold text-muted uppercase tracking-wider">廣告審核類別</label>
+              <label className="text-xs font-bold text-muted uppercase tracking-wider">廣告檢查類別</label>
               <select value={form.adCategory || 'other'} onChange={set('adCategory')} className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm outline-none">
                 <option value="food">食品</option>
                 <option value="cosmetic">化粧品</option>
@@ -318,7 +318,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
                 <option value="drug">藥品</option>
                 <option value="other">其他</option>
               </select>
-              <p className="text-[10px] sm:text-[11px] text-muted">用於自動判讀 KOC 提交文案的合規審核規則</p>
+              <p className="text-[10px] sm:text-[11px] text-muted">用於自動判讀 KOC 提交文案的合規檢查規則</p>
             </div>
             <div className="flex flex-col gap-1.5 w-full sm:col-span-2">
               <label className="text-xs font-bold text-muted uppercase tracking-wider">七天鑑賞期退貨</label>

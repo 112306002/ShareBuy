@@ -78,7 +78,7 @@ class EmailVerificationCode(models.Model):
 
 class KOC(models.Model):
     APPROVAL_STATUS_CHOICES = [
-        ('pending', '待審核'),
+        ('pending', '待確認'),
         ('approved', '已通過'),
         ('rejected', '已拒絕'),
     ]
@@ -158,8 +158,8 @@ class Campaigns(models.Model):
     #   vendor   廠商自己審核（廠商端「審核管理」可以通過或拒絕）
     #   platform 交給平台：KOC 一申請就自動通過（名額滿了就不能申請），廠商端只能看、不能拒絕
     REVIEW_MODE_CHOICES = [
-        ('vendor', '廠商審核'),
-        ('platform', '平台審核（自動通過）'),
+        ('vendor', '廠商確認'),
+        ('platform', '平台自動加入'),
     ]
     review_mode = models.CharField(max_length=10, choices=REVIEW_MODE_CHOICES, default='vendor', db_column='review_mode')
 
@@ -934,7 +934,7 @@ class AdminLoginHistory(models.Model):
 
 class Vendor(models.Model):
     STATUS_CHOICES = [
-        ('pending', '待審核'),
+        ('pending', '待確認'),
         ('approved', '已通過'),
         ('rejected', '已拒絕'),
     ]
@@ -3018,7 +3018,7 @@ class CouponDisableRequest(models.Model):
     同一張優惠碼同時間只能有一筆 pending 申請（view 層檢查）。
     """
     STATUS_CHOICES = [
-        ('pending', '待審核'),
+        ('pending', '待確認'),
         ('approved', '已核准'),
         ('rejected', '已退回'),
     ]

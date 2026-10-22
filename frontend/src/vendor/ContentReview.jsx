@@ -101,7 +101,7 @@ function Button({ variant = 'default', className, children, ...props }) {
 // ─── 狀態標籤 ────────────────────────────────────────────────
 
 const qualificationBadge = {
-  pending: { label: '待審核', cls: 'bg-brand-soft text-brand', dot: 'bg-brand' },
+  pending: { label: '待確認', cls: 'bg-brand-soft text-brand', dot: 'bg-brand' },
   approved: { label: '已通過', cls: 'bg-cream text-ink', dot: 'bg-brand' },
   rejected: { label: '已拒絕', cls: 'bg-[#FFF0F0] text-[#D93025]', dot: 'bg-[#D93025]' }
 }
@@ -136,8 +136,8 @@ function Pill({ cfg }) {
 
 // 活動的審核方式（平台上架人員設定）：vendor 廠商自己審、platform 交給平台（申請後自動通過，廠商不能拒絕）
 const reviewModeBadge = {
-  vendor: { label: '廠商審核', cls: 'bg-cream text-ink' },
-  platform: { label: '平台審核・自動通過', cls: 'bg-brand-soft text-brand' }
+  vendor: { label: '廠商確認', cls: 'bg-cream text-ink' },
+  platform: { label: '平台自動加入', cls: 'bg-brand-soft text-brand' }
 }
 
 // 廠商自己審核的活動：申請超過 72 小時沒處理會自動通過，列表上顯示還剩多久
@@ -319,9 +319,9 @@ export default function ContentReview() {
           status: 'approved',
           reject_reason: ''
         })
-        if (response.data?.success === false) throw new Error(response.data.err || '審核失敗')
+        if (response.data?.success === false) throw new Error(response.data.err || '確認失敗')
       } catch (error) {
-        failures.push(`${application.kocName}（${application.campaignName}）：${getErrorMessage(error, '審核失敗')}`)
+        failures.push(`${application.kocName}（${application.campaignName}）：${getErrorMessage(error, '確認失敗')}`)
       }
       setBatchProgress({ done: index + 1, total: targets.length })
     }
@@ -375,7 +375,7 @@ export default function ContentReview() {
       })
 
       if (response.data?.success === false) {
-        throw new Error(response.data.err || '接案申請審核失敗')
+        throw new Error(response.data.err || '接案申請確認失敗')
       }
 
       setApplications(previous =>
@@ -408,7 +408,7 @@ export default function ContentReview() {
       closeModal()
     } catch (error) {
       console.error('接案申請審核失敗：', error)
-      toast.error(getErrorMessage(error, '接案申請審核失敗'))
+      toast.error(getErrorMessage(error, '接案申請確認失敗'))
     } finally {
       setReviewingApplicationId(null)
     }
@@ -466,7 +466,7 @@ export default function ContentReview() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-edge rounded-2xl px-4 sm:px-5 py-3 shadow-sm">
           <div className="text-xs sm:text-sm font-bold text-muted">
             {batchRunning
-              ? `審核中… ${batchProgress.done} / ${batchProgress.total}`
+              ? `處理中… ${batchProgress.done} / ${batchProgress.total}`
               : checkedApplications.length > 0
                 ? `已勾選 ${checkedApplications.length} 筆待審申請`
                 : '勾選申請可以一次通過；每個活動標題的勾選框可以全選該活動。申請超過 72 小時未處理會自動通過'}
@@ -526,7 +526,7 @@ export default function ContentReview() {
                     </div>
                     <div className="text-[11px] sm:text-xs font-bold text-muted mt-0.5">
                       {group.applications.length} 筆申請・待審 {group.pending.length} 筆
-                      {group.reviewMode === 'platform' && '・此活動由平台審核，KOC 申請後會自動通過'}
+                      {group.reviewMode === 'platform' && '・此活動由平台處理，KOC 申請後會自動加入'}
                     </div>
                   </div>
                 </div>
@@ -547,7 +547,7 @@ export default function ContentReview() {
                   <thead>
                     <tr className="border-b border-edge">
                       <th className="p-4 sm:p-5 w-10" />
-                      {['KOC 資訊', '申請商品', '申請時間', '審核狀態', '優惠碼'].map(header => (
+                      {['KOC 資訊', '申請商品', '申請時間', '確認狀態', '優惠碼'].map(header => (
                         <th
                           key={header}
                           className="p-4 sm:p-5 text-left text-[11px] sm:text-xs font-bold text-muted uppercase tracking-widest whitespace-nowrap"
@@ -635,7 +635,7 @@ export default function ContentReview() {
             <div className="flex justify-between items-start mb-6 sm:mb-8">
               <div className="flex items-center gap-3">
                 <h3 className="text-xl sm:text-2xl font-display font-bold text-ink">
-                  {selectedIsPending ? '審核接案申請' : '接案申請資料'}
+                  {selectedIsPending ? '確認接案申請' : '接案申請資料'}
                 </h3>
                 <Pill cfg={qualificationBadge[selectedApplication.status]} />
               </div>
@@ -724,15 +724,15 @@ export default function ContentReview() {
               <div className="bg-brand-soft rounded-xl px-4 sm:px-5 py-3 sm:py-4 text-[11px] sm:text-xs font-bold text-brand flex items-start gap-2 sm:gap-3">
                 <AlertCircle size={16} className="shrink-0 mt-0.5" />
                 {selectedIsPlatformReview
-                  ? '這個活動的接案申請由平台審核，廠商無法拒絕；如有疑問請聯絡平台客服。通過後系統會建立 KOC 任務並產生已啟用的優惠碼。'
-                  : `審核通過後，系統會建立 KOC 任務並產生已啟用的優惠碼，KOC 不需要等上傳作品連結就能先讓粉絲使用。申請超過 72 小時未處理會自動通過${selectedApplication.autoApproveAt ? `（${autoApproveText(selectedApplication.autoApproveAt)}）` : ''}。`}
+                  ? '這個活動的接案申請由平台處理，廠商無法婉拒；如有疑問請聯絡平台客服。通過後系統會建立 KOC 任務並產生已啟用的優惠碼。'
+                  : `確認合作後，系統會建立 KOC 任務並產生已啟用的優惠碼，KOC 不需要等上傳作品連結就能先讓粉絲使用。申請超過 72 小時未處理會自動通過${selectedApplication.autoApproveAt ? `（${autoApproveText(selectedApplication.autoApproveAt)}）` : ''}。`}
               </div>
               )}
 
               {selectedIsPending && !selectedIsPlatformReview && (
                 <div className="flex flex-col gap-1.5 sm:gap-2">
                   <label className="text-[10px] sm:text-xs font-bold text-muted uppercase tracking-widest">
-                    審核備註
+                    備註
                   </label>
                   <textarea
                     rows={4}

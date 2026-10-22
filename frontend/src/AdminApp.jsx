@@ -38,7 +38,7 @@ import { ConfirmProvider } from './vendor/components/ui/ConfirmDialog';
 const ADMIN_ROLE_NAMES = {
   super_admin: '超級管理員',
   finance: '財務管理',
-  reviewer: '審核員',
+  reviewer: '營運專員',
   catalog: '上架人員',
   support: '平台客服',
 };
@@ -130,10 +130,10 @@ export default function AdminApp() {
   // 'system' 是每個角色都有的操作紀錄、安全性，用分隔線放在最下面；沒有 group 的放最上面。
   const allMenuItems = [
     { id: 'overview', label: '平台總覽', icon: <LayoutDashboard size={20} />, path: '/admin', roles: ['super_admin', 'finance', 'reviewer', 'catalog', 'support'] },
-    { id: 'vendors', group: '營運審核', label: '廠商管理', icon: <Store size={20} />, path: '/admin/vendors', roles: ['super_admin', 'reviewer'] },
-    { id: 'koc', group: '營運審核', label: 'KOC 管理', icon: <UserCheck size={20} />, path: '/admin/koc', roles: ['super_admin', 'reviewer'] },
-    { id: 'consumers', group: '營運審核', label: '一般使用者', icon: <Users size={20} />, path: '/admin/consumers', roles: ['super_admin', 'reviewer'] },
-    { id: 'missions', group: '營運審核', label: '任務與活動追蹤', icon: <ClipboardList size={20} />, path: '/admin/missions', roles: ['super_admin', 'reviewer'] },
+    { id: 'vendors', group: '營運管理', label: '廠商管理', icon: <Store size={20} />, path: '/admin/vendors', roles: ['super_admin', 'reviewer'] },
+    { id: 'koc', group: '營運管理', label: 'KOC 管理', icon: <UserCheck size={20} />, path: '/admin/koc', roles: ['super_admin', 'reviewer'] },
+    { id: 'consumers', group: '營運管理', label: '一般使用者', icon: <Users size={20} />, path: '/admin/consumers', roles: ['super_admin', 'reviewer'] },
+    { id: 'missions', group: '營運管理', label: '任務與活動追蹤', icon: <ClipboardList size={20} />, path: '/admin/missions', roles: ['super_admin', 'reviewer'] },
     { id: 'products', group: '商品上架', label: '商品管理', icon: <Package size={20} />, path: '/admin/products', roles: ['super_admin', 'catalog'] },
     { id: 'campaigns', group: '商品上架', label: '活動管理', icon: <Megaphone size={20} />, path: '/admin/campaigns', roles: ['super_admin', 'catalog'] },
     { id: 'support', group: '訂單客服', label: '客服聊天室', icon: <Headset size={20} />, path: '/admin/support', roles: ['super_admin', 'support'] },

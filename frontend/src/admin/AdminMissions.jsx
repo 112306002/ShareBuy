@@ -6,7 +6,7 @@ import MissionActionModal from './MissionActionModal';
 import CommissionTracking from './CommissionTracking';
 import { formatApiError, getErrorMessage } from '../errorMessage';
 
-const STAGE_LABELS = { 0: '撰寫文案', 1: '文案審核中', 2: '待發佈', 3: '推廣中', 4: '已結案' };
+const STAGE_LABELS = { 0: '撰寫文案', 1: '文案確認中', 2: '待發佈', 3: '推廣中', 4: '已結案' };
 
 function groupByCampaign(missions) {
   const map = new Map();
@@ -43,7 +43,7 @@ function countStages(missions) {
 // ======================================================
 
 const STATUS_TABS = [
-  { key: 'pending', label: '待審核' },
+  { key: 'pending', label: '待確認' },
   { key: 'approved', label: '已核准' },
   { key: 'rejected', label: '已退回' },
   { key: 'all', label: '全部' },
@@ -64,7 +64,7 @@ const COUPON_STATUS_LABELS = {
 
 const DISABLE_STAGE_LABELS = {
   writing: '撰寫文案',
-  reviewing: '文案審核中',
+  reviewing: '文案確認中',
   publishing: '待發佈',
   promoting: '推廣中',
   completed: '已結案',
@@ -95,11 +95,11 @@ function ReviewPanel({ request, onDone }) {
         review_note: note.trim(),
       });
       if (res.data?.success === false) {
-        throw new Error(res.data.err || '審核失敗');
+        throw new Error(res.data.err || '確認失敗');
       }
       onDone();
     } catch (err) {
-      setError(getErrorMessage(err, '審核失敗'));
+      setError(getErrorMessage(err, '確認失敗'));
     } finally {
       setSubmitting('');
     }
@@ -111,7 +111,7 @@ function ReviewPanel({ request, onDone }) {
         value={note}
         onChange={(e) => setNote(e.target.value.slice(0, 500))}
         rows={2}
-        placeholder="審核備註（退回時必填，會通知廠商）"
+        placeholder="備註（退回時必填，會通知廠商）"
         className="w-full bg-white border border-edge rounded-xl px-3 py-2 text-xs sm:text-sm outline-none focus:border-brand resize-y"
       />
       {error && <p className="text-[11px] font-bold text-red-600">{error}</p>}
@@ -208,7 +208,7 @@ function CouponDisableRequests({ onPendingCountChange }) {
         <div className="p-10 text-center text-sm font-bold text-red-500">{error}</div>
       ) : requests.length === 0 ? (
         <div className="p-10 text-center text-sm font-bold text-muted">
-          {statusTab === 'pending' ? '目前沒有待審核的停用申請' : '沒有資料'}
+          {statusTab === 'pending' ? '目前沒有待確認的停用申請' : '沒有資料'}
         </div>
       ) : (
         <ul className="divide-y divide-edge">
@@ -245,7 +245,7 @@ function CouponDisableRequests({ onPendingCountChange }) {
 
               {req.status !== 'pending' && (
                 <p className="mt-2 text-[11px] text-muted">
-                  {req.reviewed_by || '—'} 於 {dateTimeText(req.reviewed_at)} 審核
+                  {req.reviewed_by || '—'} 於 {dateTimeText(req.reviewed_at)} 處理
                   {req.review_note ? `：${req.review_note}` : ''}
                 </p>
               )}

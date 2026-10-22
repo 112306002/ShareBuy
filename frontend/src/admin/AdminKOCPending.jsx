@@ -41,7 +41,7 @@ export default function AdminKOCPending({ embedded = false, onCountChange } = {}
         setError(formatApiError(res.data.err) || '載入失敗');
       }
     } catch (err) {
-      console.error('載入 KOC 待審核清單失敗：', err);
+      console.error('載入 KOC 待確認清單失敗：', err);
       setPendingList([]);
       setError('載入失敗，請稍後再試');
     } finally {
@@ -71,11 +71,11 @@ export default function AdminKOCPending({ embedded = false, onCountChange } = {}
           prev.filter((item) => item.koc_id !== koc.koc_id)
         );
       } else {
-        alert(formatApiError(res.data.err) || '審核失敗');
+        alert(formatApiError(res.data.err) || '確認失敗');
       }
     } catch (err) {
       console.error('同意 KOC 申請失敗：', err);
-      alert('審核失敗，請稍後再試');
+      alert('確認失敗，請稍後再試');
     } finally {
       setActioningId(null);
     }
@@ -115,10 +115,10 @@ export default function AdminKOCPending({ embedded = false, onCountChange } = {}
     for (const [index, koc] of targets.entries()) {
       try {
         const res = await approveKOC({ koc_id: koc.koc_id, admin_id: adminId });
-        if (!res.data.success) throw new Error(formatApiError(res.data.err) || '審核失敗');
+        if (!res.data.success) throw new Error(formatApiError(res.data.err) || '確認失敗');
         approvedIds.push(koc.koc_id);
       } catch (err) {
-        const reason = formatApiError(err?.response?.data?.err) || (/[一-鿿]/.test(err?.message || '') ? err.message : '審核失敗');
+        const reason = formatApiError(err?.response?.data?.err) || (/[一-鿿]/.test(err?.message || '') ? err.message : '確認失敗');
         failures.push(`${koc.name || koc.koc_id}：${reason}`);
       }
       setBatchProgress({ done: index + 1, total: targets.length });
@@ -209,7 +209,7 @@ export default function AdminKOCPending({ embedded = false, onCountChange } = {}
         <div>
           <p className="font-mono text-brand font-medium text-[10px] md:text-xs tracking-[0.25em] mb-2 md:mb-2.5 uppercase">KOC REVIEW</p>
           <h1 className="text-2xl md:text-[28px] font-display font-bold text-ink flex items-center gap-3">
-            KOC 待審核清單
+            KOC 待確認清單
 
             <span className="text-[10px] md:text-xs font-bold bg-mist text-muted px-2.5 py-1 rounded-md tracking-wider font-sans border border-edge">
               共 {pendingList.length} 筆
@@ -217,7 +217,7 @@ export default function AdminKOCPending({ embedded = false, onCountChange } = {}
           </h1>
 
           <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">
-            審核使用者申請成為 KOC 的資格，確認社群帳號後同意或拒絕。
+            確認使用者申請成為 KOC 的資格，檢視社群帳號後同意或婉拒。
           </p>
         </div>
       </div>
@@ -276,7 +276,7 @@ export default function AdminKOCPending({ embedded = false, onCountChange } = {}
           {!loading && !error && pendingList.length === 0 && (
             <div className="p-10 text-center text-sm font-bold text-muted flex flex-col items-center gap-3">
               <Clock size={28} className="text-edge" />
-              <span>目前沒有待審核的 KOC 申請</span>
+              <span>目前沒有待確認的 KOC 申請</span>
             </div>
           )}
 
@@ -392,7 +392,7 @@ export default function AdminKOCPending({ embedded = false, onCountChange } = {}
                   <td colSpan={5}>
                     <div className="py-20 text-center text-muted font-bold flex flex-col items-center gap-3">
                       <Clock size={32} className="text-edge" />
-                      <span>目前沒有待審核的 KOC 申請</span>
+                      <span>目前沒有待確認的 KOC 申請</span>
                     </div>
                   </td>
                 </tr>

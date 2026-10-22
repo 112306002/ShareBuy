@@ -342,7 +342,7 @@ def _review_mode_from_request(request):
     if review_mode in (None, ''):
         return None, None
     if review_mode not in ('vendor', 'platform'):
-        return None, Response({'success': False, 'err': '審核方式只能是廠商審核或平台審核'},
+        return None, Response({'success': False, 'err': '處理方式只能是廠商確認或平台自動加入'},
                               status=http_status.HTTP_400_BAD_REQUEST)
     return review_mode, None
 
@@ -4153,7 +4153,7 @@ def admin_coupon_disable_review(request):
     if len(review_note) > COUPON_DISABLE_NOTE_MAX:
         return Response({
             'success': False,
-            'err': f'審核備註最多 {COUPON_DISABLE_NOTE_MAX} 個字',
+            'err': f'備註最多 {COUPON_DISABLE_NOTE_MAX} 個字',
         }, status=status.HTTP_400_BAD_REQUEST)
 
     with transaction.atomic():
@@ -4173,7 +4173,7 @@ def admin_coupon_disable_review(request):
         if req.status != 'pending':
             return Response({
                 'success': False,
-                'err': f'這筆申請{COUPON_DISABLE_STATUS_LABELS.get(req.status, req.status)}，不能重複審核',
+                'err': f'這筆申請{COUPON_DISABLE_STATUS_LABELS.get(req.status, req.status)}，不能重複處理',
             }, status=status.HTTP_400_BAD_REQUEST)
 
         coupon = CouponNew.objects.select_for_update().get(coupon_id=req.coupon_id)
@@ -4200,7 +4200,7 @@ def admin_coupon_disable_review(request):
             vendor=req.vendor,
             action_reason=(
                 f'優惠碼 {coupon.promotion_code}｜廠商理由：{req.reason}'
-                + (f'｜審核備註：{review_note}' if review_note else '')
+                + (f'｜備註：{review_note}' if review_note else '')
             ),
         )
 
@@ -4475,7 +4475,7 @@ def koc_approve(request):
     if koc.approval_status != 'pending':
         return Response({
             "success": False,
-            "err": f"此申請目前狀態為「{koc.get_approval_status_display()}」，無法審核"
+            "err": f"此申請目前狀態為「{koc.get_approval_status_display()}」，無法處理"
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     # 更新 KOC 審核狀態
@@ -4506,7 +4506,7 @@ def koc_approve(request):
         "success": True,
         "err": "",
         "koc_id": koc.koc_id,
-        "message": "審核已通過"
+        "message": "已確認通過"
     }, status=http_status.HTTP_200_OK)
 
 
@@ -4546,7 +4546,7 @@ def koc_reject(request):
     if koc.approval_status != 'pending':
         return Response({
             "success": False,
-            "err": f"此申請目前狀態為「{koc.get_approval_status_display()}」，無法審核"
+            "err": f"此申請目前狀態為「{koc.get_approval_status_display()}」，無法處理"
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     # 更新 KOC 審核狀態
@@ -4728,7 +4728,7 @@ from api.models import Admins, User, Order, Transactions, AdminAuditLogs
 MISSION_ADMIN_ROLES = {'super_admin', 'reviewer'}
 MISSION_STAGE_LABELS = {
     'writing': '撰寫文案',
-    'reviewing': '文案審核中',
+    'reviewing': '文案確認中',
     'publishing': '待發佈',
     'promoting': '推廣中',
     'completed': '已結案',
@@ -5085,7 +5085,7 @@ def admin_login(request):
 # POST /platform/admins/create
 # Body: Admin_id（操作者）, Name, Email, Password, Role（reviewer / finance / catalog / support / super_admin）
 ADMIN_ACCOUNT_ROLES = {'reviewer', 'finance', 'catalog', 'support', 'super_admin'}
-ADMIN_ROLE_LABELS = {'reviewer': '審核員', 'finance': '財務管理', 'catalog': '上架人員', 'support': '平台客服', 'super_admin': '超級管理員'}
+ADMIN_ROLE_LABELS = {'reviewer': '營運專員', 'finance': '財務管理', 'catalog': '上架人員', 'support': '平台客服', 'super_admin': '超級管理員'}
 ADMIN_PASSWORD_MIN_LENGTH = 8
 
 
@@ -5348,7 +5348,7 @@ AUDIT_ACTION_LABELS = {
     'reject_koc': '退回 KOC 申請',
     'approve_vendor': '核准廠商入駐',
     'reject_vendor': '退回廠商申請',
-    'review_vendor': '更新廠商審核狀態',
+    'review_vendor': '更新廠商確認狀態',
     'generate_vendor_monthly_settlement': '產生廠商貨款月結單',
     'confirm_vendor_settlement_paid': '確認廠商貨款已撥付',
     'confirm_vendor_settlement_failed': '廠商貨款撥付失敗',
@@ -5361,7 +5361,7 @@ AUDIT_ACTION_LABELS = {
     'settle_campaign_earnings': '結算活動分潤',
     'resolve_return_dispute_approve': '退貨爭議：同意退款',
     'resolve_return_dispute_reject': '退貨爭議：維持拒絕',
-    'notify_vendor_review_overdue': '提醒廠商審核逾期',
+    'notify_vendor_review_overdue': '提醒廠商確認逾期',
     'create_admin': '新增管理員帳號',
     'update_product_cost': '設定商品成本價',
     'return_confirm_received': '平台確認收到退貨',

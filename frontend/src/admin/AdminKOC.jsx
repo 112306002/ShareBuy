@@ -25,7 +25,7 @@ export default function AdminKOC() {
       .then((res) => {
         if (res.data.success) setPendingCount((res.data.pending_list || []).length);
       })
-      .catch((err) => console.error('載入待審核數量失敗', err));
+      .catch((err) => console.error('載入待確認數量失敗', err));
   }, []);
 
   // 每次切回「已通過的 KOC」都重新抓，剛在待審核分頁同意的人才會出現
@@ -94,8 +94,8 @@ export default function AdminKOC() {
           </h1>
           <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">
             {tab === 'accounts'
-              ? '檢視平台所有已通過審核的 KOC 資料與社群狀態。'
-              : '審核使用者申請成為 KOC 的資格，確認社群帳號後同意或拒絕。'}
+              ? '檢視平台所有已通過確認的 KOC 資料與社群狀態。'
+              : '確認使用者申請成為 KOC 的資格，檢視社群帳號後同意或婉拒。'}
           </p>
         </div>
 
@@ -137,9 +137,9 @@ export default function AdminKOC() {
             tab === 'pending' ? 'border-brand text-brand' : 'border-transparent text-muted hover:text-ink'
           }`}
         >
-          <ClipboardCheck size={16} /> 待審核申請
+          <ClipboardCheck size={16} /> 待確認申請
           {pendingCount > 0 && (
-            <span className="min-w-[1.25rem] h-5 px-1.5 rounded-full bg-brand text-white text-[10px] sm:text-[11px] font-black flex items-center justify-center" aria-label={`${pendingCount} 筆待審核`}>
+            <span className="min-w-[1.25rem] h-5 px-1.5 rounded-full bg-brand text-white text-[10px] sm:text-[11px] font-black flex items-center justify-center" aria-label={`${pendingCount} 筆待確認`}>
               {pendingCount > 99 ? '99+' : pendingCount}
             </span>
           )}
@@ -159,7 +159,7 @@ export default function AdminKOC() {
           {!loading && !error && filteredKOCs.length === 0 && (
             <div className="p-10 text-center text-sm font-bold text-muted flex flex-col items-center gap-3">
               <Users size={28} className="text-edge" />
-              <span>目前沒有已通過審核的 KOC</span>
+              <span>目前沒有已通過確認的 KOC</span>
             </div>
           )}
 
@@ -232,7 +232,7 @@ export default function AdminKOC() {
 
               {!loading && !error && filteredKOCs.length === 0 && (
                 <tr>
-                  <td colSpan="4" className="px-6 py-16 text-center text-sm font-bold text-muted">目前沒有已通過審核的 KOC</td>
+                  <td colSpan="4" className="px-6 py-16 text-center text-sm font-bold text-muted">目前沒有已通過確認的 KOC</td>
                 </tr>
               )}
 

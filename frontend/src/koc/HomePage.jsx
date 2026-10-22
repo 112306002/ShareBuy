@@ -277,7 +277,7 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
         }
         return (
           <button disabled className="w-full bg-cream text-muted py-3 md:py-3.5 rounded-xl md:rounded-2xl font-bold text-xs md:text-sm cursor-not-allowed flex items-center justify-center gap-1.5 md:gap-2">
-            <Clock size={16}/> 廠商審核中
+            <Clock size={16}/> 廠商確認中
           </button>
         );
       case 3:

@@ -1417,7 +1417,7 @@ export default function Campaigns() {
 
       if (response.data?.success === false) {
         throw new Error(
-          response.data.err || '審核失敗'
+          response.data.err || '確認失敗'
         )
       }
 
@@ -1446,7 +1446,7 @@ export default function Campaigns() {
 
 
       setKocError(
-        getErrorMessage(error, '審核失敗')
+        getErrorMessage(error, '確認失敗')
       )
     } finally {
       setReviewingApplicationId(null)
@@ -1928,7 +1928,7 @@ export default function Campaigns() {
             <table className="w-full text-left border-collapse min-w-[800px]">
               <thead>
                 <tr className="bg-mist border-b border-edge sticky top-0 z-10">
-                  {['KOC 資訊', '審核狀態', '歷史違規', '平均接案銷售額', '帶來訂單', '創造 GMV', '審核'].map(h => (
+                  {['KOC 資訊', '確認狀態', '歷史違規', '平均接案銷售額', '帶來訂單', '創造 GMV', '確認'].map(h => (
                     <th
                       key={h}
                       className={cn(
@@ -1995,7 +1995,7 @@ export default function Campaigns() {
                             koc.status === 'approved' ? 'bg-green-50 text-green-700' : 
                             koc.status === 'rejected' ? 'bg-red-50 text-red-600' : 'bg-brand-soft text-brand'
                           )}>
-                          {{ pending: '待審核', approved: '已通過', rejected: '已拒絕' }[koc.status] || koc.status}
+                          {{ pending: '待確認', approved: '已確認合作', rejected: '已婉拒' }[koc.status] || koc.status}
                         </span>
                       </td>
 
@@ -2041,7 +2041,7 @@ export default function Campaigns() {
                           </div>
                         ) : (
                           <span className="text-xs font-bold text-muted whitespace-nowrap">
-                            已完成審核
+                            已確認
                           </span>
                         )}
                       </td>

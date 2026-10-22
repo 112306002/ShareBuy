@@ -8,7 +8,7 @@ import { getKOCList, getKOCDetail } from '../api/platform';
 import MissionActionModal from './MissionActionModal';
 import { formatApiError } from '../errorMessage';
 
-const STAGE_LABELS = { 0: '撰寫文案', 1: '文案審核中', 2: '待發佈', 3: '推廣中', 4: '已結案' };
+const STAGE_LABELS = { 0: '撰寫文案', 1: '文案確認中', 2: '待發佈', 3: '推廣中', 4: '已結案' };
 
 
 export default function AdminKocDetail() {

@@ -35,7 +35,7 @@ function StatusBadge({ status }) {
     complete: { text: "訂單已完成", className: "bg-[#E8F5E8] text-[#4A9B4A]" },
     cancelled: { text: "已取消", className: "bg-[#F5EAE8] text-brand" },
     shipping: { text: "運送中", className: "bg-[#E8EEF5] text-[#4A6A9B]" },
-    requested: { text: "退貨審核中", className: "bg-[#FFF8E7] text-[#9A6700]" },
+    requested: { text: "退貨申請處理中", className: "bg-[#FFF8E7] text-[#9A6700]" },
     approved: { text: "已同意退貨", className: "bg-[#FFF8E7] text-[#9A6700]" },
     rejected: { text: "退貨被拒絕", className: "bg-[#F5EAE8] text-brand" },
     disputed: { text: "爭議處理中", className: "bg-brand-soft text-brand" },

@@ -59,7 +59,7 @@ export default function AdminVendors() {
   const renderStatusBadge = (status) => {
     const styleMap = {
       approved: { bg: 'bg-brand-soft', text: 'text-brand', border: 'border-brand/20', dot: 'bg-brand', label: '已通過' },
-      pending: { bg: 'bg-cream', text: 'text-gold', border: 'border-gold/30', dot: 'bg-gold', label: '待審核' },
+      pending: { bg: 'bg-cream', text: 'text-gold', border: 'border-gold/30', dot: 'bg-gold', label: '待確認' },
       rejected: { bg: 'bg-mist', text: 'text-muted', border: 'border-edge', dot: 'bg-muted', label: '已拒絕' },
     };
     const currentStyle = styleMap[status] || { bg: 'bg-mist', text: 'text-muted', border: 'border-edge', dot: 'bg-muted', label: '未知狀態' };

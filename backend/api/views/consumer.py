@@ -1904,7 +1904,7 @@ def cancel_order(request):
 
     if order.order_status == 'cancel_requested':
         return Response(
-            {'success': False, 'err': '取消申請審核中，請等待廠商回覆'},
+            {'success': False, 'err': '取消申請處理中，請等待廠商回覆'},
             status=status.HTTP_400_BAD_REQUEST
         )
 

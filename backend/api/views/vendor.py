@@ -2966,11 +2966,11 @@ def _notify_application_result(application, review_result):
         create_notification(
             user=application.koc.user,
             category="koc",
-            title="接案申請已通過" if review_result == "approved" else "接案申請被拒絕",
+            title="接案申請已確認合作" if review_result == "approved" else "接案申請已被婉拒",
             body=(
-                f"您申請的案件「{application.campaign.name}」已通過審核，可以開始接案囉！"
+                f"您申請的案件「{application.campaign.name}」廠商已確認合作，可以開始接案囉！"
                 if review_result == "approved"
-                else f"您申請的案件「{application.campaign.name}」很可惜未通過審核。"
+                else f"您申請的案件「{application.campaign.name}」很可惜這次廠商婉拒了。"
             ),
             reference_type="koc_home",
         )
@@ -3035,7 +3035,7 @@ def auto_approve_overdue_applications(vendor_id=None, koc_id=None):
             title="KOC 接案申請已自動通過",
             body=(
                 f"{(koc_user.display_name or koc_user.name) if koc_user else 'KOC'} 申請的案件「{application.campaign.name}」"
-                f"超過 {APPLICATION_AUTO_APPROVE_HOURS} 小時未審核，系統已自動通過。"
+                f"超過 {APPLICATION_AUTO_APPROVE_HOURS} 小時未確認，系統已自動通過。"
             ),
             reference_type="vendor_review",
             reference_id=str(application.application_id),
@@ -3112,7 +3112,7 @@ def _vendor_application_review_impl(request):
     if review_result == "rejected" and application.campaign.review_mode == "platform":
         return Response({
             "success": False,
-            "err": "這個活動的接案申請由平台審核，廠商無法拒絕；如有疑問請聯絡平台客服"
+            "err": "這個活動的接案申請由平台處理，廠商無法婉拒；如有疑問請聯絡平台客服"
         }, status=status.HTTP_403_FORBIDDEN)
 
     # 目前新版 Model 中 application.koc 可以為空值
@@ -3154,7 +3154,7 @@ def _vendor_application_review_impl(request):
     except Exception:
         return Response({
             "success": False,
-            "err": internal_error_message("申請審核失敗")
+            "err": internal_error_message("申請確認失敗")
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     _notify_application_result(application, review_result)
@@ -4165,7 +4165,7 @@ def vendor_return_review(request):
     """已停用：退貨已改由平台處理：符合鑑賞期的退貨會自動核准，廠商不需要審核"""
     return Response({
         "success": False,
-        "err": "退貨已改由平台處理：符合鑑賞期的退貨會自動核准，廠商不需要審核",
+        "err": "退貨已改由平台處理：符合鑑賞期的退貨會自動核准，廠商不需要處理",
     }, status=status.HTTP_410_GONE)
 
 
@@ -4260,7 +4260,7 @@ def vendor_order_respond_cancel_request(request):
     if order.order_status != "cancel_requested":
         return Response({
             "success": False,
-            "err": "此訂單目前沒有待審核的取消申請"
+            "err": "此訂單目前沒有待處理的取消申請"
         }, status=status.HTTP_400_BAD_REQUEST)
 
     payment_tx = None
@@ -4482,7 +4482,7 @@ def vendor_coupon_update_status(request):
     """
     return Response({
         "success": False,
-        "err": "廠商不能直接變更優惠碼狀態，停用請填寫理由送平台審核",
+        "err": "廠商不能直接變更優惠碼狀態，停用請填寫理由送平台確認",
     }, status=status.HTTP_403_FORBIDDEN)
 
 
@@ -4501,7 +4501,7 @@ def vendor_coupon_disable_request(request):
     if len(reason) < COUPON_DISABLE_REASON_MIN:
         return Response({
             'success': False,
-            'err': f'請填寫停用理由（至少 {COUPON_DISABLE_REASON_MIN} 個字），平台會依理由審核',
+            'err': f'請填寫停用理由（至少 {COUPON_DISABLE_REASON_MIN} 個字），平台會依理由確認',
         }, status=status.HTTP_400_BAD_REQUEST)
     if len(reason) > COUPON_DISABLE_REASON_MAX:
         return Response({
@@ -4540,7 +4540,7 @@ def vendor_coupon_disable_request(request):
         if CouponDisableRequest.objects.filter(coupon=coupon, status='pending').exists():
             return Response({
                 'success': False,
-                'err': '這張優惠碼已經有停用申請在審核中',
+                'err': '這張優惠碼已經有停用申請在確認中',
             }, status=status.HTTP_400_BAD_REQUEST)
 
         req = CouponDisableRequest.objects.create(

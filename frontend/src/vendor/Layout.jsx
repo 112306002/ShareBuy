@@ -13,7 +13,7 @@ const titles = {
   '/vendor/koc': { en: 'KOC Partners', title: 'KOC 合作管理', sub: '追蹤 KOC 推廣成效與優惠碼使用情況' },
   '/vendor/orders': { en: 'Orders', title: '訂單管理', sub: '透過優惠碼追蹤每筆 KOC 帶入訂單' },
   '/vendor/analytics': { en: 'Analytics', title: '成效分析', sub: '查看活動、訂單、商品與優惠碼帶來的實際成效' },
-  '/vendor/review': { en: 'Review', title: '審核管理', sub: '審核 KOC 的合作申請；核准後 KOC 直接發文並上傳作品連結' },
+  '/vendor/review': { en: 'Review', title: '申請確認', sub: '確認 KOC 的合作申請；確認合作後 KOC 直接發文並上傳作品連結' },
   '/vendor/chat': { en: 'Chat', title: '聊天室', sub: '與顧客即時溝通' },
   '/vendor/settings': { en: 'Settings', title: '設定', sub: '管理帳號資訊與通知偏好' },
   '/vendor/support': { en: 'Support', title: '客服諮詢', sub: '有任何問題都可以在這裡詢問客服' },
