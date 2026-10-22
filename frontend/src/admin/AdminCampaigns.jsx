@@ -1576,7 +1576,7 @@ export default function AdminCampaigns() {
   if (!vendorId && !vendorsLoading) {
     return (
       <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-300 p-4 sm:p-0">
-        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+        <div className="flex flex-col xl:flex-row xl:items-end xl:justify-between gap-4">
           <div>
             <p className="font-mono text-brand font-medium text-[10px] md:text-xs tracking-[0.25em] mb-2 md:mb-2.5 uppercase">CAMPAIGNS</p>
             <h1 className="text-2xl md:text-[28px] font-display font-bold text-ink">推廣活動與商品總覽</h1>
@@ -1613,7 +1613,7 @@ export default function AdminCampaigns() {
     <div className="space-y-6 sm:space-y-8 animate-in fade-in duration-300 p-4 sm:p-0">
       
       <div className="flex flex-col gap-3 sm:gap-4 mb-4 sm:mb-8">
-        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+        <div className="flex flex-col xl:flex-row xl:items-end xl:justify-between gap-4">
           <div>
             <p className="font-mono text-brand font-medium text-[10px] md:text-xs tracking-[0.25em] mb-2 md:mb-2.5 uppercase">CAMPAIGNS</p>
             <h1 className="text-2xl md:text-[28px] font-display font-bold text-ink">推廣活動與商品總覽</h1>

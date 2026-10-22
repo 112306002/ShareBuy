@@ -164,23 +164,23 @@ export default function AdminApp() {
 
       {isMobileMenuOpen && (
         <div 
-          className="fixed inset-0 bg-black/40 backdrop-blur-sm z-20 md:hidden transition-opacity"
+          className="fixed inset-0 bg-black/40 backdrop-blur-sm z-20 lg:hidden transition-opacity"
           onClick={() => setIsMobileMenuOpen(false)}
         />
       )}
 
       {/* 側邊欄 (支援響應式滑動，桌面版可收合) */}
-      <aside className={`${isSidebarCollapsed ? 'md:w-20' : 'md:w-64'} w-64 bg-white border-r border-edge flex flex-col fixed h-full z-30 transition-all duration-300 ease-in-out ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0`}>
+      <aside className={`${isSidebarCollapsed ? 'lg:w-20' : 'lg:w-64'} w-64 bg-white border-r border-edge flex flex-col fixed h-full z-30 transition-all duration-300 ease-in-out ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}>
         <button
           onClick={() => setIsSidebarCollapsed(v => !v)}
-          className="hidden md:flex absolute top-20 -right-3 w-6 h-6 bg-white border border-edge rounded-full items-center justify-center shadow-sm hover:bg-cream transition-colors z-40"
+          className="hidden lg:flex absolute top-20 -right-3 w-6 h-6 bg-white border border-edge rounded-full items-center justify-center shadow-sm hover:bg-cream transition-colors z-40"
         >
           {isSidebarCollapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
         </button>
 
         <div className="h-16 md:h-20 flex items-center px-4 border-b border-edge cursor-pointer" onClick={() => navigate('/admin')}>
 
-          <div className={`bg-cream w-full px-2.5 py-2 rounded-xl flex items-center gap-2 hover:bg-edge transition-colors shadow-sm ${isSidebarCollapsed ? 'md:justify-center' : ''}`}>
+          <div className={`bg-cream w-full px-2.5 py-2 rounded-xl flex items-center gap-2 hover:bg-edge transition-colors shadow-sm ${isSidebarCollapsed ? 'lg:justify-center' : ''}`}>
             <img
               src={LogoIcon}
               alt="ShareBuy Logo"
@@ -211,10 +211,10 @@ export default function AdminApp() {
               <div key={section.group || 'top'} className={index > 0 && (heading || isSystem) ? 'mt-4' : ''}>
                 {/* 桌面版收合時只剩圖示，組名改成一條細線 */}
                 {heading && isSidebarCollapsed && (
-                  <div className="hidden md:block mx-3 mb-2 border-t border-edge" />
+                  <div className="hidden lg:block mx-3 mb-2 border-t border-edge" />
                 )}
                 {heading && (
-                  <div className={`px-4 pb-1.5 text-[11px] font-bold tracking-wider text-muted/70 ${isSidebarCollapsed ? 'md:hidden' : ''}`}>
+                  <div className={`px-4 pb-1.5 text-[11px] font-bold tracking-wider text-muted/70 ${isSidebarCollapsed ? 'lg:hidden' : ''}`}>
                     {heading}
                   </div>
                 )}
@@ -228,7 +228,7 @@ export default function AdminApp() {
                         key={item.id}
                         onClick={() => navigate(item.path)}
                         title={isSidebarCollapsed ? item.label : undefined}
-                        className={`w-full flex items-center gap-3 ${isSidebarCollapsed ? 'md:justify-center' : ''} px-4 py-3 md:py-3.5 rounded-full font-bold text-sm transition-all ${isActive
+                        className={`w-full flex items-center gap-3 ${isSidebarCollapsed ? 'lg:justify-center' : ''} px-4 py-3 md:py-3.5 rounded-full font-bold text-sm transition-all ${isActive
                             ? 'bg-brand-soft text-brand'
                             : 'text-muted hover:bg-cream hover:text-ink'
                           }`}
@@ -256,13 +256,13 @@ export default function AdminApp() {
       </aside>
 
       {/* 主要內容區 */}
-      <main className={`flex-1 w-full ${isSidebarCollapsed ? 'md:ml-20' : 'md:ml-64'} flex flex-col min-h-screen transition-all duration-300`}>
+      <main className={`flex-1 min-w-0 w-full ${isSidebarCollapsed ? 'lg:ml-20' : 'lg:ml-64'} flex flex-col min-h-screen transition-all duration-300`}>
 
         {/* 頂部 Header */}
-        <header className="h-16 md:h-20 bg-white/80 backdrop-blur-md border-b border-edge sticky top-0 z-10 flex items-center justify-between md:justify-end px-4 md:px-10">
+        <header className="h-16 md:h-20 bg-white/80 backdrop-blur-md border-b border-edge sticky top-0 z-10 flex items-center justify-between lg:justify-end px-4 md:px-10">
           
           <button 
-            className="md:hidden p-2 text-ink hover:bg-cream rounded-lg transition-colors"
+            className="lg:hidden p-2 text-ink hover:bg-cream rounded-lg transition-colors"
             onClick={() => setIsMobileMenuOpen(true)}
           >
             <Menu size={24} />

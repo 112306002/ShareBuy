@@ -223,7 +223,7 @@ export default function AdminOverview({ currentRole }) {
       {/* =========================================
           數據卡片區 
       ========================================== */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-6">
         
         <div className="bg-white p-5 sm:p-6 rounded-[1.5rem] shadow-sm border border-edge hover:border-gold transition-all group">
           <div className="flex justify-between items-start mb-2">
@@ -297,7 +297,7 @@ export default function AdminOverview({ currentRole }) {
       {/* =========================================
           下方佈局：圖表 (左) 與 系統動態 (右)
       ========================================== */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 pt-4 sm:pt-6 md:pt-8">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 sm:gap-6 pt-4 sm:pt-6 md:pt-8">
         
         {/* 左側：網站流量趨勢（GA4） */}
         <SiteTrafficChart />

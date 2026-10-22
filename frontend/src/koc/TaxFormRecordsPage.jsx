@@ -11,10 +11,10 @@ function formatDateTime(value) {
 
 function FormRow({ form }) {
   return (
-    <div className="grid grid-cols-5 px-8 py-5 items-center text-sm border-b border-edge last:border-0 hover:bg-mist transition-colors">
-      <div className="font-black text-brand">NT$ {(form.amount || 0).toLocaleString()}</div>
-      <div className="text-muted font-medium">{formatDateTime(form.submitted_at)}</div>
-      <div className="text-muted font-medium">{form.reviewed_at ? formatDateTime(form.reviewed_at) : '-'}</div>
+    <div className="grid grid-cols-2 gap-x-4 gap-y-3 px-5 py-4 md:grid-cols-5 md:gap-0 md:px-8 md:py-5 items-center text-sm border-b border-edge last:border-0 hover:bg-mist transition-colors">
+      <div className="col-span-2 md:col-span-1 font-black text-brand"><span className="md:hidden block text-[11px] font-bold text-muted mb-0.5">金額</span>NT$ {(form.amount || 0).toLocaleString()}</div>
+      <div className="text-muted font-medium text-xs md:text-sm"><span className="md:hidden block text-[11px] font-bold text-muted/70 mb-0.5">申報時間</span>{formatDateTime(form.submitted_at)}</div>
+      <div className="text-muted font-medium text-xs md:text-sm"><span className="md:hidden block text-[11px] font-bold text-muted/70 mb-0.5">審核時間</span>{form.reviewed_at ? formatDateTime(form.reviewed_at) : '-'}</div>
       <div>
         <a
           href={`/tax-form-print/${form.form_id}`}
@@ -41,8 +41,8 @@ function FormRow({ form }) {
 
 function FormsTable({ records, emptyText }) {
   return (
-    <div className="w-full bg-white rounded-3xl border border-edge shadow-sm overflow-hidden">
-      <div className="grid grid-cols-5 px-8 py-4 bg-mist border-b border-edge text-muted text-sm font-bold">
+    <div className="w-full bg-white rounded-2xl md:rounded-3xl border border-edge shadow-sm overflow-hidden">
+      <div className="hidden md:grid grid-cols-5 px-8 py-4 bg-mist border-b border-edge text-muted text-sm font-bold">
         <span>金額</span>
         <span>申報時間</span>
         <span>審核時間</span>
@@ -96,12 +96,12 @@ export default function TaxFormRecordsPage({ onBack }) {
         返回我的收益
       </button>
 
-      <h2 className="text-[28px] font-display font-bold mb-6 text-ink">勞報單紀錄</h2>
+      <h2 className="text-2xl md:text-[28px] font-display font-bold mb-6 text-ink">勞報單紀錄</h2>
 
       <div className="flex gap-2 w-full sm:w-auto mb-6">
         <button
           onClick={() => setActiveTab('reviewing')}
-          className={`flex-1 sm:flex-none px-6 py-2 rounded-full font-bold text-sm transition-all shadow-sm ${
+          className={`flex-1 sm:flex-none px-3 sm:px-6 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap transition-all shadow-sm ${
             activeTab === 'reviewing'
               ? 'bg-brand text-white'
               : 'bg-white border border-edge text-muted hover:bg-cream'
@@ -111,7 +111,7 @@ export default function TaxFormRecordsPage({ onBack }) {
         </button>
         <button
           onClick={() => setActiveTab('completed')}
-          className={`flex-1 sm:flex-none px-6 py-2 rounded-full font-bold text-sm transition-all shadow-sm ${
+          className={`flex-1 sm:flex-none px-3 sm:px-6 py-2 rounded-full font-bold text-xs sm:text-sm whitespace-nowrap transition-all shadow-sm ${
             activeTab === 'completed'
               ? 'bg-brand text-white'
               : 'bg-white border border-edge text-muted hover:bg-cream'
