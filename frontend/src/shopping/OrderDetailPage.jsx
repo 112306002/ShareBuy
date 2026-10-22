@@ -737,7 +737,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
         {!isCancelled && orderData.order_status === "cancel_requested" && (
           <div className="mt-6 md:mt-8 border-t border-edge pt-5 md:pt-6 text-center">
             <div className="text-xs md:text-sm font-bold text-[#9A6700]">
-              取消申請審核中
+              取消申請處理中
             </div>
 
             <div className="mt-1 text-[10px] md:text-xs text-muted">

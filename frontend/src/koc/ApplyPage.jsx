@@ -90,7 +90,7 @@ export default function ApplyPage() {
         setCurrentTask(product);
         setPendingProducts(prev => prev.filter(p => p.id !== product.id));
         setAppliedProducts(prev => [
-          { ...product, status: '審核中' },
+          { ...product, status: '確認中' },
           ...prev
         ]);
         setShowModal(true);

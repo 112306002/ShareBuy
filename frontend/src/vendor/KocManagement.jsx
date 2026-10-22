@@ -44,7 +44,7 @@ const couponStatusLabels = {
 const missionStageLabels = {
   pending: '等待開始',
   writing: '撰寫文案',
-  reviewing: '文案審核中',
+  reviewing: '文案確認中',
   publishing: '等待發布',
   promoting: '推廣中',
   completed: '任務完成'
@@ -161,7 +161,7 @@ function DisableRequestTag({ request }) {
   return (
     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFF8E7] text-[#9A6700] text-[10px] font-bold whitespace-nowrap">
       <Clock size={11} />
-      停用審核中
+      停用確認中
     </span>
   )
 }
@@ -176,7 +176,7 @@ function DisableRequestStatus({ request }) {
   }[request.status] || 'bg-mist border-edge text-ink'
 
   const title = {
-    pending: '停用申請審核中',
+    pending: '停用申請確認中',
     approved: '平台已核准停用',
     rejected: '平台未核准停用，優惠碼維持啟用'
   }[request.status] || request.status_label
@@ -213,8 +213,8 @@ function DisableRequestForm({ submitting, onCancel, onSubmit }) {
       <div>
         <div className="text-sm font-black text-ink">申請停用優惠碼</div>
         <p className="text-[11px] sm:text-xs font-bold text-muted mt-1 leading-relaxed">
-          停用優惠碼等於終止與這位 KOC 的推廣合作，需要平台審核。請具體說明原因（例如內容有損企業形象），
-          平台審核通過後優惠碼才會停用，審核期間優惠碼仍可使用。
+          停用優惠碼等於終止與這位 KOC 的推廣合作，需要平台確認。請具體說明原因（例如內容有損企業形象），
+          平台確認後優惠碼才會停用，確認期間優惠碼仍可使用。
         </p>
       </div>
 
@@ -441,7 +441,7 @@ function CouponDetailModal({
             <AlertCircle size={14} className="shrink-0 mt-0.5" />
             <span>
               優惠碼在廠商核准接案申請時即會自動啟用，KOC 不需要等上傳作品連結。
-              若需停用，請送出停用申請由平台審核，廠商無法直接停用或重新啟用。
+              若需停用，請送出停用申請由平台確認，廠商無法直接停用或重新啟用。
             </span>
           </div>
         </div>
@@ -658,7 +658,7 @@ export default function KocManagement() {
       )
 
       setRequestFormOpen(false)
-      toast.success('已送出停用申請，平台審核後會通知您')
+      toast.success('已送出停用申請，平台確認後會通知您')
     } catch (error) {
       toast.error(
         getErrorMessage(error, '停用申請送出失敗')

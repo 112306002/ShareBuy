@@ -210,7 +210,7 @@ export default function AdminLogin() {
           </h2>
           <div className="space-y-3">
             <p className="text-brand-dark/80 text-sm lg:text-base leading-relaxed font-medium">
-              管理平台營運、審核 KOC 資格、追蹤專案成效。一切盡在掌握之中。
+              管理平台營運、確認 KOC 資格、追蹤專案成效。一切盡在掌握之中。
             </p>
           </div>
         </div>

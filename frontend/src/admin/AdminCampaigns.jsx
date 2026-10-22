@@ -37,7 +37,7 @@ function ReviewModeTag({ mode }) {
       isPlatform ? 'bg-brand-soft text-brand' : 'bg-cream text-ink'
     )}>
       <UserCheck size={11} className="shrink-0" />
-      {isPlatform ? '平台審核・自動通過' : '廠商審核'}
+      {isPlatform ? '平台自動加入' : '廠商確認'}
     </span>
   )
 }
@@ -139,7 +139,7 @@ function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }) {
 const STEPS = ['任務與時程', '推廣商品', '分潤與折扣', '確認發佈']
 
 const REVIEW_MODE_OPTIONS = [
-  { value: 'vendor', label: '廠商審核', hint: '廠商在「審核管理」自己通過或拒絕 KOC 的接案申請' },
+  { value: 'vendor', label: '廠商確認', hint: '廠商在「申請確認」自己確認合作或婉拒 KOC 的接案申請' },
   { value: 'platform', label: '交給平台（自動通過）', hint: 'KOC 申請後直接通過，廠商只能查看、不能拒絕' },
 ]
 
@@ -176,7 +176,7 @@ function VendorPicker({ vendors, loading, value, onChange }) {
         className="bg-transparent text-sm font-bold text-ink outline-none w-full sm:w-56"
       >
         {loading && <option value="">載入廠商清單中...</option>}
-        {!loading && vendors.length === 0 && <option value="">目前沒有已通過審核的廠商</option>}
+        {!loading && vendors.length === 0 && <option value="">目前沒有已通過確認的廠商</option>}
         {!loading && vendors.map(v => (
           <option key={v.Vendor_id} value={v.Vendor_id}>{v.Company_name}</option>
         ))}
@@ -618,7 +618,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       }
 
       if (response.data?.auto_approved_count > 0) {
-        toast.success(`已改為平台審核，原本待審的 ${response.data.auto_approved_count} 筆接案申請已自動通過`)
+        toast.success(`已改為平台自動加入，原本待確認的 ${response.data.auto_approved_count} 筆接案申請已自動通過`)
       }
 
       onComplete({
@@ -765,7 +765,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
           </div>
 
           <div className="flex flex-col gap-1.5 pt-2">
-            <label className="text-xs font-bold text-muted uppercase tracking-wider">KOC 接案審核方式 *</label>
+            <label className="text-xs font-bold text-muted uppercase tracking-wider">KOC 接案處理方式 *</label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {REVIEW_MODE_OPTIONS.map(option => (
                 <button
@@ -784,7 +784,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 </button>
               ))}
             </div>
-            <p className="text-[10px] text-muted mt-0.5 ml-1">請先跟廠商確認要不要自己審核；之後改成平台審核時，還在等審核的申請會一併自動通過</p>
+            <p className="text-[10px] text-muted mt-0.5 ml-1">請先跟廠商確認要不要自己處理申請；之後改成平台自動加入時，還在等確認的申請會一併自動通過</p>
           </div>
           {selectedBoundCampaigns.length > 0 && (
             <div className={cn(
@@ -1873,7 +1873,7 @@ export default function AdminCampaigns() {
                      <Clock size={14}/> 截止後優惠碼展延：{selectedTask.promoDays || 7} 天
                    </span>
                    <span className="flex items-center gap-1.5 bg-mist text-muted px-3 py-1.5 rounded-lg border border-edge">
-                     <UserCheck size={14}/> 接案審核：{selectedTask.reviewMode === 'platform' ? '交給平台（自動通過）' : '廠商審核'}
+                     <UserCheck size={14}/> 接案處理：{selectedTask.reviewMode === 'platform' ? '交給平台（自動加入）' : '廠商確認'}
                    </span>
                 </div>
               </div>
@@ -1929,7 +1929,7 @@ export default function AdminCampaigns() {
                   </div>
                 </div>
                 <p className="text-[11px] font-bold text-muted mt-4 sm:mt-0">
-                  KOC 接案申請由審核員在「KOC 接案申請」頁審核
+                  KOC 接案申請由營運專員在「KOC 接案申請」頁確認
                 </p>
               </div>
             </div>

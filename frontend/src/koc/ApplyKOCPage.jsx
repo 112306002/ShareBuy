@@ -170,13 +170,13 @@ export default function ApplyKOCPage({ onSubmit, onViewIntro }) {
 
             {isPending && (
                 <div className="mb-6 md:mb-8 rounded-xl md:rounded-2xl bg-amber-50 border border-amber-200 px-5 py-4 md:px-6 md:py-4 text-xs md:text-sm text-amber-700 font-bold leading-relaxed shadow-sm">
-                    您的申請正在審核中，請耐心等候，審核期間無法重新提交。
+                    您的申請正在確認中，請耐心等候，確認期間無法重新提交。
                 </div>
             )}
 
             {isRejected && (
                 <div className="mb-6 md:mb-8 rounded-xl md:rounded-2xl bg-red-50 border border-red-200 px-5 py-4 md:px-6 md:py-4 text-xs md:text-sm text-red-700 leading-relaxed shadow-sm">
-                    <p className="font-bold mb-1">您的申請未通過審核</p>
+                    <p className="font-bold mb-1">您的申請未通過確認</p>
                     {rejectReason && <p className="text-red-600">原因：{rejectReason}</p>}
                     <p className="mt-2 text-[10px] md:text-xs text-red-500 font-bold">您可以修改資料後重新提交申請。</p>
                 </div>
@@ -220,7 +220,7 @@ export default function ApplyKOCPage({ onSubmit, onViewIntro }) {
                         <h3 className="text-base md:text-lg font-bold text-slate-700">社群帳號</h3>
                         <span className="text-[10px] md:text-xs font-bold text-red-400 mt-1.5 md:mt-0">*請至少填入一項（須為公開帳號）</span>
                     </div>
-                    <p className="mb-5 md:mb-6 text-[11px] md:text-xs text-gray-400">提交後將由管理員審核您的社群帳號</p>
+                    <p className="mb-5 md:mb-6 text-[11px] md:text-xs text-gray-400">提交後將由管理員確認您的社群帳號</p>
                     
                     <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
                         {/* FB */}
@@ -328,8 +328,8 @@ export default function ApplyKOCPage({ onSubmit, onViewIntro }) {
                     <div className="bg-white rounded-2xl md:rounded-[2rem] p-6 md:p-8 max-w-lg w-full shadow-2xl max-h-[85vh] overflow-y-auto custom-scrollbar animate-in zoom-in-95 duration-200">
                         <h3 className="text-lg md:text-xl font-bold text-slate-900 mb-4 md:mb-6">KOC 合作條款</h3>
                         <div className="space-y-3 md:space-y-4 text-xs md:text-sm text-gray-600 leading-relaxed">
-                            <p><strong className="text-slate-800">一、資格與審核</strong><br />
-                            申請人須提供真實且公開之社群帳號資訊，平台將依申請內容進行人工審核，審核結果將於系統中通知。</p>
+                            <p><strong className="text-slate-800">一、資格與確認</strong><br />
+                            申請人須提供真實且公開之社群帳號資訊，平台將依申請內容進行人工確認，確認結果將於系統中通知。</p>
 
                             <p><strong className="text-slate-800">二、內容規範</strong><br />
                             KOC 於合作活動中發布之文案、圖片及連結，須符合平台與相關法規之規定，不得含有虛假、誇大或違法內容。</p>
@@ -363,8 +363,8 @@ export default function ApplyKOCPage({ onSubmit, onViewIntro }) {
                         </div>
                         <h3 className="mb-2 md:mb-3 text-lg md:text-xl font-bold text-slate-900">申請已送出</h3>
                         <p className="mb-6 md:mb-8 text-xs md:text-sm leading-relaxed text-gray-500">
-                            您的 KOC 申請已成功送出，請等待平台審核。<br />
-                            審核通過後，請重新登入即可進入 KOC 專屬功能。
+                            您的 KOC 申請已成功送出，請等待平台確認。<br />
+                            確認通過後，請重新登入即可進入 KOC 專屬功能。
                         </p>
                         <button
                             type="button"

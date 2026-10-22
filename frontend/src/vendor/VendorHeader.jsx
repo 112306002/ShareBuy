@@ -123,7 +123,7 @@ export default function VendorHeader() {
     { label: '活動管理', path: '/vendor/campaigns' },
     { label: '商品管理', path: '/vendor/products' },
     { label: '訂單管理', path: '/vendor/orders' },
-    { label: '審核管理', path: '/vendor/review' },
+    { label: '申請確認', path: '/vendor/review' },
     { label: 'KOC管理', path: '/vendor/koc' },
     { label: '成效分析', path: '/vendor/analytics' },
     { label: '金流管理', path: '/vendor/finance' }

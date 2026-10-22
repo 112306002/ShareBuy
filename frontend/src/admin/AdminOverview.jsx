@@ -31,7 +31,7 @@ function InputField({ label, ...props }) {
 const ADMIN_ROLE_LABELS = {
   super_admin: '超級管理員',
   finance: '財務管理',
-  reviewer: '審核員',
+  reviewer: '營運專員',
   catalog: '上架人員',
   support: '平台客服',
 };
@@ -359,7 +359,7 @@ export default function AdminOverview({ currentRole }) {
                   onChange={(e) => setNewAdmin({...newAdmin, role: e.target.value})}
                   className="w-full rounded-xl border border-edge bg-mist px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-bold text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 appearance-none cursor-pointer"
                 >
-                  <option value="reviewer">審核員 (Reviewer) - 審核廠商、KOC 與接案申請</option>
+                  <option value="reviewer">營運專員 (Reviewer) - 確認廠商、KOC 與接案申請</option>
                   <option value="finance">財務管理 (Finance) - 月結對帳與撥款簽核</option>
                   <option value="catalog">上架人員 (Catalog) - 上架商品、組合與活動</option>
                   <option value="support">平台客服 (Support) - 退貨處理與客服聊天室</option>

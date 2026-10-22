@@ -4,7 +4,7 @@ import { forceCloseKOCMission, revertKOCMissionStage } from '../api/platform';
 import { getErrorMessage } from '../errorMessage';
 
 // 後端 STAGE_CODE_MAP：0 撰寫文案、1 文案審核中、2 待發佈、3 推廣中、4 已結案
-const STAGE_LABELS = { 0: '撰寫文案', 1: '文案審核中', 2: '待發佈', 3: '推廣中', 4: '已結案' };
+const STAGE_LABELS = { 0: '撰寫文案', 1: '文案確認中', 2: '待發佈', 3: '推廣中', 4: '已結案' };
 const COMPLETED = 4;
 
 // 可退回的階段 → 退回後會發生什麼（跟後端 admin_revert_mission_stage 的處理一致）。
@@ -80,7 +80,7 @@ export default function MissionActionModal({ mission, onClose, onDone }) {
         </p>
 
         <div className="bg-mist border border-edge rounded-xl p-3 text-[11px] sm:text-xs text-muted leading-relaxed mb-5">
-          任務階段會隨 KOC 交件、廠商審核與活動期間自動推進，這裡只處理例外狀況。
+          任務階段會隨 KOC 交件、廠商確認與活動期間自動推進，這裡只處理例外狀況。
           所有操作都會寫入操作紀錄，並通知 KOC 與廠商。
         </div>
 

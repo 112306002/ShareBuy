@@ -479,9 +479,9 @@ def apply_mission(request):
                 category='koc',
                 title='有新的 KOC 加入案件' if auto_approved else '有新的 KOC 申請案件',
                 body=(
-                    f'{koc_name} 加入了案件「{campaign_obj.name}」（此活動由平台審核，已自動通過）。'
+                    f'{koc_name} 加入了案件「{campaign_obj.name}」（此活動由平台處理，已自動加入）。'
                     if auto_approved else
-                    f'{koc_name} 申請了案件「{campaign_obj.name}」，請盡快審核。'
+                    f'{koc_name} 申請了案件「{campaign_obj.name}」，請盡快確認。'
                 ),
                 reference_type='vendor_review',
                 reference_id=str(new_application.application_id),
@@ -527,7 +527,7 @@ def mission_submit(request):
     if submission_type_db == 'text':
         return Response({
             "success": False,
-            "err": "已不需要提交文案給廠商審核，請直接發佈貼文並上傳作品連結"
+            "err": "已不需要提交文案給廠商確認，請直接發佈貼文並上傳作品連結"
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     # 驗證目前 stage 是否允許這種提交類型
@@ -1759,7 +1759,7 @@ def koc_apply(request):
 
     if existing_koc:
         if existing_koc.approval_status in ['pending', 'approved']:
-            status_display = '審核中' if existing_koc.approval_status == 'pending' else '已通過'
+            status_display = '確認中' if existing_koc.approval_status == 'pending' else '已通過'
             return Response({
                 "success": False,
                 "err": f"您的申請目前狀態為「{status_display}」，無法重複申請"
@@ -1781,7 +1781,7 @@ def koc_apply(request):
                 "success": True,
                 "err": "",
                 "koc_id": existing_koc.koc_id,
-                "message": "已重新提交申請，請等待審核"
+                "message": "已重新提交申請，請等待確認"
             }, status=http_status.HTTP_200_OK)
 
     # 第一次申請
@@ -1803,7 +1803,7 @@ def koc_apply(request):
         "success": True,
         "err": "",
         "koc_id": koc.koc_id,
-        "message": "申請已送出，請等待審核"
+        "message": "申請已送出，請等待確認"
     }, status=http_status.HTTP_200_OK)
 
 

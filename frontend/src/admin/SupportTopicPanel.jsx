@@ -77,7 +77,7 @@ function MissionDetail({ mission }) {
   );
 }
 
-const STAGE_LABELS = { writing: '撰寫文案', reviewing: '文案審核中', publishing: '待發佈', promoting: '推廣中', completed: '已結案' };
+const STAGE_LABELS = { writing: '撰寫文案', reviewing: '文案確認中', publishing: '待發佈', promoting: '推廣中', completed: '已結案' };
 
 function CampaignDetail({ campaign }) {
   const counts = Object.entries(campaign.mission_stage_counts || {});
@@ -92,7 +92,7 @@ function CampaignDetail({ campaign }) {
       <Field label="任務數">
         {counts.length ? counts.map(([stage, n]) => `${STAGE_LABELS[stage] || stage} ${n}`).join('・') : '還沒有 KOC 接案'}
       </Field>
-      <Field label="待審核的接案申請">{campaign.pending_applications}</Field>
+      <Field label="待確認的接案申請">{campaign.pending_applications}</Field>
     </>
   );
 }

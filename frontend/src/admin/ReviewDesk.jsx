@@ -42,7 +42,7 @@ export default function ReviewDesk() {
       const response = await getReviewDashboard()
       setData(response.data)
     } catch (err) {
-      setError(getErrorMessage(err, '審核工作台載入失敗'))
+      setError(getErrorMessage(err, '待辦工作台載入失敗'))
     } finally {
       setLoading(false)
     }
@@ -100,7 +100,7 @@ export default function ReviewDesk() {
     {
       key: 'pending_coupon_disables',
       title: '停用優惠碼申請',
-      hint: '廠商申請停用 KOC 優惠碼，等待審核',
+      hint: '廠商申請停用 KOC 優惠碼，等待確認',
       icon: Ban,
       path: '/admin/missions?tab=coupon_disable',
       rows: (data?.pending_coupon_disables || []).map(item => ({
@@ -119,7 +119,7 @@ export default function ReviewDesk() {
     <section className="bg-white border border-edge rounded-[1.5rem] p-4 sm:p-6 shadow-sm">
       <div className="flex items-start justify-between gap-3 mb-4 sm:mb-5">
         <div>
-          <h2 className="text-base sm:text-lg font-display font-bold text-ink">審核工作台</h2>
+          <h2 className="text-base sm:text-lg font-display font-bold text-ink">待辦工作台</h2>
           <p className="text-[11px] sm:text-xs text-muted mt-1">
             {loading
               ? '待辦事項載入中...'
