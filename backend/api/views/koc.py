@@ -804,6 +804,7 @@ def mission_get_detail(request):
         "campaign_description": mission.application.campaign.description,
         "promo_copy": mission.application.campaign.promo_copy,
         "stage": STAGE_CODE_MAP[mission.stage],
+        "end_reason": mission.end_reason,
         "text_content": latest_submission.text_content if latest_submission else None,
         "file_url": latest_submission.content_url if latest_submission else None,
         "vendor_feedback": latest_submission.vendor_feedback if latest_submission else None,

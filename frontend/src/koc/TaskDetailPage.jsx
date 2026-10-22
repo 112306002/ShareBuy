@@ -338,6 +338,9 @@ export default function TaskDetailPage({ task, onBack }) {
   const isWaitUpload = stage === 'publishing';
   const isPromoting = stage === 'promoting';
   const isCompleted = stage === 'completed';
+  // KOC 退掉申請任務時買的商品 → 任務終止、分潤不發（見後端 close_missions_for_koc_return），
+  // 所以不顯示「任務已完成」和填勞報單的提醒
+  const isReturnClosed = (detail?.end_reason ?? task?.endReason) === 'koc_returned';
 
   const handleSaveDraft = async () => {
     setIsSaving(true);
@@ -544,12 +547,17 @@ export default function TaskDetailPage({ task, onBack }) {
                 <div className="w-16 h-16 xl:w-24 xl:h-24 bg-cream rounded-full flex items-center justify-center mb-4 xl:mb-6 shadow-inner border border-edge">
                   <CheckCircle2 size={32} className="text-muted xl:w-12 xl:h-12" />
                 </div>
-                <h3 className="text-xl xl:text-2xl font-bold text-ink mb-2 xl:mb-3">任務已完成</h3>
+                <h3 className="text-xl xl:text-2xl font-bold text-ink mb-2 xl:mb-3">
+                  {isReturnClosed ? '任務已因退貨終止' : '任務已完成'}
+                </h3>
                 <p className="text-xs xl:text-sm text-muted font-medium leading-relaxed">
-                  感謝您的合作！這個任務已經順利結案，分潤將依實際轉換計算，完成後會出現在您的收益明細中。
+                  {isReturnClosed
+                    ? '您已將申請這個任務時購買的商品退貨，依平台條款，此任務已終止，任務分潤不予發放。'
+                    : '感謝您的合作！這個任務已經順利結案，分潤將依實際轉換計算，完成後會出現在您的收益明細中。'}
                 </p>
               </div>
 
+              {!isReturnClosed && (
               <div className="mt-4 xl:mt-6 bg-brand-soft border border-brand/20 rounded-xl xl:rounded-2xl p-4 xl:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 xl:gap-4">
                 <p className="text-ink font-bold text-xs xl:text-sm flex items-start gap-1.5 xl:gap-2 leading-relaxed">
                   <Info size={16} className="text-brand shrink-0 mt-0.5" />
@@ -562,6 +570,7 @@ export default function TaskDetailPage({ task, onBack }) {
                   前往填寫勞報單
                 </button>
               </div>
+              )}
 
               <div ref={analyticsRef} className="scroll-mt-4" />
               <AnalyticsSection
