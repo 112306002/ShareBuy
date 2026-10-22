@@ -28,7 +28,7 @@ from ..serializers import (
 )
 from api.koc_commission import campaign_commission_summary, format_commission_rate, get_mission_tier_progress
 from api.error_messages import internal_error_message, serializer_error_message
-from api.models import User, Order, OrderItem, Campaigns, CampaignProduct, Product, Application, KOC, KOCMissionNew, Submissions, CouponNew, KocLinkClickDaily, KocWallet, Earnings, ChatRoom, Message, Payouts, RemunerationForm
+from api.models import User, Order, OrderItem, Campaigns, CampaignProduct, Product, Application, KOC, KOCMissionNew, Submissions, CouponNew, KocLinkClickDaily, KocWallet, Earnings, ChatRoom, Message, Payouts, RemunerationForm, MissionApplyTermsConsent
 from .constants import (
     APPLICATION_STATUS_REVERSE_MAP,
     APPLICATION_STATUS_CODE_MAP,
@@ -48,6 +48,13 @@ from .constants import (
     record_koc_violation,
     exclude_hidden_missions,
     is_mission_hidden,
+    MISSION_APPLY_TERMS,
+    MISSION_APPLY_TERMS_ACKS,
+    MISSION_APPLY_TERMS_HASH,
+    MISSION_APPLY_TERMS_PREAMBLE,
+    MISSION_APPLY_TERMS_SUMMARY,
+    MISSION_APPLY_TERMS_TITLE,
+    MISSION_APPLY_TERMS_VERSION,
 )
 from api.auth_tokens import current_user_id
 
@@ -365,6 +372,34 @@ def get_applied_campaign_list(request):
         }, status=500)
 
 # 代言申請 
+def _client_ip(request):
+    # Render 等反向代理會把真實來源放在 X-Forwarded-For 的第一個
+    forwarded = request.META.get('HTTP_X_FORWARDED_FOR', '')
+    if forwarded:
+        return forwarded.split(',')[0].strip() or None
+    return request.META.get('REMOTE_ADDR') or None
+
+
+def _is_true(value):
+    return value is True or str(value).strip().lower() in ('true', '1')
+
+
+# 申請任務前要勾選同意的條款（內容與版本在 constants.MISSION_APPLY_TERMS）
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def mission_apply_terms(request):
+    return Response({
+        'success': True,
+        'err': '',
+        'terms_version': MISSION_APPLY_TERMS_VERSION,
+        'title': MISSION_APPLY_TERMS_TITLE,
+        'summary': MISSION_APPLY_TERMS_SUMMARY,
+        'acks': MISSION_APPLY_TERMS_ACKS,
+        'preamble': MISSION_APPLY_TERMS_PREAMBLE,
+        'sections': MISSION_APPLY_TERMS,
+    }, status=http_status.HTTP_200_OK)
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def apply_mission(request):
@@ -456,13 +491,46 @@ def apply_mission(request):
                     "status": "pending"
                 }, status=400)
 
-        # 確保 create 後面也加上 _id
-        new_application = Application.objects.create(
-            koc_id=koc_id,          
-            order_id=order_id,      
-            campaign_id=campaign_id,
-            status="pending"             
-        )
+        # 每次申請都要勾選同意《分享夥伴推廣任務申請暨內容責任確認條款》目前版本。
+        # 前端拿的是舊版（條款剛改版）回 409，前端會重新讀條款請 KOC 再確認一次。
+        terms_version = request.data.get('terms_version')
+        if not terms_version or not _is_true(request.data.get('terms_agreed')):
+            return Response({
+                "success": False,
+                "err": "請先閱讀並同意分享任務申請條款",
+                "need_terms": True,
+                "application_id": "",
+                "status": "pending"
+            }, status=400)
+        if terms_version != MISSION_APPLY_TERMS_VERSION:
+            return Response({
+                "success": False,
+                "err": "分享任務申請條款已更新，請重新閱讀後再申請",
+                "need_terms": True,
+                "terms_version": MISSION_APPLY_TERMS_VERSION,
+                "application_id": "",
+                "status": "pending"
+            }, status=409)
+
+        # 申請與條款同意紀錄要一起成功或一起失敗
+        with transaction.atomic():
+            # 確保 create 後面也加上 _id
+            new_application = Application.objects.create(
+                koc_id=koc_id,
+                order_id=order_id,
+                campaign_id=campaign_id,
+                status="pending"
+            )
+            MissionApplyTermsConsent.objects.create(
+                user_id=koc_profile.user_id,
+                application=new_application,
+                campaign_id_snapshot=str(campaign_id),
+                order_id_snapshot=str(order_id),
+                terms_version=MISSION_APPLY_TERMS_VERSION,
+                content_hash=MISSION_APPLY_TERMS_HASH,
+                ip_address=_client_ip(request),
+                user_agent=(request.META.get('HTTP_USER_AGENT') or '')[:500],
+            )
 
         # 活動交給平台審核：一申請就自動通過（名額滿了或建立任務失敗就維持待審，留給平台處理）
         auto_approved = False
@@ -1811,4 +1879,3 @@ def koc_apply(request):
 # ==============================================================================
 # 聊天室
 # ==============================================================================
-
