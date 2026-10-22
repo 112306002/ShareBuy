@@ -2725,13 +2725,14 @@ KOC_HISTORY_MISSION_LIMIT = 30
 
 
 def _mission_outcome(mission):
-    """把任務的 stage / end_reason 轉成審核頁看的結果：進行中、已完成、KOC 取消、逾期未完成、平台終止。"""
+    """把任務的 stage / end_reason 轉成審核頁看的結果：進行中、已完成、KOC 取消、逾期未完成、平台終止、KOC 退貨終止。"""
     if mission.stage != "completed":
         return "ongoing"
     return {
         "cancelled": "cancelled",
         "expired": "expired",
         "admin_closed": "admin_closed",
+        "koc_returned": "koc_returned",
     }.get(mission.end_reason, "completed")
 
 
@@ -2793,7 +2794,7 @@ def _vendor_koc_history_impl(request):
         )
     } if code_by_mission else {}
 
-    outcome_counts = {"ongoing": 0, "completed": 0, "cancelled": 0, "expired": 0, "admin_closed": 0}
+    outcome_counts = {"ongoing": 0, "completed": 0, "cancelled": 0, "expired": 0, "admin_closed": 0, "koc_returned": 0}
     total_orders = 0
     total_sales = 0.0
     # 平均一次接案賣出多少：只算真的有進入推廣的任務（promoting 或 completed），
@@ -2849,6 +2850,7 @@ def _vendor_koc_history_impl(request):
             "cancelled_count": outcome_counts["cancelled"],
             "expired_count": outcome_counts["expired"],
             "admin_closed_count": outcome_counts["admin_closed"],
+            "koc_returned_count": outcome_counts["koc_returned"],
             "violation_count": koc.total_violation_count,
             "missed_publishing_count": sum(1 for m in missions if m.missed_publishing_deadline),
             "total_orders": total_orders,

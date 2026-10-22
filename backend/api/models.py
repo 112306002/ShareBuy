@@ -364,6 +364,7 @@ class KOCMissionNew(models.Model):
         ('expired', '已過期'),
         ('cancelled', 'KOC取消'),  # 舊資料殘留；KOC 已不能再自行取消任務，新資料不會再產生這個值
         ('admin_closed', '平台終止'),  # 管理員強制結案（見 platform.admin_force_close_mission）
+        ('koc_returned', 'KOC退貨終止'),  # KOC 退掉申請任務用的訂單（見 platform.close_missions_for_koc_return）
     ]
 
     kocmission_id = models.AutoField(primary_key=True, db_column='kocmission_id')
@@ -377,7 +378,8 @@ class KOCMissionNew(models.Model):
     # 只有 stage='completed' 時才有意義：null/blank 代表案件正常跑完（已結案）；
     # 'expired' 代表推廣期滿前沒完成該做的事就被系統自動結案（已取消）；
     # 'cancelled' 代表 KOC 自己主動取消任務（也算已取消）；
-    # 'admin_closed' 代表平台管理員強制結案（例如違規、廠商要求終止）。
+    # 'admin_closed' 代表平台管理員強制結案（例如違規、廠商要求終止）；
+    # 'koc_returned' 代表 KOC 把申請任務時買的商品退貨，任務終止、分潤不發。
     end_reason = models.CharField(
         max_length=20, choices=END_REASON_CHOICES, blank=True, null=True, db_column='end_reason'
     )

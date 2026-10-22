@@ -24,7 +24,7 @@ TOPIC_TYPES_BY_PARTICIPANT = {
 }
 TOPIC_LIST_LIMIT = 30
 # 任務結案原因（KOCMissionNew.end_reason）的中文
-MISSION_END_REASON_LABELS = {'cancelled': 'KOC 取消', 'expired': '逾期未完成', 'admin_closed': '平台終止'}
+MISSION_END_REASON_LABELS = {'cancelled': 'KOC 取消', 'expired': '逾期未完成', 'admin_closed': '平台終止', 'koc_returned': 'KOC 退貨終止'}
 
 
 def campaign_status_label(campaign):

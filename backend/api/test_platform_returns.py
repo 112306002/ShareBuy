@@ -21,7 +21,8 @@ from django.test import TestCase, RequestFactory, override_settings
 from django.utils import timezone
 
 from api.models import (
-    Address, Admins, Order, OrderItem, Product, ReturnRequest, ShipmentInfo, User, Vendor,
+    KOC, Address, Admins, Application, CampaignProduct, Campaigns, CouponNew, Earnings, KOCMissionNew, KocWallet,
+    Order, OrderItem, Product, ReturnRequest, ShipmentInfo, User, Vendor,
     VendorFeeInvoice, VendorPayoutAdjustment, VendorPayoutBatch, VendorReceivable,
 )
 from api.views.consumer import _complete_order_with_finance, create_return_request
@@ -296,6 +297,66 @@ class PlatformReturnFlowTest(TestCase):
             'note': '商品已使用過半，不符合鑑賞期退貨'})
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(res.data['return']['status'], 'rejected')
+
+    def _koc_mission_on(self, order, stage='promoting'):
+        """消費者本人是 KOC，用這筆訂單申請了活動任務，任務已經帶來兩筆分潤。"""
+        koc = KOC.objects.create(user=self.consumer, approval_status='approved')
+        now = timezone.now()
+        campaign = Campaigns.objects.create(
+            vendor=self.vendor, name='防曬乳推廣', budget=1000, reward_type='cash',
+            start_date=now - timedelta(days=5), end_date=now + timedelta(days=30),
+        )
+        CampaignProduct.objects.create(campaign=campaign, product=self.product)
+        application = Application.objects.create(koc=koc, order=order, campaign=campaign, status='approved')
+        mission = KOCMissionNew.objects.create(application=application, koc=koc, stage=stage)
+        CouponNew.objects.create(kocmission=mission, promotion_code='SUN01', status='active')
+        KocWallet.objects.create(koc=koc, balance_available=120)
+        withdrawable = Earnings.objects.create(user=self.consumer, kocmission=mission, amount=120, status='withdrawable')
+        transferred = Earnings.objects.create(user=self.consumer, kocmission=mission, amount=80, status='transferred')
+        return koc, application, mission, withdrawable, transferred
+
+    def test_koc_return_closes_mission_and_claws_back_commission(self):
+        order, return_request = self._received_home_return()
+        koc, application, mission, withdrawable, transferred = self._koc_mission_on(order)
+        # 用同一筆訂單申請、還沒審核的另一個活動，也要一起關掉
+        other_campaign = Campaigns.objects.create(
+            vendor=self.vendor, name='第二檔', budget=1000, reward_type='cash',
+            start_date=timezone.now(), end_date=timezone.now() + timedelta(days=30),
+        )
+        CampaignProduct.objects.create(campaign=other_campaign, product=self.product)
+        pending_application = Application.objects.create(
+            koc=koc, order=order, campaign=other_campaign, status='pending')
+
+        res = self._post(admin_return_refund, {
+            'Admin_id': self.support.admin_id, 'return_id': str(return_request.return_id)})
+        self.assertEqual(res.status_code, 200, res.data)
+
+        mission.refresh_from_db()
+        self.assertEqual((mission.stage, mission.end_reason), ('completed', 'koc_returned'))
+        self.assertEqual(CouponNew.objects.get(kocmission=mission).status, 'inactive')
+        pending_application.refresh_from_db()
+        self.assertEqual(pending_application.status, 'rejected')
+
+        # 還沒轉帳的分潤取消並從錢包扣掉；已轉帳的不動，留給財務人工處理
+        withdrawable.refresh_from_db()
+        self.assertEqual(withdrawable.status, 'cancelled')
+        self.assertEqual(withdrawable.cancelled_by_return_request_id, return_request.return_id)
+        self.assertEqual(KocWallet.objects.get(koc=koc).balance_available, 0)
+        transferred.refresh_from_db()
+        self.assertEqual(transferred.status, 'transferred')
+
+    def test_rejected_koc_return_keeps_mission(self):
+        order, return_request = self._received_home_return()
+        _koc, _application, mission, withdrawable, _transferred = self._koc_mission_on(order)
+
+        res = self._post(admin_return_reject, {
+            'Admin_id': self.support.admin_id, 'return_id': str(return_request.return_id), 'note': '超過鑑賞期'})
+        self.assertEqual(res.status_code, 200, res.data)
+
+        mission.refresh_from_db()
+        self.assertEqual(mission.stage, 'promoting')
+        withdrawable.refresh_from_db()
+        self.assertEqual(withdrawable.status, 'withdrawable')
 
     # ---- 4. 已列入月結單 → 下期扣回 + 手續費發票 ----
 
