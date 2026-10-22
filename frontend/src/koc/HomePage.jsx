@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Calendar, Image as ImageIcon, ChevronRight, CheckCircle2, Clock, Upload, TrendingUp, XCircle, Trash2, AlertCircle, RotateCcw, Send } from 'lucide-react';
+import { Search, Calendar, Image as ImageIcon, ChevronRight, CheckCircle2, Clock, Upload, TrendingUp, XCircle, Trash2, AlertCircle, RotateCcw, Send, LayoutGrid, List, X } from 'lucide-react';
 import api from '../api/index';
 import { formatApiError } from '../errorMessage';
 
@@ -36,6 +36,40 @@ const STAGE_MAP = {
   5: 4,           // 已結案：stage=4(completed)
 };
 
+// 任務右上角的狀態小標籤（圖卡和條列共用）
+function TaskBadge({ task }) {
+  if (task.isExpired) {
+    return (
+      <span className="text-[9px] md:text-[10px] font-black px-2 py-1 rounded-md shrink-0 bg-cream text-muted">
+        已過期
+      </span>
+    );
+  }
+  if (task.stage !== 5 || !task.endReason) return null;
+  return (
+    <span className={`text-[9px] md:text-[10px] font-black px-2 py-1 rounded-md shrink-0 ${
+      task.endReason === 'expired' ? 'bg-cream text-muted' : 'bg-brand-soft text-brand'
+    }`}>
+      {task.endReason === 'expired' ? '已過期'
+        : task.endReason === 'admin_closed' ? '平台終止'
+        : task.endReason === 'koc_returned' ? '退貨終止'
+        : '自行取消'}
+    </span>
+  );
+}
+
+function CampaignThumb({ image, name, className }) {
+  return (
+    <div className={`${className} bg-cream flex-shrink-0 flex items-center justify-center border border-edge overflow-hidden`}>
+      {isValidImageUrl(image) ? (
+        <img src={image} alt={name} className="w-full h-full object-cover" />
+      ) : (
+        <ImageIcon className="text-muted/50" size={20} />
+      )}
+    </div>
+  );
+}
+
 export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
   const user_id = localStorage.getItem('userId'); // 每次渲染重新讀取，避免登入前就被凍結
   const [activeStage, setActiveStage] = useState(1);
@@ -57,6 +91,30 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
   const [availableCampaigns, setAvailableCampaigns] = useState([]);
   const [kocId, setKocId] = useState(null);
   const [appliedCampaign, setAppliedCampaign] = useState(null);
+
+  // 圖卡／條列：記在 localStorage，下次進來維持上次選的（跟「我的訂單」同一種做法）
+  const [viewMode, setViewMode] = useState(() => {
+    try {
+      return localStorage.getItem('koc_tasks_view_mode') === 'list' ? 'list' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
+  const [keyword, setKeyword] = useState('');
+
+  const changeViewMode = (mode) => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem('koc_tasks_view_mode', mode);
+    } catch {
+      // 無痕模式寫不進去也沒關係，只是下次不會記得
+    }
+  };
+
+  // 換分頁就清掉搜尋，不然新分頁可能一打開就是空的
+  useEffect(() => {
+    setKeyword('');
+  }, [activeStage, applySubTab]);
 
   // 從 TaskDetailPage 跳回時，如果有指定要切換的分頁就切過去
   useEffect(() => {
@@ -338,7 +396,45 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
     }
   };
 
-  const visibleTasks = tasks;
+  // 搜尋目前分頁的案件：案件名稱、廠商、截止日期
+  const normalizedKeyword = keyword.trim().toLowerCase();
+  const matches = (...texts) =>
+    !normalizedKeyword || texts.some((text) => (text || '').toLowerCase().includes(normalizedKeyword));
+  const visibleTasks = tasks.filter((task) => matches(task.productName, task.vendor, task.deadline));
+  const visibleCampaigns = availableCampaigns.filter((campaign) => matches(campaign.name));
+  const isUnappliedTab = activeStage === 1 && applySubTab === 'unapplied';
+  const hasAnyItems = isUnappliedTab ? availableCampaigns.length > 0 : tasks.length > 0;
+
+  // 條列模式右邊的精簡操作：分潤金額 + 一個主要按鈕（圖卡模式用 renderCardAction 的完整版）
+  const renderRowAction = (task) => {
+    if (task.isExpired || (task.stage === 1 && task.isRejected)) {
+      return renderCardAction(task);
+    }
+    if (task.stage === 1) {
+      return (
+        <span className="flex items-center gap-1.5 text-xs font-bold text-muted whitespace-nowrap">
+          <Clock size={14}/> 廠商確認中
+        </span>
+      );
+    }
+    return (
+      <div className="flex items-center justify-between sm:justify-end gap-4 w-full">
+        {(task.stage === 4 || task.stage === 5) && (
+          <span className={`font-mono text-sm md:text-base font-semibold whitespace-nowrap ${task.stage === 4 ? 'text-gold-ink' : 'text-gold'}`}>
+            NT$ {(task.earningsTotal || 0).toLocaleString()}
+          </span>
+        )}
+        <button
+          onClick={() => handleGoToDetail(task)}
+          className={`whitespace-nowrap px-5 py-2 rounded-full font-bold text-xs transition-colors active:scale-95 flex items-center gap-1.5 ${
+            task.stage === 5 ? 'bg-white border border-edge text-muted hover:bg-mist hover:text-ink' : 'bg-brand text-white hover:bg-brand-dark'
+          }`}
+        >
+          {task.stage === 3 ? <><Upload size={14}/> 上傳作品連結</> : '查看詳情'}
+        </button>
+      </div>
+    );
+  };
 
   return (
     <div className="animate-in fade-in duration-500 max-w-6xl mx-auto pb-12 md:pb-20">
@@ -416,57 +512,150 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
           </div>
         )}
 
+        {/* 搜尋與檢視方式 */}
+        <div className="flex w-full sm:w-auto sm:ml-auto gap-2">
+          <div className="relative flex-1 sm:w-64">
+            <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
+            <input
+              type="search"
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              placeholder={isUnappliedTab ? '搜尋案件名稱' : '搜尋案件、廠商或截止日'}
+              className="w-full rounded-full border border-edge bg-white py-2 pl-10 pr-4 text-sm font-medium text-ink placeholder:text-muted focus:border-brand focus:outline-none"
+            />
+          </div>
+          <div className="flex shrink-0 rounded-full border border-edge bg-white p-1 shadow-sm">
+            <button
+              type="button"
+              onClick={() => changeViewMode('grid')}
+              title="圖卡檢視"
+              aria-pressed={viewMode === 'grid'}
+              className={`rounded-full p-2 transition-colors ${viewMode === 'grid' ? 'bg-cream text-ink' : 'text-muted hover:text-ink'}`}
+            >
+              <LayoutGrid size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={() => changeViewMode('list')}
+              title="條列檢視"
+              aria-pressed={viewMode === 'list'}
+              className={`rounded-full p-2 transition-colors ${viewMode === 'list' ? 'bg-cream text-ink' : 'text-muted hover:text-ink'}`}
+            >
+              <List size={16} />
+            </button>
+          </div>
+        </div>
+
       </div>
+
+      {normalizedKeyword && hasAnyItems && (
+        <div className="mb-4 flex items-center justify-between gap-3 px-1 md:px-2 text-xs md:text-sm font-bold text-muted">
+          <span>找到 {isUnappliedTab ? visibleCampaigns.length : visibleTasks.length} 筆</span>
+          <button type="button" onClick={() => setKeyword('')} className="flex items-center gap-1 transition-colors hover:text-brand">
+            <X size={14} /> 清除搜尋
+          </button>
+        </div>
+      )}
 
       {loading ? (
         <div className="py-20 text-center text-muted font-bold text-sm md:text-base">載入中...</div>
-      ) : activeStage === 1 && applySubTab === 'unapplied' ? (
-        /* 未申請清單 */
+      ) : isUnappliedTab && visibleCampaigns.length === 0 ? (
+        <div className="bg-white rounded-[1.5rem] md:rounded-[1.75rem] px-4 md:px-10 py-16 text-center text-muted font-bold text-sm md:text-base">
+          {normalizedKeyword && availableCampaigns.length > 0 ? '找不到符合的案件' : '目前沒有可申請的案件'}
+        </div>
+      ) : isUnappliedTab && viewMode === 'grid' ? (
+        /* 未申請：圖卡 */
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 md:gap-6">
+          {visibleCampaigns.map((campaign) => (
+            <div key={campaign.id} className="bg-white rounded-[1.5rem] md:rounded-[1.75rem] p-5 md:p-6 flex flex-col gap-4 hover:shadow-[0_16px_40px_rgba(80,71,133,0.08)] transition-shadow">
+              <CampaignThumb image={campaign.image} name={campaign.name} className="w-full aspect-[4/3] rounded-xl md:rounded-2xl" />
+              <div className="font-bold text-ink leading-snug text-sm md:text-base line-clamp-2">{campaign.name}</div>
+              <button
+                onClick={() => handleApply(campaign)}
+                className="mt-auto w-full bg-brand text-white py-3 rounded-full text-xs md:text-sm font-bold hover:bg-brand-dark transition-colors active:scale-95"
+              >
+                申請案件
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : isUnappliedTab ? (
+        /* 未申請：條列 */
         <div className="bg-white rounded-[1.5rem] md:rounded-[1.75rem] overflow-hidden">
           <div className="flex justify-between items-center border-b border-edge px-4 md:px-10 py-3 md:py-4 text-xs md:text-sm font-bold text-muted">
             <div>可申請的案件</div>
             <div className="hidden sm:block">動作</div>
           </div>
           <div className="flex flex-col">
-            {availableCampaigns.length > 0 ? (
-              availableCampaigns.map((campaign, i) => (
-                <div
-                  key={campaign.id}
-                  className={`flex flex-col sm:flex-row sm:items-center justify-between px-4 md:px-10 py-4 md:py-6 gap-4 sm:gap-0 hover:bg-mist transition-colors ${
-                    i !== availableCampaigns.length - 1 ? 'border-b border-edge' : ''
-                  }`}
-                >
-                  <div className="flex items-center gap-3 md:gap-6 flex-1 pr-0 md:pr-8">
-                    <div className="w-[72px] h-[52px] md:w-[88px] md:h-[64px] bg-cream rounded-xl flex-shrink-0 flex items-center justify-center border border-edge overflow-hidden">
-                      {isValidImageUrl(campaign.image) ? (
-                        <img src={campaign.image} alt={campaign.name} className="w-full h-full object-cover" />
-                      ) : (
-                        <ImageIcon className="text-muted/50" size={20} />
-                      )}
-                    </div>
-                    <div className="font-bold text-ink leading-snug text-sm md:text-base">
-                      {campaign.name}
-                    </div>
-                  </div>
-                  <div className="flex-shrink-0 w-full sm:w-[120px] text-center sm:text-right">
-                    <button
-                      onClick={() => handleApply(campaign)}
-                      className="w-full sm:w-auto bg-brand text-white px-5 md:px-7 py-2.5 md:py-3 rounded-full text-xs md:text-sm font-bold hover:bg-brand-dark transition-colors active:scale-95"
-                    >
-                      申請案件
-                    </button>
+            {visibleCampaigns.map((campaign, i) => (
+              <div
+                key={campaign.id}
+                className={`flex flex-col sm:flex-row sm:items-center justify-between px-4 md:px-10 py-4 md:py-6 gap-4 sm:gap-0 hover:bg-mist transition-colors ${
+                  i !== visibleCampaigns.length - 1 ? 'border-b border-edge' : ''
+                }`}
+              >
+                <div className="flex items-center gap-3 md:gap-6 flex-1 pr-0 md:pr-8">
+                  <CampaignThumb image={campaign.image} name={campaign.name} className="w-[72px] h-[52px] md:w-[88px] md:h-[64px] rounded-xl" />
+                  <div className="font-bold text-ink leading-snug text-sm md:text-base">
+                    {campaign.name}
                   </div>
                 </div>
-              ))
-            ) : (
-              <div className="px-4 md:px-10 py-16 text-center text-muted font-bold text-sm md:text-base">
-                目前沒有可申請的案件
+                <div className="flex-shrink-0 w-full sm:w-[120px] text-center sm:text-right">
+                  <button
+                    onClick={() => handleApply(campaign)}
+                    className="w-full sm:w-auto bg-brand text-white px-5 md:px-7 py-2.5 md:py-3 rounded-full text-xs md:text-sm font-bold hover:bg-brand-dark transition-colors active:scale-95"
+                  >
+                    申請案件
+                  </button>
+                </div>
               </div>
-            )}
+            ))}
           </div>
         </div>
+      ) : visibleTasks.length === 0 ? (
+        <div className="py-16 md:py-20 text-center flex flex-col items-center justify-center bg-white rounded-2xl md:rounded-[2rem] border border-edge border-dashed">
+          <div className="w-12 h-12 md:w-16 md:h-16 bg-mist rounded-full flex items-center justify-center mb-3 md:mb-4">
+            <CheckCircle2 size={20} className="md:w-6 md:h-6 text-muted" />
+          </div>
+          <p className="text-ink font-bold text-sm md:text-base">
+            {normalizedKeyword && tasks.length > 0 ? '找不到符合的案件' : '這個階段目前沒有案件喔！'}
+          </p>
+        </div>
+      ) : viewMode === 'list' ? (
+        /* 任務：條列 */
+        <div className="bg-white rounded-[1.5rem] md:rounded-[1.75rem] overflow-hidden">
+          {visibleTasks.map((task, i) => (
+            <div
+              key={task.id}
+              className={`flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5 px-4 md:px-8 py-4 md:py-5 ${task.isRejected ? 'bg-brand-softer' : 'hover:bg-mist'} transition-colors ${
+                i !== visibleTasks.length - 1 ? 'border-b border-edge' : ''
+              }`}
+            >
+              <div className="flex items-center gap-3 md:gap-4 flex-1 min-w-0">
+                <CampaignThumb image={task.campaignImage} name={task.productName} className="w-12 h-12 md:w-14 md:h-14 rounded-xl" />
+                <div className="min-w-0 flex-1">
+                  <div className={`text-sm md:text-[15px] font-bold leading-snug line-clamp-1 ${task.isRejected ? 'text-muted line-through' : 'text-ink'}`}>
+                    {task.productName}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] md:text-xs font-bold">
+                    <span className="text-muted">{task.vendor}</span>
+                    {task.deadline && (
+                      <span className="flex items-center gap-1 text-brand">
+                        <Calendar size={12} /> 截止: {task.deadline}
+                      </span>
+                    )}
+                    <TaskBadge task={task} />
+                  </div>
+                </div>
+              </div>
+              <div className="sm:shrink-0 sm:min-w-[220px] flex sm:justify-end">
+                {renderRowAction(task)}
+              </div>
+            </div>
+          ))}
+        </div>
       ) : (
-        /* 任務卡片 Grid */
+        /* 任務：圖卡 */
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 md:gap-6">
           {visibleTasks.map((task) => (
             <div key={task.id} className={`bg-white rounded-[1.5rem] md:rounded-[1.75rem] p-5 md:p-6 border-2 ${task.isRejected ? 'border-brand-pale bg-brand-softer' : 'border-transparent'} hover:shadow-[0_16px_40px_rgba(80,71,133,0.08)] transition-shadow flex flex-col h-full`}>
@@ -482,30 +671,11 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
                     </div>
                   )}
                 </div>
-                {task.isExpired ? (
-                  <span className="text-[9px] md:text-[10px] font-black px-2 py-1 rounded-md shrink-0 bg-cream text-muted">
-                    已過期
-                  </span>
-                ) : task.stage === 5 && task.endReason ? (
-                  <span className={`text-[9px] md:text-[10px] font-black px-2 py-1 rounded-md shrink-0 ${
-                    task.endReason === 'expired' ? 'bg-cream text-muted' : 'bg-brand-soft text-brand'
-                  }`}>
-                    {task.endReason === 'expired' ? '已過期'
-                      : task.endReason === 'admin_closed' ? '平台終止'
-                      : task.endReason === 'koc_returned' ? '退貨終止'
-                      : '自行取消'}
-                  </span>
-                ) : null}
+                <TaskBadge task={task} />
               </div>
 
               <div className="flex items-center gap-3 md:gap-4 mb-5 md:mb-6">
-                <div className="w-14 h-14 md:w-16 md:h-16 bg-cream rounded-xl md:rounded-2xl flex items-center justify-center shrink-0 border border-edge">
-                  {isValidImageUrl(task.campaignImage) ? (
-                    <img src={task.campaignImage} alt={task.productName} className="w-full h-full object-cover rounded-xl md:rounded-2xl" />
-                  ) : (
-                    <ImageIcon size={20} className="md:w-6 md:h-6 text-muted/50" />
-                  )}
-                </div>
+                <CampaignThumb image={task.campaignImage} name={task.productName} className="w-14 h-14 md:w-16 md:h-16 rounded-xl md:rounded-2xl" />
                 <h4 className={`text-sm md:text-[15px] font-bold leading-snug line-clamp-2 ${task.isRejected ? 'text-muted line-through' : 'text-ink'}`}>
                   {task.productName}
                 </h4>
@@ -516,15 +686,6 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
               </div>
             </div>
           ))}
-
-          {visibleTasks.length === 0 && (
-            <div className="col-span-full py-16 md:py-20 text-center flex flex-col items-center justify-center bg-white rounded-2xl md:rounded-[2rem] border border-edge border-dashed">
-              <div className="w-12 h-12 md:w-16 md:h-16 bg-mist rounded-full flex items-center justify-center mb-3 md:mb-4">
-                <CheckCircle2 size={20} className="md:w-6 md:h-6 text-muted" />
-              </div>
-              <p className="text-ink font-bold text-sm md:text-base">這個階段目前沒有案件喔！</p>
-            </div>
-          )}
         </div>
       )}
 
