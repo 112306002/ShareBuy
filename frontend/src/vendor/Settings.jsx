@@ -21,6 +21,7 @@ import {
   getPostalCode,
   normalizeCityName,
 } from '../taiwanAddress'
+import { useToast } from './components/ui/Toast'
 
 
 function Card({ children, className = '', id }) {
@@ -134,6 +135,7 @@ function Button({
 
 
 export default function Settings() {
+  const { toast } = useToast()
   const navigate = useNavigate()
   const vendorId = localStorage.getItem('vendor_id')
 
@@ -296,7 +298,7 @@ export default function Settings() {
       `width=${width},height=${height},left=${left},top=${top},scrollbars=yes,resizable=yes`
     )
     if (!popup) {
-      alert('瀏覽器阻擋了彈出視窗，請允許彈出視窗後再試一次。')
+      toast.error('瀏覽器阻擋了彈出視窗，請允許彈出視窗後再試一次。')
       return
     }
     storeWindowRef.current = popup

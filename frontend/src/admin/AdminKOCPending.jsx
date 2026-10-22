@@ -71,11 +71,11 @@ export default function AdminKOCPending({ embedded = false, onCountChange } = {}
           prev.filter((item) => item.koc_id !== koc.koc_id)
         );
       } else {
-        alert(formatApiError(res.data.err) || '確認失敗');
+        toast.error(formatApiError(res.data.err) || '確認失敗');
       }
     } catch (err) {
       console.error('同意 KOC 申請失敗：', err);
-      alert('確認失敗，請稍後再試');
+      toast.error('確認失敗，請稍後再試');
     } finally {
       setActioningId(null);
     }
@@ -173,11 +173,11 @@ export default function AdminKOCPending({ embedded = false, onCountChange } = {}
         setRejectTarget(null);
         setRejectReason('');
       } else {
-        alert(formatApiError(res.data.err) || '拒絕失敗');
+        toast.error(formatApiError(res.data.err) || '拒絕失敗');
       }
     } catch (err) {
       console.error('拒絕 KOC 申請失敗：', err);
-      alert('拒絕失敗，請稍後再試');
+      toast.error('拒絕失敗，請稍後再試');
     } finally {
       setActioningId(null);
     }

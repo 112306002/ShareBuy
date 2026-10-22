@@ -6,8 +6,10 @@ import {
   AlertTriangle, Building2, Megaphone, Calendar, Package
 } from 'lucide-react';
 import { formatApiError } from '../errorMessage';
+import { useToast } from '../vendor/components/ui/Toast';
 
 export default function AdminVendorDetail() {
+  const { toast } = useToast();
   const navigate = useNavigate();
   const { id } = useParams();
 
@@ -101,7 +103,7 @@ export default function AdminVendorDetail() {
     const adminId = localStorage.getItem('admin_id');
 
     if (!adminId) {
-      alert('找不到管理員編號，請重新登入。');
+      toast.error('找不到管理員編號，請重新登入。');
       return;
     }
 
@@ -109,7 +111,7 @@ export default function AdminVendorDetail() {
     if (actionType === 'approve') reviewStatus = 'approved';
     else if (actionType === 'reject') reviewStatus = 'rejected';
     else {
-      alert('目前後端只支援核准或拒絕廠商申請。');
+      toast.error('目前後端只支援核准或拒絕廠商申請。');
       return;
     }
 
@@ -122,16 +124,16 @@ export default function AdminVendorDetail() {
       });
 
       if (!response.data.success) {
-        alert(formatApiError(response.data.err) || '確認失敗');
+        toast.error(formatApiError(response.data.err) || '確認失敗');
         return;
       }
 
       setShowConfirmModal(false);
-      alert(actionType === 'approve' ? `已核准【${vendor.companyName}】的廠商申請。` : `已拒絕【${vendor.companyName}】的廠商申請。`);
+      toast.success(actionType === 'approve' ? `已核准【${vendor.companyName}】的廠商申請。` : `已拒絕【${vendor.companyName}】的廠商申請。`);
       navigate('/admin/vendors');
     } catch (error) {
       console.error('確認廠商失敗：', error);
-      alert(error.response?.data?.err || '確認廠商失敗，請稍後再試。');
+      toast.error(error.response?.data?.err || '確認廠商失敗，請稍後再試。');
     }
   };
 

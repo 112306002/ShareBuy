@@ -20,6 +20,8 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { formatApiError, getErrorMessage } from '../errorMessage';
+import { useToast } from "../vendor/components/ui/Toast";
+import { useConfirm } from "../vendor/components/ui/ConfirmDialog";
 
 function formatNTD(amount) {
   const value = Number(amount);
@@ -116,6 +118,8 @@ function ReturnShippingGuide({ item }) {
 }
 
 export default function OrderDetailPage({ onBack, orderId }) {
+  const { toast } = useToast();
+  const confirm = useConfirm();
   const [orderData, setOrderData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [returnRequests, setReturnRequests] = useState([]);
@@ -214,7 +218,13 @@ export default function OrderDetailPage({ onBack, orderId }) {
 
   const handleCancelReturn = async () => {
     if (!latestReturn) return;
-    if (!window.confirm("確定要取消這筆退貨申請嗎？取消後商品不需要寄回，也不會退款。")) return;
+    if (!(await confirm({
+      title: "確定要取消這筆退貨申請嗎？",
+      description: "取消後商品不需要寄回，也不會退款。",
+      confirmText: "取消退貨申請",
+      cancelText: "先不要",
+      danger: true,
+    }))) return;
     setReturnCancelling(true);
     try {
       const res = await fetch(`${API_BASE_URL}/api/consumer/order/return/cancel`, {
@@ -224,12 +234,12 @@ export default function OrderDetailPage({ onBack, orderId }) {
       });
       const data = await res.json();
       if (!res.ok || data.success === false) {
-        alert(formatApiError(data.err) || "取消退貨申請失敗，請再試一次");
+        toast.error(formatApiError(data.err) || "取消退貨申請失敗，請再試一次");
         return;
       }
       await fetchReturnRequests();
     } catch (err) {
-      alert("取消退貨申請失敗，請再試一次");
+      toast.error("取消退貨申請失敗，請再試一次");
     } finally {
       setReturnCancelling(false);
     }
@@ -257,7 +267,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
       }
       setPackingProofUrls((prev) => [...prev, ...uploaded]);
     } catch (err) {
-      alert("圖片上傳失敗，請再試一次");
+      toast.error("圖片上傳失敗，請再試一次");
     } finally {
       setPackingProofUploading(false);
     }
@@ -270,11 +280,11 @@ export default function OrderDetailPage({ onBack, orderId }) {
   const handleCreateReturn = async () => {
     if (!userId || !orderId || returnSubmitting) return;
     if (!returnItemId) {
-      alert("請選擇要退貨的商品");
+      toast.error("請選擇要退貨的商品");
       return;
     }
     if (packingProofUrls.length === 0) {
-      alert("請至少上傳一張打包證明照片");
+      toast.error("請至少上傳一張打包證明照片");
       return;
     }
     try {
@@ -314,7 +324,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
       setPackingProofUrls([]);
       await fetchReturnRequests();
     } catch (err) {
-      alert(getErrorMessage(err, "申請退貨退款失敗"));
+      toast.error(getErrorMessage(err, "申請退貨退款失敗"));
     } finally {
       setReturnSubmitting(false);
     }
@@ -354,7 +364,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
       }));
     } catch (err) {
       console.error("完成訂單失敗", err);
-      alert(getErrorMessage(err, "完成訂單失敗"));
+      toast.error(getErrorMessage(err, "完成訂單失敗"));
     } finally {
       setCompletingOrder(false);
     }

@@ -14,6 +14,7 @@ import RecentActivity from './RecentActivity';
 import ReviewDesk from './ReviewDesk';
 import SupportDesk from './SupportDesk';
 import { exportOverviewReport } from './overviewReport';
+import { useToast } from '../vendor/components/ui/Toast';
 
 function InputField({ label, ...props }) {
   return (
@@ -37,6 +38,7 @@ const ADMIN_ROLE_LABELS = {
 };
 
 export default function AdminOverview({ currentRole }) {
+  const { toast } = useToast();
   
   // 平台數據狀態 (對應 API: GET /admin/overview)
   const [stats, setStats] = useState({
@@ -124,7 +126,7 @@ export default function AdminOverview({ currentRole }) {
     try {
       await exportOverviewReport({ canViewFinance });
     } catch (err) {
-      alert(getErrorMessage(err, '報表匯出失敗，請稍後再試'));
+      toast.error(getErrorMessage(err, '報表匯出失敗，請稍後再試'));
     } finally {
       setExporting(false);
     }
@@ -149,7 +151,7 @@ export default function AdminOverview({ currentRole }) {
         Password: newAdmin.password,
         Role: newAdmin.role,
       });
-      alert(`已建立管理員帳號：${response.data.Name}（${response.data.Email}）`);
+      toast.success(`已建立管理員帳號：${response.data.Name}（${response.data.Email}）`);
       setShowAddAdminModal(false);
       setNewAdmin(EMPTY_ADMIN);
     } catch (err) {

@@ -8,6 +8,7 @@ import {
 } from "../taiwanAddress";
 import { formatApiError, getErrorMessage } from '../errorMessage';
 import { gaItem, trackEvent, trackSelectPromotionOnce } from '../analytics';
+import { useToast } from "../vendor/components/ui/Toast";
 
 function CheckIcon({ className = "" }) {
   return (
@@ -128,6 +129,7 @@ export default function CheckoutPage({
   onGoToLogin,
   cartItems = [],
 }) {
+  const { toast } = useToast();
   const userId = localStorage.getItem("userId");
   const isLoggedIn = Boolean(userId);
 
@@ -483,7 +485,7 @@ export default function CheckoutPage({
     );
 
     if (!popup) {
-      alert(
+      toast.error(
         "瀏覽器阻擋了彈出視窗，請允許彈出視窗後再試一次。"
       );
       return;
