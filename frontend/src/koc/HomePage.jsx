@@ -490,7 +490,10 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
                   <span className={`text-[9px] md:text-[10px] font-black px-2 py-1 rounded-md shrink-0 ${
                     task.endReason === 'expired' ? 'bg-cream text-muted' : 'bg-brand-soft text-brand'
                   }`}>
-                    {task.endReason === 'expired' ? '已過期' : task.endReason === 'admin_closed' ? '平台終止' : '自行取消'}
+                    {task.endReason === 'expired' ? '已過期'
+                      : task.endReason === 'admin_closed' ? '平台終止'
+                      : task.endReason === 'koc_returned' ? '退貨終止'
+                      : '自行取消'}
                   </span>
                 ) : null}
               </div>

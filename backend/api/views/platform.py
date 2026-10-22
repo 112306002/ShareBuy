@@ -715,6 +715,31 @@ def recalculate_cost_missing_receivables(product):
 # refunded、但錢實際上沒收回成功的不一致。
 # ==============================================================================
 
+def _deduct_remuneration_form(earning, delta, results):
+    """分潤被收回 delta 元時，同步調整它掛著的勞報單。"""
+    # 這筆分潤如果已經掛在某張勞報單上，單上的金額也要跟著往下調，不然會變成
+    # 跟 578 vs 559 那次同一種問題：單上寫的金額比錢包裡真的能撥款的還多。
+    form = earning.remuneration_form
+    if not form:
+        return
+    if form.status == 'approved':
+        # 已核准的單等於 KOC 已經簽名送出的正式文件，不能默默改掉金額；
+        # 錢包這邊已經正確扣款、不會多撥，這裡只標記起來讓財務人工覆核
+        # （比照下面 Vendor 貨款「已撥款不直接改寫、列入人工覆核」的做法）。
+        results['needs_manual_review'].append({
+            'remuneration_form_id': form.form_id,
+            'koc_id': form.koc_id,
+            'reason': (
+                f'分潤已因退貨收回 {delta} 元，但掛在已核准的勞報單（單號 '
+                f'{form.form_id}，原金額 {form.amount}）上，金額未自動調整，'
+                f'需人工確認是否要在下一期撥款扣抵'
+            ),
+        })
+    else:
+        form.amount = max(0, form.amount - delta)
+        form.save(update_fields=['amount'])
+
+
 def reverse_earning_and_vendor_income_for_return(return_request):
     """退款完成後收回 KOC 分潤，並依成本價調整平台應撥給 Vendor 的貨款。
 
@@ -802,26 +827,7 @@ def reverse_earning_and_vendor_income_for_return(return_request):
                         update_fields += ['commission_base', 'item_quantity']
                     earning.save(update_fields=update_fields)
 
-                # 這筆分潤如果已經掛在某張勞報單上，單上的金額也要跟著往下調，不然會變成
-                # 跟 578 vs 559 那次同一種問題：單上寫的金額比錢包裡真的能撥款的還多。
-                form = earning.remuneration_form
-                if form:
-                    if form.status == 'approved':
-                        # 已核准的單等於 KOC 已經簽名送出的正式文件，不能默默改掉金額；
-                        # 錢包這邊已經正確扣款、不會多撥，這裡只標記起來讓財務人工覆核
-                        # （比照上面 Vendor 貨款「已撥款不直接改寫、列入人工覆核」的做法）。
-                        results['needs_manual_review'].append({
-                            'remuneration_form_id': form.form_id,
-                            'koc_id': form.koc_id,
-                            'reason': (
-                                f'分潤已因退貨收回 {delta} 元，但掛在已核准的勞報單（單號 '
-                                f'{form.form_id}，原金額 {form.amount}）上，金額未自動調整，'
-                                f'需人工確認是否要在下一期撥款扣抵'
-                            ),
-                        })
-                    else:
-                        form.amount = max(0, form.amount - delta)
-                        form.save(update_fields=['amount'])
+                _deduct_remuneration_form(earning, delta, results)
             results['earning_adjustment'] = {'earnings_id': earning.earnings_id, 'deducted': delta, 'status': earning.status}
 
     # 同步調整「平台應撥 Vendor 的貨款」：單品項退貨扣「退貨件數 × 當時的成本價」。
@@ -909,7 +915,117 @@ def reverse_earning_and_vendor_income_for_return(return_request):
     if full_refund:
         order.payment_status = 'refunded'
         order.save(update_fields=['payment_status'])
+
+    close_missions_for_koc_return(return_request, results)
     return results
+
+
+# ==============================================================================
+# KOC 退貨終止任務
+#
+# 條款：KOC 申請任務要先買活動商品，用那筆訂單申請。KOC 把這筆訂單退貨的話，用它申請的
+# 任務就終止，任務帶來的分潤（KOC 用優惠碼帶來的訂單分潤）全部不發。退貨期限本來就是
+# 送達後 RETURN_REQUEST_WINDOW_DAYS 天，所以退得掉的一定是這段期間內申請的任務。
+#
+# 退款完成時才處理（由上面的 reverse_earning_and_vendor_income_for_return 呼叫）：
+# 退貨被拒絕、或 KOC 自己取消退貨的話，任務不受影響。
+# ==============================================================================
+
+KOC_RETURN_REJECT_REASON = '已將申請任務時購買的商品退貨，依平台條款不能再接這個任務'
+
+
+def close_missions_for_koc_return(return_request, results):
+    order = return_request.order
+    applications = Application.objects.filter(order=order, koc__user_id=order.user_id)
+    # 單一品項退貨：只有退的是這個活動的商品才算
+    if return_request.order_item_id:
+        applications = applications.filter(
+            campaign__campaign_products__product_id=return_request.order_item.product_id
+        )
+
+    results['closed_missions'] = []
+    closed_missions = []
+    for application in applications.select_related('campaign').distinct():
+        if application.status == 'pending':
+            application.status = 'rejected'
+            application.reject_reason = KOC_RETURN_REJECT_REASON
+            application.save(update_fields=['status', 'reject_reason'])
+
+        missions = (
+            KOCMissionNew.objects
+            .select_related('koc__user', 'application__campaign__vendor')
+            .filter(application=application)
+        )
+        for mission in missions:
+            # 已經逾期或被平台終止的任務保留原本的結案原因；進行中或正常結案的改成退貨終止
+            if mission.stage != 'completed' or not mission.end_reason:
+                was_open = mission.stage != 'completed'
+                mission.stage = 'completed'
+                mission.end_reason = 'koc_returned'
+                mission.save(update_fields=['stage', 'end_reason'])
+                results['closed_missions'].append(mission.kocmission_id)
+                if was_open:
+                    closed_missions.append(mission)
+
+            # 優惠碼停用後，之後才完成的訂單也不會再產生分潤（見 calculate_order_commission）
+            CouponNew.objects.filter(kocmission=mission).update(status='inactive')
+
+            earnings = (
+                Earnings.objects
+                .select_related('remuneration_form')
+                .filter(kocmission=mission)
+                .exclude(status='cancelled')
+            )
+            for earning in earnings:
+                _clawback_earning_for_koc_return(earning, mission, return_request, results)
+
+    if closed_missions:
+        def notify():
+            for mission in closed_missions:
+                _notify_mission_parties(
+                    mission,
+                    title='任務已因 KOC 退貨終止',
+                    body=(
+                        f'案件「{mission.application.campaign.name}」的 KOC 已將申請任務時購買的商品退貨，'
+                        f'依平台條款，此任務已終止，任務分潤不予發放。'
+                    ),
+                )
+        transaction.on_commit(notify)
+
+
+def _clawback_earning_for_koc_return(earning, mission, return_request, results):
+    if earning.status == 'transferred':
+        # 已經轉帳出去的錢沒辦法自動收回，交給財務處理
+        results['needs_manual_review'].append({
+            'earnings_id': earning.earnings_id,
+            'koc_id': mission.koc_id,
+            'reason': (
+                f'任務 {mission.kocmission_id} 因 KOC 退貨終止，但這筆分潤 {earning.amount} 元已經轉帳，'
+                f'需人工向 KOC 追回或在下一期撥款扣抵'
+            ),
+        })
+        return
+
+    delta = int(earning.amount)
+    if delta > 0 and mission.koc:
+        wallet, _ = KocWallet.objects.select_for_update().get_or_create(koc=mission.koc)
+        if earning.status == 'pending':
+            wallet.balance_frozen = max(0, wallet.balance_frozen - delta)
+        elif earning.status == 'withdrawable':
+            wallet.balance_available = max(0, wallet.balance_available - delta)
+        wallet.save(update_fields=['balance_frozen', 'balance_available', 'updated_at'])
+        Transactions.objects.create(
+            koc_wallet=wallet,
+            type='return_deduction',
+            amount=-delta,
+            reference_type='return_request',
+            reference_id=str(return_request.return_id),
+        )
+        _deduct_remuneration_form(earning, delta, results)
+
+    earning.status = 'cancelled'
+    earning.cancelled_by_return_request = return_request
+    earning.save(update_fields=['status', 'cancelled_by_return_request'])
 
 
 # ==============================================================================

@@ -11,6 +11,7 @@ const OUTCOME = {
   cancelled: { label: 'KOC 取消', cls: 'bg-red-50 text-red-600' },
   expired: { label: '逾期未完成', cls: 'bg-red-50 text-red-600' },
   admin_closed: { label: '平台終止', cls: 'bg-red-50 text-red-600' },
+  koc_returned: { label: 'KOC 退貨終止', cls: 'bg-red-50 text-red-600' },
 }
 
 function Stat({ label, value, hint, warn = false }) {
@@ -57,8 +58,10 @@ export default function KocHistoryPanel({ koc }) {
 
   const summary = data?.summary
   const missions = data?.missions || []
-  // 沒有履行的任務：KOC 自己取消、放到逾期、被平台終止
-  const failedCount = summary ? summary.cancelled_count + summary.expired_count + summary.admin_closed_count : 0
+  // 沒有履行的任務：KOC 自己取消、放到逾期、被平台終止、退掉申請時買的商品
+  const failedCount = summary
+    ? summary.cancelled_count + summary.expired_count + summary.admin_closed_count + (summary.koc_returned_count || 0)
+    : 0
 
   return (
     <div className="rounded-xl sm:rounded-2xl border border-edge bg-white p-4 sm:p-6">
@@ -91,7 +94,7 @@ export default function KocHistoryPanel({ koc }) {
                   <Stat
                     label="未履行"
                     value={`${failedCount} 次`}
-                    hint={`取消 ${summary.cancelled_count}・逾期 ${summary.expired_count}・平台終止 ${summary.admin_closed_count}`}
+                    hint={`取消 ${summary.cancelled_count}・逾期 ${summary.expired_count}・平台終止 ${summary.admin_closed_count}・退貨 ${summary.koc_returned_count || 0}`}
                     warn={failedCount > 0}
                   />
                 </div>
