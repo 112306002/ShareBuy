@@ -2939,6 +2939,43 @@ class AiCheckConsent(models.Model):
         return f"AiCheckConsent user={self.user_id} v{self.terms_version}"
 
 
+class MissionApplyTermsConsent(models.Model):
+    """
+    KOC 申請推廣任務時同意《分享夥伴推廣任務申請暨內容責任確認條款》的紀錄
+    （條款內容見 constants.MISSION_APPLY_TERMS）。
+
+    跟 AiCheckConsent 不同，這份條款每次申請都要重新勾選，所以一筆申請一筆紀錄，
+    在 koc.apply_mission 裡跟 Application 同一個 transaction 建立。
+    content_hash 是同意當下條款全文的 SHA-256，用來證明 KOC 看到的是哪一份文字。
+
+    退件的申請 KOC 可以自行移除（koc.remove_application 會刪掉 Application），
+    同意紀錄要留著當證據，所以 application 用 SET_NULL，另外記下活動與訂單編號。
+    """
+    consent_id = models.AutoField(primary_key=True, db_column='consent_id')
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, db_column='user_id', related_name='mission_apply_terms_consents'
+    )
+    application = models.ForeignKey(
+        'Application', on_delete=models.SET_NULL, null=True, blank=True,
+        db_column='application_id', related_name='terms_consents'
+    )
+    campaign_id_snapshot = models.CharField(max_length=50, blank=True, default='', db_column='campaign_id')
+    order_id_snapshot = models.CharField(max_length=50, blank=True, default='', db_column='order_id')
+    terms_version = models.CharField(max_length=20, db_column='terms_version')
+    content_hash = models.CharField(max_length=64, db_column='content_hash')
+    agreed_at = models.DateTimeField(auto_now_add=True, db_column='agreed_at')
+    ip_address = models.GenericIPAddressField(null=True, blank=True, db_column='ip_address')
+    user_agent = models.CharField(max_length=500, blank=True, default='', db_column='user_agent')
+
+    class Meta:
+        db_table = 'Mission_Apply_Terms_Consent'
+        ordering = ['-agreed_at']
+        indexes = [models.Index(fields=['user', 'terms_version'])]
+
+    def __str__(self):
+        return f"MissionApplyTermsConsent user={self.user_id} app={self.application_id} v{self.terms_version}"
+
+
 class InquiryRoom(models.Model):
     """
     消費者與廠商的對話：每位消費者跟每家廠商只有一個對話。

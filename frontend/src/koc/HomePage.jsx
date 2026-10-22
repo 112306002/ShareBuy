@@ -3,6 +3,7 @@ import { Search, Calendar, Image as ImageIcon, ChevronRight, CheckCircle2, Clock
 import api from '../api/index';
 import { formatApiError } from '../errorMessage';
 import { useToast } from '../vendor/components/ui/Toast';
+import MissionApplyTermsModal from './MissionApplyTermsModal';
 
 // 分頁 id 會被其他頁面拿來指定跳轉（例如任務頁返回時 onBack(4)），維持原本編號。
 // 「撰寫文案」(id 2) 已移除：KOC 不再提交文案給廠商審核，任務核准後直接進入上傳作品。
@@ -93,6 +94,8 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
   const [availableCampaigns, setAvailableCampaigns] = useState([]);
   const [kocId, setKocId] = useState(null);
   const [appliedCampaign, setAppliedCampaign] = useState(null);
+  // 正在確認申請條款的活動（null 代表條款視窗關閉）
+  const [termsCampaign, setTermsCampaign] = useState(null);
 
   // 圖卡／條列：記在 localStorage，下次進來維持上次選的（跟「我的訂單」同一種做法）
   const [viewMode, setViewMode] = useState(() => {
@@ -273,33 +276,38 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
     onNavigate('task_detail', task);
   };
 
-  // 申請任務
-  const handleApply = async (campaign) => {
+  // 申請任務：先開條款確認視窗，勾選同意後才真的送出（submitApply）
+  const handleApply = (campaign) => {
     if (!kocId) {
       toast.error('尚未取得 KOC 身份資料，請稍後再試');
       return;
     }
-    try {
-      const res = await api.post('/koc/application/applyMission', {
-        koc_id: kocId,
-        campaign_id: campaign.id,
-        order_id: campaign.order_id,
-      });
+    setTermsCampaign(campaign);
+  };
 
-      if (res.data.success) {
-        setAvailableCampaigns(prev => prev.filter(c => c.id !== campaign.id));
-        setStageCounts(prev => ({
-          ...prev,
-          qualification: prev.qualification + 1
-        }));
-        setAppliedCampaign(campaign);
-      } else {
-        toast.error(formatApiError(res.data.err) || '申請失敗');
-      }
-    } catch (err) {
-      console.error(err);
-      toast.error('申請失敗，請稍後再試');
+  // 由 MissionApplyTermsModal 呼叫：成功時關閉視窗，失敗時 throw 讓視窗顯示錯誤
+  // （409 條款已更新會由視窗重新讀取條款）
+  const submitApply = async (termsVersion) => {
+    const campaign = termsCampaign;
+    const res = await api.post('/koc/application/applyMission', {
+      koc_id: kocId,
+      campaign_id: campaign.id,
+      order_id: campaign.order_id,
+      terms_version: termsVersion,
+      terms_agreed: true,
+    });
+
+    if (!res.data.success) {
+      throw new Error(formatApiError(res.data.err) || '申請失敗');
     }
+
+    setTermsCampaign(null);
+    setAvailableCampaigns(prev => prev.filter(c => c.id !== campaign.id));
+    setStageCounts(prev => ({
+      ...prev,
+      qualification: prev.qualification + 1
+    }));
+    setAppliedCampaign(campaign);
   };
 
   const renderCardAction = (task) => {
@@ -719,6 +727,15 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
             </button>
           </div>
         </div>
+      )}
+
+      {/* 申請條款確認視窗 */}
+      {termsCampaign && (
+        <MissionApplyTermsModal
+          campaign={termsCampaign}
+          onClose={() => setTermsCampaign(null)}
+          onSubmit={submitApply}
+        />
       )}
 
       {/* 申請成功彈出視窗 */}
