@@ -1573,9 +1573,11 @@ def view_order(request):
 
     # 收件地址跟訂單一起 JOIN 回來，少一次查詢
     # 一律只看登入者自己的訂單（以前不帶 User_id 會回傳所有人的訂單）
+    # 最新下單的排最前面（order_id 是 UUID，不排序的話資料庫回傳的順序是亂的）
     orders = (
         Order.objects.filter(user_id=current_user_id(request))
         .select_related('address').prefetch_related('payment_transactions')
+        .order_by('-created_at')
     )
 
     if user_id:

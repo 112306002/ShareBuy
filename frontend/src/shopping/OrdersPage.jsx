@@ -1,7 +1,7 @@
 import { API_BASE_URL } from '../config';
 import React, { useMemo, useState, useEffect } from "react";
 import usePolling, { ORDER_SYNC_INTERVAL_MS } from "../usePolling";
-import { MessageCircle, ShoppingBag, ClipboardCheck, PackageSearch, Truck, CheckCircle2, XCircle } from "lucide-react";
+import { MessageCircle, ShoppingBag, ClipboardCheck, PackageSearch, Truck, CheckCircle2, XCircle, LayoutGrid, List, Search, X } from "lucide-react";
 
 function formatNTD(amount) {
   const value = Number(amount);
@@ -26,16 +26,12 @@ function IconCalendar(props) {
     </svg>
   );
 }
-function IconChevronDown(props) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" {...props}>
-      <path d="M6 9l6 6 6-6" />
-    </svg>
-  );
-}
 
 function StatusBadge({ status }) {
   const map = {
+    established: { text: "已成立", className: "bg-cream text-ink" },
+    preparing: { text: "備貨中", className: "bg-[#FFF8E7] text-[#9A6700]" },
+    delivered: { text: "已送達", className: "bg-[#E8EEF5] text-[#4A6A9B]" },
     complete: { text: "訂單已完成", className: "bg-[#E8F5E8] text-[#4A9B4A]" },
     cancelled: { text: "已取消", className: "bg-[#F5EAE8] text-brand" },
     shipping: { text: "運送中", className: "bg-[#E8EEF5] text-[#4A6A9B]" },
@@ -56,180 +52,142 @@ function StatusBadge({ status }) {
   );
 }
 
-function OrderCard({ vendorName, items = [], totalAmount, onTrack, onChat, shippingStatus, orderStatus }) {
+// 圖卡和條列共用的小元件：每張訂單都顯示一樣的資訊（廠商、狀態、下單時間、商品、金額），
+// 只是排版不同。「查看訂單」跟「追蹤訂單」以前分兩個按鈕，其實都是進訂單詳情頁，合併成一個。
+function OrderDate({ order }) {
   return (
-    <div className="cursor-pointer flex flex-col gap-4 md:gap-5 rounded-2xl md:rounded-[1.5rem] border border-edge bg-white p-5 md:p-6 transition-all hover:-translate-y-[2px] hover:border-gold hover:shadow-[0_8px_28px_rgba(26,26,24,0.06)]">
-      <div className="flex items-center justify-between">
-        <span className="text-sm font-bold text-ink tracking-wide">{vendorName || "賣家"}</span>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onChat?.();
-          }}
-          title="與賣家聯絡"
-          className="flex items-center gap-1.5 rounded-full border border-edge bg-white px-3 py-1.5 text-xs font-bold text-muted transition-colors hover:border-brand hover:text-brand"
-        >
-          <MessageCircle size={14} />
-          聯絡賣家
-        </button>
+    <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-muted">
+      <span className="flex items-center gap-1.5">
+        <IconCalendar className="h-3.5 w-3.5" />
+        {order.date}
+      </span>
+      <span className="flex items-center gap-1.5">
+        <IconClock className="h-3.5 w-3.5" />
+        {order.time}
+      </span>
+    </div>
+  );
+}
+
+function ItemThumb({ item, className = "h-12 w-12" }) {
+  return (
+    <div className={`${className} shrink-0 overflow-hidden rounded-xl border border-edge bg-cream`}>
+      {item?.image && <img src={item.image} alt={item.name} className="h-full w-full object-cover" />}
+    </div>
+  );
+}
+
+function DeliveredHint({ order }) {
+  if (order.shippingStatus !== "delivered" || order.orderStatus === "completed") return null;
+  return (
+    <div className="rounded-xl bg-[#FFF8E7] px-4 py-3 text-[11px] md:text-xs font-bold text-[#9A6700]">
+      商品已送達，完成訂單後即可解鎖對應商品的代言任務
+    </div>
+  );
+}
+
+function OrderActions({ onOpen, onChat, compact = false }) {
+  const size = compact ? "px-4 py-2 text-xs" : "px-6 py-3 text-xs md:text-sm";
+  return (
+    <div className="flex gap-2 md:gap-3">
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onChat?.();
+        }}
+        title="與賣家聯絡"
+        className={`flex flex-1 md:flex-none items-center justify-center gap-1.5 whitespace-nowrap rounded-xl md:rounded-full border border-edge bg-white font-bold text-muted transition-colors hover:border-brand hover:text-brand ${size}`}
+      >
+        <MessageCircle size={14} />
+        聯絡賣家
+      </button>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen?.();
+        }}
+        className={`flex-1 md:flex-none whitespace-nowrap rounded-xl md:rounded-full bg-brand font-bold text-white shadow-sm transition-colors hover:bg-brand-dark ${size}`}
+      >
+        查看訂單
+      </button>
+    </div>
+  );
+}
+
+function OrderGridCard({ order, onOpen, onChat }) {
+  const shownItems = order.items.slice(0, 3);
+  const extraCount = order.items.length - shownItems.length;
+  return (
+    <div
+      onClick={onOpen}
+      className="cursor-pointer flex flex-col gap-4 rounded-2xl md:rounded-[1.5rem] border border-edge bg-white p-5 md:p-6 transition-all hover:-translate-y-[2px] hover:border-gold hover:shadow-[0_8px_28px_rgba(26,26,24,0.06)]"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-sm font-bold text-ink tracking-wide truncate">{order.vendorName || "賣家"}</div>
+          <div className="mt-1.5"><OrderDate order={order} /></div>
+        </div>
+        <div className="shrink-0"><StatusBadge status={order.status} /></div>
       </div>
 
-      {shippingStatus === "delivered" && orderStatus !== "completed" && (
-        <div className="rounded-xl bg-[#FFF8E7] px-4 py-3 text-[11px] md:text-xs font-bold text-[#9A6700]">
-          商品已送達，完成訂單後即可解鎖對應商品的代言任務
-        </div>
-      )}
+      <DeliveredHint order={order} />
 
-      <div className="flex items-center gap-3 border-t border-edge pt-4 md:pt-5">
-        <div className="flex flex-col gap-3 flex-1 min-w-0">
-          {items.map((it, idx) => (
-            <div key={idx} className="flex items-center gap-3">
-              <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-edge bg-cream">
-                {it.image && (
-                  <img src={it.image} alt={it.name} className="h-full w-full object-cover" />
-                )}
-              </div>
-              <span className="text-sm font-bold text-ink line-clamp-2 leading-snug">{it.name}</span>
-            </div>
-          ))}
-        </div>
-        {totalAmount != null && (
-          <div className="shrink-0 text-right">
-            <div className="text-[10px] font-bold text-muted mb-0.5">總金額</div>
-            <div className="text-base font-black text-ink whitespace-nowrap">{formatNTD(totalAmount)}</div>
+      <div className="flex flex-col gap-3 border-t border-edge pt-4">
+        {shownItems.map((it, idx) => (
+          <div key={idx} className="flex items-center gap-3">
+            <ItemThumb item={it} />
+            <span className="flex-1 min-w-0 text-sm font-bold text-ink line-clamp-2 leading-snug">{it.name}</span>
+            <span className="shrink-0 font-mono text-xs font-bold text-muted">×{it.qty}</span>
           </div>
+        ))}
+        {extraCount > 0 && (
+          <div className="text-xs font-bold text-muted">還有 {extraCount} 項商品</div>
         )}
       </div>
 
-      <div className="flex justify-end border-t border-edge pt-4 md:pt-5 mt-2 md:mt-0">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onTrack?.();
-          }}
-          className="w-full md:w-auto whitespace-nowrap rounded-xl md:rounded-full bg-brand px-6 py-3 md:py-3 text-xs md:text-sm font-bold text-white transition-colors hover:bg-brand-dark shadow-sm"
-        >
-          追蹤訂單
-        </button>
+      <div className="mt-auto flex flex-col md:flex-row md:items-center justify-between gap-3 border-t border-edge pt-4">
+        <div>
+          <span className="text-[10px] font-bold text-muted mr-2">總金額</span>
+          <span className="text-base font-black text-ink whitespace-nowrap">{formatNTD(order.totalAmount)}</span>
+        </div>
+        <OrderActions onOpen={onOpen} onChat={onChat} />
       </div>
     </div>
   );
 }
 
-function HistoryCard({ order, onOpenDetail }) {
-  const [moreOpen, setMoreOpen] = useState(Boolean(order.moreDefaultOpen));
-  const [detailOpen, setDetailOpen] = useState(false);
-
-  const shownItems = moreOpen ? order.items : order.items.slice(0, 2);
-  const extraCount = Math.max(0, order.items.length - 2);
-
+function OrderListRow({ order, onOpen, onChat }) {
+  const first = order.items[0];
+  const itemSummary = order.items.length > 1
+    ? `${first?.name} 等 ${order.items.length} 項`
+    : first?.name || "";
   return (
-    <div className="rounded-2xl md:rounded-[1.5rem] border border-edge bg-white p-5 md:p-6 transition-shadow hover:shadow-[0_8px_28px_rgba(26,26,24,0.04)]">
-      <div className="mb-4 flex flex-col md:flex-row md:items-center justify-between gap-2 md:gap-0">
-        <span className="text-sm font-bold text-ink tracking-wide">
-          {order.vendorName || order.title || "廠商"}
-        </span>
-        <div className="self-start md:self-auto">
-          {order.status && <StatusBadge status={order.status} />}
+    <div
+      onClick={onOpen}
+      className="cursor-pointer flex flex-col md:flex-row md:items-center gap-3 md:gap-5 border-b border-edge last:border-b-0 px-4 py-4 md:px-5 transition-colors hover:bg-mist"
+    >
+      <div className="flex items-center gap-3 flex-1 min-w-0">
+        <ItemThumb item={first} />
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-bold text-ink line-clamp-1">{itemSummary}</div>
+          <div className="mt-0.5 text-xs font-bold text-muted truncate">{order.vendorName || "賣家"}</div>
         </div>
       </div>
-
-      <div className="mb-5 md:mb-6 flex flex-wrap items-center gap-4 md:gap-5 text-xs md:text-sm font-medium text-muted">
-        <div className="flex items-center gap-1.5 md:gap-2">
-          <IconCalendar className="h-3.5 w-3.5 md:h-4 md:w-4" />
-          {order.date}
-        </div>
-        <div className="flex items-center gap-1.5 md:gap-2">
-          <IconClock className="h-3.5 w-3.5 md:h-4 md:w-4" />
-          {order.time}
-        </div>
+      <div className="flex items-center justify-between md:justify-start gap-4 md:gap-5 md:shrink-0">
+        <OrderDate order={order} />
+        <span className="text-sm font-black text-ink whitespace-nowrap md:w-24 md:text-right">{formatNTD(order.totalAmount)}</span>
       </div>
-
-      {/* items */}
-      <div className="mb-5 md:mb-6">
-        {shownItems.map((it, idx) => (
-          <div
-            key={`${it.name}-${idx}`}
-            className={`flex items-center gap-3 md:gap-4 py-2.5 md:py-3 ${idx !== shownItems.length - 1 ? "border-b border-edge" : ""}`}
-          >
-            <span className="min-w-6 text-center font-mono text-xs md:text-sm font-bold text-ink bg-cream rounded-md py-1">
-              {it.qty}
-            </span>
-            <span className="text-xs md:text-sm font-bold text-ink line-clamp-1">{it.name}</span>
-          </div>
-        ))}
+      <div className="flex items-center justify-between md:justify-end gap-3 md:shrink-0">
+        <StatusBadge status={order.status} />
+        <OrderActions onOpen={onOpen} onChat={onChat} compact />
       </div>
-
-      {/* more toggle */}
-      {extraCount > 0 && (
-        <button
-          type="button"
-          onClick={() => setMoreOpen((v) => !v)}
-          className="mb-5 md:mb-6 flex w-full items-center justify-between border-t border-edge pt-4 text-xs md:text-sm font-bold text-muted transition-colors hover:text-brand"
-        >
-          <span>{extraCount} 更多項目</span>
-          <IconChevronDown
-            className={`h-4 w-4 transition-transform duration-200 ${moreOpen ? "rotate-180" : ""}`}
-          />
-        </button>
-      )}
-
-      {/* actions */}
-      <div className="flex flex-col sm:flex-row gap-3 md:gap-4">
-        <button
-          type="button"
-          onClick={() => {
-            onOpenDetail?.(order.id);
-            setDetailOpen((v) => !v);
-          }}
-          className="w-full md:w-auto rounded-xl md:rounded-full bg-brand px-6 py-3 text-xs md:text-sm font-bold text-white transition-colors hover:bg-brand-dark shadow-sm"
-        >
-          {detailOpen ? "收起細節" : "訂單細節"}
-        </button>
-
-        <button
-          type="button"
-          className="w-full md:w-auto rounded-xl md:rounded-full border border-edge bg-white px-6 py-3 text-xs md:text-sm font-bold text-muted transition-all hover:border-ink hover:text-ink"
-        >
-          幫助
-        </button>
-      </div>
-
-      {/* expandable detail panel */}
-      {order.detail && (
-        <div className={`mt-5 md:mt-6 border-t border-edge pt-5 md:pt-6 ${detailOpen ? "block" : "hidden"}`}>
-          <div className="grid grid-cols-1 gap-5 sm:gap-6 md:grid-cols-2 bg-mist p-5 md:p-6 rounded-2xl">
-            <div>
-              <div className="mb-1.5 md:mb-2 text-[10px] md:text-xs font-bold uppercase tracking-wider text-muted">送貨地址</div>
-              <p className="text-xs md:text-sm font-bold text-ink leading-relaxed">{order.detail.address}</p>
-            </div>
-            <div>
-              <div className="mb-1.5 md:mb-2 text-[10px] md:text-xs font-bold uppercase tracking-wider text-muted">付款方式</div>
-              <p className="text-xs md:text-sm font-bold text-ink leading-relaxed">{order.detail.payment}</p>
-            </div>
-            <div>
-              <div className="mb-1.5 md:mb-2 text-[10px] md:text-xs font-bold uppercase tracking-wider text-muted">訂單金額</div>
-              <p className="text-xs md:text-sm font-bold text-brand leading-relaxed">{order.detail.amount}</p>
-            </div>
-            <div>
-              <div className="mb-1.5 md:mb-2 text-[10px] md:text-xs font-bold uppercase tracking-wider text-muted">
-                {order.detail.reason ? "取消原因" : "配送方式"}
-              </div>
-              <p className="text-xs md:text-sm font-bold text-ink leading-relaxed">
-                {order.detail.reason || order.detail.shipping}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
 
 export default function OrdersPage({
-  onTrackOrder,
   onOpenOrderDetail,
   onOpenChat,
 }) {
@@ -237,6 +195,25 @@ export default function OrdersPage({
   const [loading, setLoading] = useState(true);
   const [returnByOrder, setReturnByOrder] = useState({});
   const [activeCategory, setActiveCategory] = useState("established");
+  // 圖卡／條列：記在 localStorage，下次進來維持上次選的
+  const [viewMode, setViewMode] = useState(() => {
+    try {
+      return localStorage.getItem("orders_view_mode") === "list" ? "list" : "grid";
+    } catch {
+      return "grid";
+    }
+  });
+  const [keyword, setKeyword] = useState("");
+  const [searchDate, setSearchDate] = useState("");
+
+  const changeViewMode = (mode) => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem("orders_view_mode", mode);
+    } catch {
+      // 無痕模式寫不進去也沒關係，只是下次不會記得
+    }
+  };
 
   const userId = localStorage.getItem("userId");
 
@@ -313,83 +290,96 @@ export default function OrdersPage({
 
   usePolling(fetchOrders, ORDER_SYNC_INTERVAL_MS, Boolean(userId));
 
-  const toActiveItem = (o) => ({
-    id: o.Order_id,
-    vendorId: o.vendor_id,
-    vendorName: o.vendor_name,
-    shippingStatus: o.shipping_status,
-    orderStatus: o.order_status,
-    totalAmount: o.total_amount,
-    items: (o.items || []).map((item) => ({
-      name: `${item.product_name || `商品 ${item.Product_id}`}${item.option_name ? `（${item.option_name}）` : ''}`,
-      image: item.image_url,
-    })),
-  });
-
-  const toHistoryItem = (o) => ({
-    id: o.Order_id,
-    vendorName: o.vendor_name,
-    status:
-      returnByOrder[o.Order_id]?.status ||
-      (o.payment_status === "refunded"
-        ? "refunded"
-        : o.order_status === "completed"
-          ? "complete"
-          : "cancelled"),
-    date: new Date(o.created_at).toLocaleDateString("zh-TW"),
-    time: new Date(o.created_at).toLocaleTimeString("zh-TW"),
-    items: (o.items || []).map(item => ({
-      qty: item.quantity,
-      name: `${item.product_name || `商品 ${item.Product_id}`}${item.option_name ? `（${item.option_name}）` : ''}`,
-    })),
-    detail: {
-      address: o.Address_id || "未填寫",
-      payment: o.payment_status,
-      amount: formatNTD(o.total_amount),
-      shipping: o.shipping_status,
-    },
-  });
-
   const hasReturn = (o) => Boolean(returnByOrder[o.Order_id]);
 
   // 訂單依狀態分成五類：已成立（尚未備貨）、備貨中、已出貨（含已送達但還沒
   // 按確認收貨）、已完成（消費者已確認收貨，且沒有退貨/退款）、已取消
   // （含取消、已退款、退貨流程進行中，細節仍靠卡片上的 StatusBadge 顯示）。
-  const establishedOrders = orders.filter(
-    (o) => o.order_status === "pending" && o.shipping_status === "unshipped"
-  ).map(toActiveItem);
+  const categoryOf = (o) => {
+    if (o.order_status === "cancelled" || o.payment_status === "refunded" || hasReturn(o)) return "cancelled";
+    if (o.order_status === "completed") return "completed";
+    if (o.order_status === "pending") {
+      if (o.shipping_status === "unshipped") return "established";
+      if (o.shipping_status === "preparing") return "preparing";
+      if (o.shipping_status === "shipped" || o.shipping_status === "delivered") return "shipped";
+    }
+    return null;
+  };
 
-  const preparingOrders = orders.filter(
-    (o) => o.order_status === "pending" && o.shipping_status === "preparing"
-  ).map(toActiveItem);
+  const statusOf = (o, category) => {
+    if (category === "established" || category === "preparing") return category;
+    if (category === "shipped") return o.shipping_status === "delivered" ? "delivered" : "shipping";
+    if (category === "completed") return "complete";
+    return returnByOrder[o.Order_id]?.status || (o.payment_status === "refunded" ? "refunded" : "cancelled");
+  };
 
-  const shippedOrders = orders.filter(
-    (o) =>
-      o.order_status === "pending" &&
-      (o.shipping_status === "shipped" || o.shipping_status === "delivered")
-  ).map(toActiveItem);
+  // 後端已經照下單時間由新到舊排好，這裡保持原順序
+  const allOrders = orders
+    .map((o) => {
+      const category = categoryOf(o);
+      if (!category) return null;
+      const createdAt = new Date(o.created_at);
+      return {
+        id: o.Order_id,
+        category,
+        status: statusOf(o, category),
+        vendorName: o.vendor_name,
+        shippingStatus: o.shipping_status,
+        orderStatus: o.order_status,
+        totalAmount: o.total_amount,
+        date: createdAt.toLocaleDateString("zh-TW"),
+        time: createdAt.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" }),
+        // <input type="date"> 的值是 YYYY-MM-DD（本地時間），用來比對下單日期
+        dateKey: [
+          createdAt.getFullYear(),
+          String(createdAt.getMonth() + 1).padStart(2, "0"),
+          String(createdAt.getDate()).padStart(2, "0"),
+        ].join("-"),
+        items: (o.items || []).map((item) => ({
+          qty: item.quantity,
+          name: `${item.product_name || `商品 ${item.Product_id}`}${item.option_name ? `（${item.option_name}）` : ''}`,
+          image: item.image_url,
+        })),
+      };
+    })
+    .filter(Boolean);
 
-  const completedOrders = orders.filter(
-    (o) => o.order_status === "completed" && o.payment_status !== "refunded" && !hasReturn(o)
-  ).map(toHistoryItem);
+  const listOf = (key) => allOrders.filter((o) => o.category === key);
+  const establishedOrders = listOf("established");
+  const preparingOrders = listOf("preparing");
+  const shippedOrders = listOf("shipped");
+  const completedOrders = listOf("completed");
+  const cancelledOrders = listOf("cancelled");
 
-  const cancelledOrders = orders.filter(
-    (o) => o.order_status === "cancelled" || o.payment_status === "refunded" || hasReturn(o)
-  ).map(toHistoryItem);
+  // 搜尋：商品名稱、賣家名稱、下單日期（文字也能打 2026/10/22 或 10/22）。
+  // 有在搜尋時跨所有分類找，不然使用者還要先猜訂單在哪一類
+  const normalizedKeyword = keyword.trim().toLowerCase();
+  const isSearching = Boolean(normalizedKeyword || searchDate);
+  const searchResults = isSearching
+    ? allOrders.filter((o) => {
+        if (searchDate && o.dateKey !== searchDate) return false;
+        if (!normalizedKeyword) return true;
+        return [o.vendorName, o.date, o.dateKey, ...o.items.map((it) => it.name)]
+          .some((text) => (text || "").toLowerCase().includes(normalizedKeyword));
+      })
+    : [];
 
   const newCompletedCount = completedOrders.filter((o) => !seenIds.completed.has(o.id)).length;
   const newCancelledCount = cancelledOrders.filter((o) => !seenIds.cancelled.has(o.id)).length;
 
   const ORDER_CATEGORIES = [
-    { key: "established", label: "已成立", icon: ClipboardCheck, list: establishedOrders, type: "active", badgeCount: establishedOrders.length },
-    { key: "preparing", label: "備貨中", icon: PackageSearch, list: preparingOrders, type: "active", badgeCount: preparingOrders.length },
-    { key: "shipped", label: "已出貨", icon: Truck, list: shippedOrders, type: "active", badgeCount: shippedOrders.length },
-    { key: "completed", label: "已完成", icon: CheckCircle2, list: completedOrders, type: "history", badgeCount: newCompletedCount },
-    { key: "cancelled", label: "已取消", icon: XCircle, list: cancelledOrders, type: "history", badgeCount: newCancelledCount },
+    { key: "established", label: "已成立", icon: ClipboardCheck, list: establishedOrders, badgeCount: establishedOrders.length },
+    { key: "preparing", label: "備貨中", icon: PackageSearch, list: preparingOrders, badgeCount: preparingOrders.length },
+    { key: "shipped", label: "已出貨", icon: Truck, list: shippedOrders, badgeCount: shippedOrders.length },
+    { key: "completed", label: "已完成", icon: CheckCircle2, list: completedOrders, badgeCount: newCompletedCount },
+    { key: "cancelled", label: "已取消", icon: XCircle, list: cancelledOrders, badgeCount: newCancelledCount },
   ];
 
   const handleSelectCategory = (category) => {
     setActiveCategory(category.key);
+    // 點分類代表要看那一類，清掉搜尋條件
+    setKeyword("");
+    setSearchDate("");
     if (category.key === "completed" || category.key === "cancelled") {
       markCategorySeen(category.key, category.list.map((o) => o.id));
     }
@@ -456,37 +446,92 @@ export default function OrdersPage({
             })}
           </div>
 
-          {/* 目前選取分類的訂單清單 */}
-          {activeCategoryData.list.length === 0 ? (
-            <div className="bg-white rounded-2xl md:rounded-[2rem] border border-edge border-dashed p-10 md:p-16 text-center text-sm md:text-base font-bold text-muted">
-              目前沒有「{activeCategoryData.label}」的訂單
+          {/* 搜尋與檢視方式 */}
+          <div className="mb-4 md:mb-6 flex flex-col sm:flex-row gap-2 sm:gap-3">
+            <div className="relative flex-1">
+              <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
+              <input
+                type="search"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                placeholder="搜尋商品、賣家或下單日期"
+                className="w-full rounded-xl border border-edge bg-white py-2.5 pl-10 pr-4 text-sm font-medium text-ink placeholder:text-muted focus:border-brand focus:outline-none"
+              />
             </div>
-          ) : activeCategoryData.type === "active" ? (
-            <div className="grid grid-cols-1 gap-4 md:gap-6 md:grid-cols-2">
-              {activeCategoryData.list.map((o) => (
-                <OrderCard
-                  key={o.id}
-                  vendorName={o.vendorName}
-                  items={o.items}
-                  totalAmount={o.totalAmount}
-                  shippingStatus={o.shippingStatus}
-                  orderStatus={o.orderStatus}
-                  onTrack={() => onTrackOrder?.(o.id)}
-                  onChat={() => onOpenChat?.(o.id)}
-                />
-              ))}
+            <div className="flex gap-2">
+              <input
+                type="date"
+                value={searchDate}
+                onChange={(e) => setSearchDate(e.target.value)}
+                aria-label="下單日期"
+                className="flex-1 sm:flex-none rounded-xl border border-edge bg-white px-3 py-2.5 text-sm font-medium text-ink focus:border-brand focus:outline-none"
+              />
+              <div className="flex shrink-0 rounded-full border border-edge bg-white p-1 shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => changeViewMode("grid")}
+                  title="圖卡檢視"
+                  aria-pressed={viewMode === "grid"}
+                  className={`rounded-full p-2 transition-colors ${viewMode === "grid" ? "bg-cream text-ink" : "text-muted hover:text-ink"}`}
+                >
+                  <LayoutGrid size={16} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => changeViewMode("list")}
+                  title="條列檢視"
+                  aria-pressed={viewMode === "list"}
+                  className={`rounded-full p-2 transition-colors ${viewMode === "list" ? "bg-cream text-ink" : "text-muted hover:text-ink"}`}
+                >
+                  <List size={16} />
+                </button>
+              </div>
             </div>
-          ) : (
-            <div className="flex flex-col gap-4 md:gap-6">
-              {activeCategoryData.list.map((order) => (
-                <HistoryCard
-                  key={order.id}
-                  order={order}
-                  onOpenDetail={(orderId) => onOpenOrderDetail?.(orderId)}
-                />
-              ))}
+          </div>
+
+          {isSearching && (
+            <div className="mb-4 flex items-center justify-between gap-3 text-xs md:text-sm font-bold text-muted">
+              <span>在所有訂單中找到 {searchResults.length} 筆</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setKeyword("");
+                  setSearchDate("");
+                }}
+                className="flex items-center gap-1 transition-colors hover:text-brand"
+              >
+                <X size={14} />
+                清除搜尋
+              </button>
             </div>
           )}
+
+          {/* 目前選取分類（或搜尋結果）的訂單清單 */}
+          {(() => {
+            const list = isSearching ? searchResults : activeCategoryData.list;
+            if (list.length === 0) {
+              return (
+                <div className="bg-white rounded-2xl md:rounded-[2rem] border border-edge border-dashed p-10 md:p-16 text-center text-sm md:text-base font-bold text-muted">
+                  {isSearching ? "找不到符合的訂單" : `目前沒有「${activeCategoryData.label}」的訂單`}
+                </div>
+              );
+            }
+            const open = (id) => onOpenOrderDetail?.(id);
+            const chat = (id) => onOpenChat?.(id);
+            return viewMode === "list" ? (
+              <div className="overflow-hidden rounded-2xl md:rounded-[1.5rem] border border-edge bg-white">
+                {list.map((o) => (
+                  <OrderListRow key={o.id} order={o} onOpen={() => open(o.id)} onChat={() => chat(o.id)} />
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 md:gap-6 md:grid-cols-2">
+                {list.map((o) => (
+                  <OrderGridCard key={o.id} order={o} onOpen={() => open(o.id)} onChat={() => chat(o.id)} />
+                ))}
+              </div>
+            );
+          })()}
         </div>
       )}
 
