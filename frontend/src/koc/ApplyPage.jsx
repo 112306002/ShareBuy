@@ -3,8 +3,10 @@ import { commissionTiersText } from '../commissionText';
 import { Image as ImageIcon, CheckCircle2, PackageCheck, Info } from 'lucide-react';
 import api from '../api/index';
 import { formatApiError } from '../errorMessage';
+import { useToast } from '../vendor/components/ui/Toast';
 
 export default function ApplyPage() {
+  const { toast } = useToast();
   const user_id = localStorage.getItem('userId');
   const koc_id = localStorage.getItem('kocId');
   const [activeTab, setActiveTab] = useState('pending');
@@ -75,7 +77,7 @@ export default function ApplyPage() {
 
   const handleApply = async (product) => {
     if (!koc_id) {
-      alert('找不到 KOC 身分資訊，請重新登入或重新切換 KOC 身分後再試');
+      toast.error('找不到 KOC 身分資訊，請重新登入或重新切換 KOC 身分後再試');
       return;
     }
 
@@ -95,11 +97,11 @@ export default function ApplyPage() {
         ]);
         setShowModal(true);
       } else {
-        alert(formatApiError(res.data.err) || '申請失敗');
+        toast.error(formatApiError(res.data.err) || '申請失敗');
       }
     } catch (err) {
       console.error(err);
-      alert('申請失敗，請稍後再試');
+      toast.error('申請失敗，請稍後再試');
     }
   };
 

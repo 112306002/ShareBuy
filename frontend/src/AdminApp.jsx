@@ -30,6 +30,7 @@ import AdminTaxForms from './admin/AdminTaxForms';
 import AdminSecurity from './admin/AdminSecurity';
 import { ToastProvider } from './vendor/components/ui/Toast';
 import { ConfirmProvider } from './vendor/components/ui/ConfirmDialog';
+import { useToast } from './vendor/components/ui/Toast';
 
 // 路由保護元件：定義在元件外層，避免每次 AdminApp 重新渲染（例如側邊欄收合、
 // 個人選單開關）就產生一個全新的元件型別，導致 React 把底下的頁面整個卸載重掛，
@@ -67,6 +68,7 @@ function ProtectedRoute({ allowedRoles, adminRole, children }) {
 }
 
 export default function AdminApp() {
+  const { toast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -87,7 +89,7 @@ export default function AdminApp() {
     const email = localStorage.getItem('admin_email');
 
     if (!token) {
-      alert("請先登入平台管理端！");
+      toast.info("請先登入平台管理端！");
       navigate('/admin-login');
     } else {
       setIsAuthenticated(true);

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Search, Calendar, Image as ImageIcon, ChevronRight, CheckCircle2, Clock, Upload, TrendingUp, XCircle, Trash2, AlertCircle, RotateCcw, Send, LayoutGrid, List, X } from 'lucide-react';
 import api from '../api/index';
 import { formatApiError } from '../errorMessage';
+import { useToast } from '../vendor/components/ui/Toast';
 
 // 分頁 id 會被其他頁面拿來指定跳轉（例如任務頁返回時 onBack(4)），維持原本編號。
 // 「撰寫文案」(id 2) 已移除：KOC 不再提交文案給廠商審核，任務核准後直接進入上傳作品。
@@ -71,6 +72,7 @@ function CampaignThumb({ image, name, className }) {
 }
 
 export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
+  const { toast } = useToast();
   const user_id = localStorage.getItem('userId'); // 每次渲染重新讀取，避免登入前就被凍結
   const [activeStage, setActiveStage] = useState(1);
   const [stageCounts, setStageCounts] = useState({
@@ -263,7 +265,7 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
       }));
     } catch (err) {
       console.error('移除失敗', err);
-      alert('移除失敗，請稍後再試');
+      toast.error('移除失敗，請稍後再試');
     }
   };
 
@@ -274,7 +276,7 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
   // 申請任務
   const handleApply = async (campaign) => {
     if (!kocId) {
-      alert('尚未取得 KOC 身份資料，請稍後再試');
+      toast.error('尚未取得 KOC 身份資料，請稍後再試');
       return;
     }
     try {
@@ -292,11 +294,11 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
         }));
         setAppliedCampaign(campaign);
       } else {
-        alert(formatApiError(res.data.err) || '申請失敗');
+        toast.error(formatApiError(res.data.err) || '申請失敗');
       }
     } catch (err) {
       console.error(err);
-      alert('申請失敗，請稍後再試');
+      toast.error('申請失敗，請稍後再試');
     }
   };
 

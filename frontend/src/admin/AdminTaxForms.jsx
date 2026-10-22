@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { ExternalLink, CheckCircle2, XCircle, Loader2, FileText, Calendar, DollarSign } from 'lucide-react';
 import { getAdminTaxForms, reviewAdminTaxForm } from '../api/platform';
 import { getErrorMessage } from '../errorMessage';
+import { useToast } from '../vendor/components/ui/Toast';
+import { useConfirm } from '../vendor/components/ui/ConfirmDialog';
 
 const STATUS_TABS = [
   { value: '', label: '全部' },
@@ -30,6 +32,8 @@ function formatDateTime(value) {
 }
 
 export default function AdminTaxForms() {
+  const { toast } = useToast();
+  const confirm = useConfirm();
   const adminId = localStorage.getItem('admin_id');
 
   const [statusFilter, setStatusFilter] = useState('pending_review');
@@ -68,7 +72,10 @@ export default function AdminTaxForms() {
   }
 
   async function handleApprove(form) {
-    if (!window.confirm(`確定要核准「${form.koc_name}」的勞報單嗎？`)) return;
+    if (!(await confirm({
+      title: `確定要核准「${form.koc_name}」的勞報單嗎？`,
+      confirmText: '核准',
+    }))) return;
 
     try {
       setProcessingFormId(form.form_id);
@@ -85,7 +92,7 @@ export default function AdminTaxForms() {
 
       loadForms(statusFilter);
     } catch (err) {
-      alert(getErrorMessage(err, '審核失敗'));
+      toast.error(getErrorMessage(err, '審核失敗'));
     } finally {
       setProcessingFormId(null);
     }
