@@ -1,6 +1,7 @@
 import functools
 import logging
 import random, string, re, uuid
+import secrets
 from django.contrib.auth.hashers import make_password, check_password
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
@@ -89,7 +90,8 @@ VENDOR_LOGIN_HISTORY_SHOWN = 5
 
 
 def _generate_vendor_verification_code():
-    return f"{random.randint(0, 999999):06d}"
+    # 驗證碼要用 secrets：random 是可預測的亂數，不能拿來產生驗證用的密碼
+    return f"{secrets.randbelow(1_000_000):06d}"
 
 
 @api_view(["POST"])

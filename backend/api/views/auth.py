@@ -1,5 +1,5 @@
 import logging
-import random
+import secrets
 from datetime import timedelta
 
 from django.contrib.auth.hashers import check_password
@@ -24,7 +24,8 @@ PHONE_PLACEHOLDER_EMAIL_SUFFIX = '@phone.local'
 
 
 def _generate_verification_code():
-    return f"{random.randint(0, 999999):06d}"
+    # 驗證碼要用 secrets：random 是可預測的亂數，不能拿來產生驗證用的密碼
+    return f"{secrets.randbelow(1_000_000):06d}"
 
 
 ## 使用者註冊
@@ -283,7 +284,7 @@ def forgot_password(request):
             status=status.HTTP_404_NOT_FOUND
         )
 
-    code = f"{random.randint(0, 999999):06d}"
+    code = _generate_verification_code()
     PasswordResetCode.objects.create(
         user=user,
         code=code,
