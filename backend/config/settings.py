@@ -2,6 +2,9 @@ from pathlib import Path
 from datetime import timedelta
 from dotenv import load_dotenv
 import os
+import sys
+
+from django.core.exceptions import ImproperlyConfigured
 
 load_dotenv()
 
@@ -10,9 +13,19 @@ pymysql.install_as_MySQLdb()
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-SECRET_KEY = os.getenv("SECRET_KEY", "django-insecure-15o+w&lvzvtw-!%+lnf6-9k2%t9=bu9d=4sdsjvkwuco*269!*")
+# 正式環境（Render）一定要關掉：DEBUG 開著時程式一出錯，錯誤頁會把程式碼片段、
+# 設定值、請求內容整個顯示給外人看。本機開發要在 .env 加 DEBUG=True
+DEBUG = os.getenv("DEBUG", "False").lower() in ["true", "1", "t"]
 
-DEBUG = True
+# SECRET_KEY 同時是登入 token（JWT）的簽章金鑰，外人知道它就能偽造任何人的 token。
+# 程式碼裡的預設值是公開的，只能給本機開發和跑測試用；正式環境沒設就直接啟動失敗，
+# 不能默默退回預設值
+SECRET_KEY = os.getenv("SECRET_KEY", "").strip("'\" ")
+if not SECRET_KEY:
+    if DEBUG or "test" in sys.argv[1:2]:
+        SECRET_KEY = "django-insecure-15o+w&lvzvtw-!%+lnf6-9k2%t9=bu9d=4sdsjvkwuco*269!*"
+    else:
+        raise ImproperlyConfigured("正式環境必須設定 SECRET_KEY 環境變數")
 
 
 ALLOWED_HOSTS = ["*"]
@@ -34,6 +47,8 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
+    # 登入、註冊、驗證碼 API 的次數限制（見 api/rate_limit.py）
+    "api.rate_limit.RateLimitMiddleware",
     # 廠商／平台管理員／消費者 API 要帶登入 token，且只能存取自己的資料（見 api/auth_tokens.py）
     "api.auth_tokens.AuthTokenMiddleware",
     "django.middleware.security.SecurityMiddleware",
