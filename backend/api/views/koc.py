@@ -198,17 +198,20 @@ def get_available_campaign_list(request):
             .values_list('campaign_id', flat=True)
         )
 
-        # 2. 撈出已完成的訂單項目
+        # 2. 撈出已完成的訂單項目，最新下單的排前面
         completed_orders = OrderItem.objects.filter(
             order__user_id=user_id,
             order__order_status='completed'
-        )
+        ).order_by('-order__created_at')
 
-        # 收集所有的 product_id 並建立 product_id 到 order_id 的對照表
+        # 收集所有的 product_id 並建立 product_id 到 order_id 的對照表；
+        # 同一個商品買過好幾次時用最新那筆訂單，product_rank 記商品在下單時間上的先後
         product_order_map = {}
+        product_rank = {}
         for item in completed_orders:
             if item.product_id not in product_order_map:
                 product_order_map[item.product_id] = str(item.order_id)
+                product_rank[item.product_id] = len(product_rank)
 
         product_ids = list(product_order_map.keys())
 
@@ -234,7 +237,8 @@ def get_available_campaign_list(request):
         seen_campaign_ids = set()
 
         # 🔥 優化 3：在記憶體中進行篩選與組裝，迴圈內 0 次 SQL 查詢！
-        for cp in campaign_products:
+        # 依商品最新下單時間排序，最近買的商品對應的活動排最前面
+        for cp in sorted(campaign_products, key=lambda cp: product_rank[cp.product_id]):
             campaign = cp.campaign
 
             if not campaign:
@@ -311,9 +315,10 @@ def get_applied_campaign_list(request):
     try:
         # 🔥 優化 1：直接透過 koc__user__user_id 跨表查詢！
         # 省去先查 KOC 再查 Application 的來回 1 次 SQL 時間
+        # 最新下單的商品排最前面
         applications = Application.objects.filter(
             koc__user__user_id=user_id
-        ).select_related('campaign')
+        ).select_related('campaign').order_by('-order__created_at', '-application_id')
 
         if not applications.exists():
             return Response({
@@ -689,9 +694,10 @@ def get_application_list(request):
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     # applications = Application.objects.filter(koc=koc, status=db_status).select_related('campaign')
+    # 最新下單的商品排最前面
     applications = list(Application.objects.filter(
         koc=koc, status=db_status
-    ).select_related('campaign__vendor'))  # 加上 __vendor
+    ).select_related('campaign__vendor').order_by('-order__created_at', '-application_id'))  # 加上 __vendor
 
     # 🔥 批次查出所有活動的商品圖片，避免迴圈內逐一查詢
     campaign_ids = [app.campaign_id for app in applications]
