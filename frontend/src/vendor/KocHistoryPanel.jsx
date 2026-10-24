@@ -24,7 +24,8 @@ function Stat({ label, value, hint, warn = false }) {
   )
 }
 
-// 廠商審核接案申請時查看 KOC 的過往接案紀錄：違規次數、成效（平均一次接案賣出多少）、每次任務的結果
+// 廠商審核接案申請時查看 KOC 的過往接案紀錄：違規次數、成效（平均一次接案帶來幾筆有效訂單）、每次任務的結果
+// 成效不顯示金額，避免透露別家廠商的銷售額；只有自家活動顯示貨款（成本價）
 // 故意不顯示 KOC 的社群帳號：平台希望廠商依帶貨成效決定，而不是依名氣篩選
 // koc：{ kocId, name }。不是彈窗，直接嵌在審核名單裡（展開在那位 KOC 的列下方）
 export default function KocHistoryPanel({ koc }) {
@@ -105,12 +106,12 @@ export default function KocHistoryPanel({ koc }) {
                 <div className="text-xs font-bold text-ink mb-2.5">成效分析</div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
                   <Stat
-                    label="平均一次接案賣出"
-                    value={summary.avg_sales_amount != null ? formatCurrency(summary.avg_sales_amount) : '—'}
+                    label="平均一次接案帶來訂單"
+                    value={summary.avg_orders != null ? `${summary.avg_orders.toFixed(1)} 筆` : '—'}
                     hint="只算有進入推廣的任務"
                   />
-                  <Stat label="累計銷售額" value={formatCurrency(summary.total_sales_amount)} />
-                  <Stat label="累計帶來訂單" value={`${summary.total_orders} 筆`} />
+                  <Stat label="累計有效訂單" value={`${summary.total_orders} 筆`} hint="不含取消、退款的訂單" />
+                  <Stat label="累計售出件數" value={`${summary.total_units} 件`} />
                 </div>
               </div>
 
@@ -124,10 +125,10 @@ export default function KocHistoryPanel({ koc }) {
                 ) : (
                   <div className="rounded-xl sm:rounded-2xl border border-edge overflow-hidden">
                     <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse min-w-[520px]">
+                      <table className="w-full text-left border-collapse min-w-[600px]">
                         <thead>
                           <tr className="bg-mist border-b border-edge">
-                            {['活動', '活動期間', '結果', '訂單', '銷售額'].map((h) => (
+                            {['活動', '活動期間', '結果', '有效訂單', '售出件數', '貨款'].map((h) => (
                               <th key={h} className="px-4 py-3 text-[11px] font-bold text-muted tracking-wider whitespace-nowrap">{h}</th>
                             ))}
                           </tr>
@@ -154,7 +155,19 @@ export default function KocHistoryPanel({ koc }) {
                                   </span>
                                 </td>
                                 <td className="px-4 py-3 text-sm font-bold text-ink">{m.orders}</td>
-                                <td className="px-4 py-3 text-sm font-bold text-ink whitespace-nowrap">{formatCurrency(m.sales_amount)}</td>
+                                <td className="px-4 py-3 text-sm font-bold text-ink">{m.units}</td>
+                                <td className="px-4 py-3 text-sm font-bold whitespace-nowrap">
+                                  {m.is_own_campaign ? (
+                                    <span className="text-ink">
+                                      {formatCurrency(m.cost_amount)}
+                                      {m.cost_complete === false && (
+                                        <span className="block text-[10px] font-bold text-muted">部分商品未設定成本價</span>
+                                      )}
+                                    </span>
+                                  ) : (
+                                    <span className="text-muted">—</span>
+                                  )}
+                                </td>
                               </tr>
                             )
                           })}
@@ -167,7 +180,7 @@ export default function KocHistoryPanel({ koc }) {
                   <p className="mt-2 text-[11px] font-bold text-muted">只列出最近 {missions.length} 次，上方的統計數字包含全部紀錄。</p>
                 )}
                 <p className="mt-2 text-[11px] font-bold text-muted">
-                  為保護其他廠商的商業資訊，別家廠商的活動不顯示名稱，只顯示結果與成效。
+                  為保護其他廠商的商業資訊，別家廠商的活動不顯示名稱與金額，只顯示結果、有效訂單與件數。貨款以成本價計算，只列出您自家的活動。
                 </p>
               </div>
             </>

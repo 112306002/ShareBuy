@@ -2568,40 +2568,22 @@ def _vendor_application_getlist_impl(request):
             campaign_product.campaign_id, campaign_product
         )
 
-    # 平均一次接案賣出多少：只算這個 KOC 已完成的任務
-    # （stage 為 promoting 或 completed），用任務綁定的優惠碼
-    # 查出對應訂單，加總訂單金額後除以已完成任務數。
+    # 平均一次接案帶來幾筆有效訂單：只算這個 KOC 有進入推廣的任務（stage 為 promoting 或 completed），
+    # 跟接案紀錄（_vendor_koc_history_impl）同一個算法；不用金額，避免透露別家廠商的銷售額
+    from api.koc_performance import koc_mission_results
+
     koc_ids = {a.koc_id for a in applications if a.koc_id}
-    completed_count_by_koc = {}
-    koc_by_completed_mission = {}
-    for kocmission_id, koc_id in (
+    promoted_missions = list(
         KOCMissionNew.objects
         .filter(koc_id__in=koc_ids, stage__in=["promoting", "completed"])
-        .values_list("kocmission_id", "koc_id")
-    ):
-        koc_by_completed_mission[kocmission_id] = koc_id
-        completed_count_by_koc[koc_id] = completed_count_by_koc.get(koc_id, 0) + 1
-
-    promo_codes_by_koc = {}
-    for kocmission_id, promotion_code in (
-        CouponNew.objects
-        .filter(kocmission_id__in=list(koc_by_completed_mission))
-        .values_list("kocmission_id", "promotion_code")
-    ):
-        promo_codes_by_koc.setdefault(
-            koc_by_completed_mission[kocmission_id], set()
-        ).add(promotion_code)
-
-    all_promo_codes = set().union(*promo_codes_by_koc.values()) if promo_codes_by_koc else set()
-    sales_by_promo_code = {
-        row["promotion_code"]: row["total"] or 0
-        for row in (
-            Order.objects
-            .filter(promotion_code__in=all_promo_codes)
-            .values("promotion_code")
-            .annotate(total=Sum("total_amount"))
-        )
-    } if all_promo_codes else {}
+        .select_related("application__campaign")
+    )
+    promoted_results = koc_mission_results(promoted_missions)
+    promoted_stats_by_koc = {}
+    for promoted in promoted_missions:
+        stats = promoted_stats_by_koc.setdefault(promoted.koc_id, {"missions": 0, "orders": 0})
+        stats["missions"] += 1
+        stats["orders"] += promoted_results[promoted.kocmission_id]["orders"]
 
     application_list = []
 
@@ -2620,21 +2602,17 @@ def _vendor_application_getlist_impl(request):
 
         koc_violation_count = application.koc.total_violation_count if application.koc else 0
 
-        koc_avg_sales_amount = None
-        completed_count = completed_count_by_koc.get(application.koc_id, 0)
-        if completed_count > 0:
-            total_sales = sum(
-                sales_by_promo_code.get(code, 0)
-                for code in promo_codes_by_koc.get(application.koc_id, ())
-            )
-            koc_avg_sales_amount = float(total_sales) / completed_count
+        promoted_stats = promoted_stats_by_koc.get(application.koc_id)
+        koc_avg_orders = (
+            promoted_stats["orders"] / promoted_stats["missions"] if promoted_stats else None
+        )
 
         application_list.append({
             "application_id": application.application_id,
             "koc_id": application.koc_id,
             "koc_name": koc_name,
             "koc_violation_count": koc_violation_count,
-            "koc_avg_sales_amount": koc_avg_sales_amount,
+            "koc_avg_orders": koc_avg_orders,
             "campaign_id": str(
                 application.campaign.campaign_id
             ),
@@ -2738,11 +2716,12 @@ def _mission_outcome(mission):
 
 def _vendor_koc_history_impl(request):
     """
-    廠商審核接案申請時查看 KOC 的過往接案紀錄：違規次數、成效（平均一次接案賣出多少）、每次任務的結果。
+    廠商審核接案申請時查看 KOC 的過往接案紀錄：違規次數、成效（平均一次接案帶來幾筆有效訂單）、每次任務的結果。
     URL: /vendor/koc/history?vendor_id=&koc_id=
 
     只有收過這位 KOC 申請的廠商可以查看。別家廠商的活動不顯示活動名稱（只顯示「其他廠商的活動」），
-    成效數字則照實顯示，讓廠商判斷這位 KOC 的帶貨能力。
+    成效只給有效訂單數與售出件數，不給金額：活動日期加上金額就能推出競爭對手的銷售額。
+    自家活動另外顯示貨款（成本價 × 件數），不顯示消費者付的售價。
     不提供 KOC 的社群帳號（IG / FB / Threads）：平台希望廠商依帶貨成效決定，而不是依名氣篩選。
     """
     vendor_id = request.GET.get("vendor_id")
@@ -2774,33 +2753,18 @@ def _vendor_koc_history_impl(request):
         .order_by("-kocmission_id")
     )
 
-    # 每個任務的成效：用任務綁定的優惠碼查出訂單數與銷售額（一次撈完再對照）
-    code_by_mission = {}
-    for kocmission_id, promotion_code in (
-        CouponNew.objects
-        .filter(kocmission_id__in=[m.kocmission_id for m in missions])
-        .order_by("coupon_id")
-        .values_list("kocmission_id", "promotion_code")
-    ):
-        code_by_mission.setdefault(kocmission_id, promotion_code)
+    from api.koc_performance import koc_mission_results
 
-    sales_by_code = {
-        row["promotion_code"]: row
-        for row in (
-            Order.objects
-            .filter(promotion_code__in=set(code_by_mission.values()))
-            .values("promotion_code")
-            .annotate(orders=Count("pk"), total=Sum("total_amount"))
-        )
-    } if code_by_mission else {}
+    # 每個任務的成效：有效訂單數、售出件數；貨款（成本價）只給自家活動看
+    results = koc_mission_results(missions)
 
     outcome_counts = {"ongoing": 0, "completed": 0, "cancelled": 0, "expired": 0, "admin_closed": 0, "koc_returned": 0}
     total_orders = 0
-    total_sales = 0.0
-    # 平均一次接案賣出多少：只算真的有進入推廣的任務（promoting 或 completed），
-    # 跟審核列表上「平均接案銷售額」同一個算法
+    total_units = 0
+    # 平均一次接案帶來幾筆訂單：只算真的有進入推廣的任務（promoting 或 completed），
+    # 跟審核列表上「平均接案訂單」同一個算法
     promoted_count = 0
-    promoted_sales = 0.0
+    promoted_orders = 0
     mission_rows = []
 
     for mission in missions:
@@ -2808,14 +2772,12 @@ def _vendor_koc_history_impl(request):
         outcome = _mission_outcome(mission)
         outcome_counts[outcome] += 1
 
-        sales = sales_by_code.get(code_by_mission.get(mission.kocmission_id)) or {}
-        orders = sales.get("orders") or 0
-        amount = float(sales.get("total") or 0)
-        total_orders += orders
-        total_sales += amount
+        result = results[mission.kocmission_id]
+        total_orders += result["orders"]
+        total_units += result["units"]
         if mission.stage in ("promoting", "completed"):
             promoted_count += 1
-            promoted_sales += amount
+            promoted_orders += result["orders"]
 
         if len(mission_rows) < KOC_HISTORY_MISSION_LIMIT:
             is_own = str(campaign.vendor_id) == str(vendor_id)
@@ -2828,8 +2790,11 @@ def _vendor_koc_history_impl(request):
                 "stage": mission.stage,
                 "outcome": outcome,
                 "missed_publishing_deadline": mission.missed_publishing_deadline,
-                "orders": orders,
-                "sales_amount": amount,
+                "orders": result["orders"],
+                "units": result["units"],
+                # 別家活動的金額不給：日期加金額就能推出競爭對手賣了多少
+                "cost_amount": float(result["cost_amount"]) if is_own else None,
+                "cost_complete": result["cost_complete"] if is_own else None,
             })
 
     user = koc.user
@@ -2854,8 +2819,8 @@ def _vendor_koc_history_impl(request):
             "violation_count": koc.total_violation_count,
             "missed_publishing_count": sum(1 for m in missions if m.missed_publishing_deadline),
             "total_orders": total_orders,
-            "total_sales_amount": total_sales,
-            "avg_sales_amount": (promoted_sales / promoted_count) if promoted_count else None,
+            "total_units": total_units,
+            "avg_orders": (promoted_orders / promoted_count) if promoted_count else None,
         },
         "missions": mission_rows,
         "missions_truncated": len(missions) > KOC_HISTORY_MISSION_LIMIT,
