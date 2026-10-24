@@ -136,19 +136,33 @@ def progressive_amount(base, quantity, start_quantity, tiers):
         return commission_amount_for(base, rate)
 
     per_unit = base / Decimal(quantity)
+    raw = sum(
+        (per_unit * Decimal(units) * rate / Decimal('100')
+         for rate, units in progressive_segments(quantity, start_quantity, tiers)),
+        Decimal('0'),
+    )
+    return int(raw.quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+
+
+def progressive_segments(quantity, start_quantity, tiers):
+    """
+    累進制下一筆分潤佔到哪幾層：[(分潤率, 件數), ...]。
+    這筆佔第 start_quantity+1 到 start_quantity+quantity 件，例如已賣 8 件、這筆 4 件 → [(3%, 2), (5%, 2)]。
+    progressive_amount 算金額、分潤詳情顯示級距都用這裡，兩邊才會一致。
+    """
     first_unit = start_quantity + 1
     last_unit = start_quantity + quantity
-    raw = Decimal('0')
+    segments = []
     lower = 1
     for upper_limit, rate in tiers:
         upper = upper_limit if upper_limit is not None else last_unit
         units = min(last_unit, upper) - max(first_unit, lower) + 1
         if units > 0:
-            raw += per_unit * Decimal(units) * rate / Decimal('100')
+            segments.append((rate, units))
         if upper_limit is None or upper_limit >= last_unit:
             break
         lower = upper_limit + 1
-    return int(raw.quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+    return segments
 
 
 def effective_rate(amount, base):
@@ -393,3 +407,80 @@ def get_mission_tier_progress(mission, month=None):
         "tiers": tier_list,
         "month_amount": month_amount,
     }
+
+
+def earnings_rate_breakdown(earnings):
+    """
+    分潤詳情顯示用：每筆分潤實際套用的級距，取代「金額 ÷ 基礎」倒推的比例
+    （跨層的訂單會倒推出兩層中間的數字，四捨五入也會出現 3.03% 這種小數）。
+
+    回傳 {earnings_id: {"segments": [{"rate": "3", "quantity": 2}, ...],
+                        "first_unit": 9 或 None, "last_unit": 12 或 None} 或 None}。
+    - 累進制：照建立當下的件數位置（commission_start_quantity）拆層；舊資料沒有記錄時，
+      用同任務同月、排在前面且沒取消的分潤件數重建，重建結果跟實際發放的金額對不上就回 None
+      （例如前面的訂單後來退貨取消），讓前端改顯示原本存的分潤率，不顯示錯的級距。
+    - 固定／舊活動的平台級距：整筆同一個分潤率，直接用存的分潤率。
+    - 舊資料（固定 5% 時期，沒有 commission_month）回 None。
+    earnings 需要 select_related('kocmission__application__campaign')。
+    """
+    result = {}
+    needs_rebuild = {
+        (earning.kocmission_id, earning.commission_month)
+        for earning in earnings
+        if earning.commission_start_quantity is None and earning.commission_month and earning.kocmission_id
+    }
+    # 舊資料重建件數位置：同任務同月所有沒取消的分潤，依建立順序
+    month_rows = {}
+    if needs_rebuild:
+        mission_ids = {mission_id for mission_id, _month in needs_rebuild}
+        for row in (
+            Earnings.objects
+            .filter(kocmission_id__in=mission_ids, commission_month__isnull=False)
+            .exclude(status='cancelled')
+            .order_by('earnings_id')
+            .values('earnings_id', 'kocmission_id', 'commission_month', 'item_quantity')
+        ):
+            key = (row['kocmission_id'], row['commission_month'])
+            if key in needs_rebuild:
+                month_rows.setdefault(key, []).append(row)
+
+    for earning in earnings:
+        quantity = earning.item_quantity or 0
+        if not earning.commission_month or quantity <= 0 or earning.commission_rate is None:
+            result[earning.earnings_id] = None
+            continue
+
+        plan = mission_commission_plan(earning.kocmission)
+        if plan["mode"] != MODE_PROGRESSIVE:
+            result[earning.earnings_id] = {
+                "segments": [{"rate": format_commission_rate(earning.commission_rate), "quantity": quantity}],
+                "first_unit": None,
+                "last_unit": None,
+            }
+            continue
+
+        start = earning.commission_start_quantity
+        rebuilt = start is None
+        if rebuilt:
+            start = 0
+            for row in month_rows.get((earning.kocmission_id, earning.commission_month), []):
+                if row['earnings_id'] >= earning.earnings_id:
+                    break
+                start += row['item_quantity'] or 0
+
+        tiers = plan["tiers"]
+        if rebuilt and earning.commission_base is not None:
+            paid = earning.original_amount if earning.original_amount is not None else earning.amount
+            if progressive_amount(earning.commission_base, quantity, start, tiers) != paid:
+                result[earning.earnings_id] = None
+                continue
+
+        result[earning.earnings_id] = {
+            "segments": [
+                {"rate": format_commission_rate(rate), "quantity": units}
+                for rate, units in progressive_segments(quantity, start, tiers)
+            ],
+            "first_unit": start + 1,
+            "last_unit": start + quantity,
+        }
+    return result

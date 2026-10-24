@@ -27,7 +27,7 @@ from ..serializers import (
     SaveDraftSerializer,  
     KOCApplySerializer,
 )
-from api.koc_commission import campaign_commission_summary, format_commission_rate, get_mission_tier_progress
+from api.koc_commission import campaign_commission_summary, earnings_rate_breakdown, format_commission_rate, get_mission_tier_progress
 from api.error_messages import internal_error_message, serializer_error_message
 from api.models import User, Order, OrderItem, Campaigns, CampaignProduct, Product, Application, KOC, KOCMissionNew, Submissions, CouponNew, KocLinkClickDaily, KocWallet, Earnings, ChatRoom, Message, Payouts, RemunerationForm, RemunerationFormFile, MissionApplyTermsConsent
 from .constants import (
@@ -1484,16 +1484,22 @@ def get_revenue_history(request):
         status__in=['withdrawable', 'transferred']
     ).select_related('kocmission__application__campaign').order_by('-earnings_id')
 
+    earnings = list(earnings)
+    breakdowns = earnings_rate_breakdown(earnings)
+
     result = []
     for earning in earnings:
         result.append({
             "amount": earning.amount,
-            # 分潤比例：顯示這筆分潤實際套用的級距分潤率（階梯式月結）；
+            # 分潤比例：金額 ÷ 基礎換算的實際比例（累進制跨層時是兩層中間的數字）；
+            # 前端優先顯示 commission_breakdown，拿不到級距時才顯示這個。
             # 舊資料沒有記錄分潤率，是固定 5% 時期建立的
             "commission_rate": (
                 format_commission_rate(earning.commission_rate)
                 if earning.commission_rate is not None else "5"
             ),
+            # 這筆實際套用的級距：[{rate, quantity}]，以及佔當月第幾件到第幾件
+            "commission_breakdown": breakdowns.get(earning.earnings_id),
             "KOCMission_id": str(earning.kocmission.kocmission_id) if earning.kocmission else None,
             "campaign_name": earning.kocmission.application.campaign.name if earning.kocmission else None,
             "status": EARNINGS_STATUS_CODE_MAP[earning.status],

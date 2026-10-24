@@ -70,6 +70,7 @@ from payments.services import pick_relevant_payment
 from api.koc_commission import (
     commission_amount_for,
     commission_month_of,
+    get_month_quantity,
     quote_new_earning,
 )
 from api.views.koc import _get_undeclared_amount, _get_unapproved_declared_amount
@@ -504,6 +505,7 @@ def calculate_order_commission(order):
         # 用「當下累計件數」算完就直接定案、永久鎖定。不再呼叫 recalculate_mission_month
         # 整月重算——Earnings 建立時就是 withdrawable，可能已經解凍、甚至已被提領，不能
         # 再回頭調整金額（見 koc_commission 模組 docstring）。
+        start_quantity = get_month_quantity(mission, commission_month)
         commission_rate, commission_amount = quote_new_earning(
             mission, commission_month, commission_base, item_quantity
         )
@@ -519,6 +521,7 @@ def calculate_order_commission(order):
             item_quantity=item_quantity,
             commission_rate=commission_rate,
             commission_month=commission_month,
+            commission_start_quantity=start_quantity,
         )
         wallet, _ = KocWallet.objects.select_for_update().get_or_create(koc=mission.koc)
         wallet.balance_available += commission_amount

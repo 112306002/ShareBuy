@@ -3,6 +3,7 @@ import { ShoppingCart, User, Heart, MessageCircle, Headset, Settings, LogOut, Be
 
 import LogoIcon from '../assets/logo.jpg';
 import HeaderPreview from './HeaderPreview';
+import LaurelWreath from './LaurelWreath';
 import HeaderMessages, { useMessageUnread } from './HeaderMessages';
 import LogoText from '../assets/ShareBuy.png';
 import { ICON_BADGE } from '../badgeStyle';
@@ -257,14 +258,16 @@ export default function Header({
           onMouseEnter={() => setProfileMenuOpen(true)}
           onMouseLeave={() => setProfileMenuOpen(false)}
         >
-          {/* --- KOC 角色會加上外框特效 --- */}
+          {/* --- KOC 頭像外圈加上紫色桂冠，跟一般會員明顯區分 --- */}
           <div
-            className={`relative cursor-pointer bg-brand hover:bg-brand-dark p-2.5 rounded-full transition-all ${
-              userRole === 'koc' ? 'ring-2 ring-brand-light ring-offset-2 ring-offset-white' : ''
-            }`}
+            className="relative cursor-pointer bg-brand hover:bg-brand-dark p-2.5 rounded-full transition-all"
             onClick={() => setProfileMenuOpen(!profileMenuOpen)}
+            title={userRole === 'koc' ? 'KOC 認證帳號' : undefined}
           >
-            <User size={20} strokeWidth={2.5} className="text-white" />
+            {userRole === 'koc' && (
+              <LaurelWreath className="pointer-events-none absolute -inset-[14px] w-[68px] h-[68px] text-brand" />
+            )}
+            <User size={20} strokeWidth={2.5} className="relative text-white" />
 
             {supportUnreadCount > 0 && (
               <span className={`${ICON_BADGE} top-0 right-0`}>
@@ -347,8 +350,9 @@ export default function Header({
             })}
           </div>
 
+          {/* 第二區：KOC 工作（接案、收益）；一般會員是申請成為 KOC，訪客沒有這區 */}
+          {(userRole === 'koc' || userRole === 'shopper') && (
           <div className="p-4 flex flex-col gap-2 border-b border-edge/30">
-
             {userRole === 'koc' && (
               <>
                 <button
@@ -385,6 +389,11 @@ export default function Header({
               </button>
             )}
 
+          </div>
+          )}
+
+          {/* 第三區：購物 (訂單、收藏、訊息、客服) */}
+          <div className="p-4 flex flex-col gap-2 border-b border-edge/30">
             <button
               onClick={() => handleNavigate('orders')}
               className={`flex items-center gap-3 p-3 rounded-xl font-bold transition-colors ${
@@ -394,10 +403,6 @@ export default function Header({
               <FileText size={20} strokeWidth={2.5} className={['orders', 'order_detail'].includes(activeTab) ? 'text-brand' : ''} />
               我的訂單
             </button>
-          </div>
-
-          {/* 第三區：輔助功能 (收藏、訊息、客服) */}
-          <div className="p-4 flex flex-col gap-2 border-b border-edge/30">
             <button
               onClick={() => handleNavigate('favorites')}
               className="flex items-center gap-3 p-3 rounded-xl font-bold text-muted hover:bg-cream transition-colors"

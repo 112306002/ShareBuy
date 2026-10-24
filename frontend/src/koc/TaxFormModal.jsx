@@ -120,13 +120,16 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
             className="w-full mb-4 md:mb-5 flex items-center justify-center gap-1.5 md:gap-2 bg-brand text-white py-3 md:py-3.5 rounded-xl md:rounded-2xl font-bold text-xs md:text-sm hover:bg-brand-dark transition-all active:scale-95 shadow-md"
           >
             <Download size={14} className="md:w-4 md:h-4" />
-            開啟勞務報酬單（可列印/存 PDF）
+            下載勞務報酬單
           </a>
 
           {/* 上傳簽好的檔案 */}
-          <label className="block text-[11px] md:text-xs font-bold text-ink mb-1.5 md:mb-2">
-            上傳簽署好的勞務報酬單（PDF、JPG、PNG，10 MB 以內）
+          <label className="block text-[11px] md:text-xs font-bold text-ink">
+            上傳已簽署之勞務報酬單
           </label>
+          <p className="text-[10px] md:text-[11px] text-muted mt-0.5 mb-1.5 md:mb-2">
+            支援檔案格式：PDF、JPG、PNG（檔案大小上限為 10 MB）
+          </p>
           <label
             className={`flex items-center gap-3 w-full border-2 border-dashed rounded-xl px-4 py-3.5 mb-2 cursor-pointer transition-colors ${
               file ? 'border-brand/40 bg-brand-soft/40' : 'border-edge bg-mist hover:border-brand/40'
@@ -153,7 +156,7 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
             ) : (
               <>
                 <Upload size={20} className="text-muted shrink-0" />
-                <span className="text-xs md:text-sm font-bold text-muted">點此選擇檔案</span>
+                <span className="text-xs md:text-sm font-bold text-muted">選擇檔案</span>
               </>
             )}
           </label>
@@ -164,15 +167,15 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
           {/* 提示 */}
           <div className="bg-mist border border-edge rounded-xl md:rounded-2xl p-3.5 md:p-4 mb-3 text-[10px] md:text-xs text-muted leading-relaxed flex gap-2">
             <ShieldCheck size={14} className="shrink-0 mt-0.5 md:w-4 md:h-4 text-brand" />
-            <span>檔案存放在平台的私有空間，只有你和平台財務人員看得到，不會公開在網路上。</span>
+            <span>上傳文件將儲存於平台專屬私有儲存空間，僅限本人及平台授權財務人員存取，不對外公開。</span>
           </div>
           <div className="bg-amber-50 border border-amber-200 rounded-xl md:rounded-2xl p-3.5 md:p-4 mb-5 md:mb-6 text-[10px] md:text-xs text-amber-800 leading-relaxed flex gap-2">
             <AlertCircle size={14} className="shrink-0 mt-0.5 md:w-4 md:h-4" />
             <div>
               <span className="font-bold text-[11px] md:text-xs">注意事項：</span>
               <ol className="list-decimal list-inside mt-1 md:mt-1.5 space-y-0.5 md:space-y-1 pl-1">
-                <li>請先用上方按鈕開啟勞務報酬單，列印並親筆簽名。</li>
-                <li>拍照請確認文字、簽名與金額都清楚可辨識，金額要跟上方的申報金額一致，否則會被退回。</li>
+                <li>請先點選上方按鈕下載勞務報酬單，列印後親筆簽名。</li>
+                <li>上傳前請確認文件內容、簽名及金額均清晰可辨，且文件所載金額須與上方申報金額一致。如資料不符或文件不清晰，平台將退回並要求重新上傳。</li>
               </ol>
             </div>
           </div>
