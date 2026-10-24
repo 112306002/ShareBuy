@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ExternalLink, CheckCircle2, XCircle, Loader2, FileText, Calendar, DollarSign } from 'lucide-react';
+import { ExternalLink, CheckCircle2, XCircle, Loader2, FileText, Calendar, DollarSign, Search } from 'lucide-react';
 import { getAdminTaxForms, reviewAdminTaxForm } from '../api/platform';
 import { getErrorMessage } from '../errorMessage';
 import { useToast } from '../vendor/components/ui/Toast';
@@ -38,6 +38,7 @@ export default function AdminTaxForms() {
 
   const [statusFilter, setStatusFilter] = useState('pending_review');
   const [forms, setForms] = useState([]);
+  const [keyword, setKeyword] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -137,12 +138,34 @@ export default function AdminTaxForms() {
     }
   }
 
+  // 搜尋：比對 KOC 姓名、勞報單編號、服務內容、金額
+  const normalizedKeyword = keyword.trim().toLowerCase();
+  const shownForms = normalizedKeyword
+    ? forms.filter((form) =>
+        [form.koc_name, form.form_id, form.service_content, form.amount]
+          .some((text) => String(text ?? '').toLowerCase().includes(normalizedKeyword))
+      )
+    : forms;
+  const emptyText = normalizedKeyword ? `找不到符合「${keyword.trim()}」的勞報單` : '目前沒有符合條件的勞報單';
+
   return (
     <div className="max-w-7xl mx-auto space-y-4 md:space-y-6 animate-in fade-in duration-500 pb-10">
       
-      <div className="mb-4 md:mb-6">
-        <h2 className="text-2xl md:text-3xl font-display font-black text-ink">勞務報酬單審核</h2>
-        <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">檢視並審核 KOC 提交的勞務報酬單與相關附件。</p>
+      <div className="mb-4 md:mb-6 flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+        <div>
+          <h2 className="text-2xl md:text-3xl font-display font-black text-ink">勞務報酬單審核</h2>
+          <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">檢視並審核 KOC 提交的勞務報酬單與相關附件。</p>
+        </div>
+        <div className="relative w-full md:w-64">
+          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
+          <input
+            type="text"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            placeholder="搜尋 KOC、單號或服務內容..."
+            className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-xl text-xs md:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all shadow-sm"
+          />
+        </div>
       </div>
 
       <div className="flex gap-2 sm:gap-3 mb-4 md:mb-6 overflow-x-auto custom-scrollbar pb-2">
@@ -172,14 +195,14 @@ export default function AdminTaxForms() {
             <div className="p-10 text-center text-sm font-bold text-red-500">{error}</div>
           )}
 
-          {!loading && !error && forms.length === 0 && (
+          {!loading && !error && shownForms.length === 0 && (
             <div className="p-10 text-center text-sm font-bold text-muted flex flex-col items-center gap-3">
               <FileText size={28} className="text-edge" />
-              <span>目前沒有符合條件的勞報單</span>
+              <span>{emptyText}</span>
             </div>
           )}
 
-          {!loading && !error && forms.map((form) => (
+          {!loading && !error && shownForms.map((form) => (
             <div key={form.form_id} className="p-5 sm:p-6 hover:bg-mist transition-colors">
               <div className="flex justify-between items-start mb-4">
                 <div className="flex items-center gap-2.5">
@@ -274,15 +297,15 @@ export default function AdminTaxForms() {
                 </tr>
               )}
 
-              {!loading && !error && forms.length === 0 && (
+              {!loading && !error && shownForms.length === 0 && (
                 <tr>
                   <td colSpan={7} className="px-6 py-16 text-center text-sm font-bold text-muted">
-                    目前沒有符合條件的勞報單
+                    {emptyText}
                   </td>
                 </tr>
               )}
 
-              {!loading && !error && forms.map((form) => (
+              {!loading && !error && shownForms.map((form) => (
                 <tr key={form.form_id} className="hover:bg-mist transition-colors group">
                   <td className="px-6 py-4">
                     <div className="flex items-center gap-3">
