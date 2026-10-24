@@ -265,7 +265,7 @@ export default function Header({
             title={userRole === 'koc' ? 'KOC 認證帳號' : undefined}
           >
             {userRole === 'koc' && (
-              <LaurelWreath className="pointer-events-none absolute -inset-[14px] w-[68px] h-[68px] text-brand" />
+              <LaurelWreath className="pointer-events-none absolute -inset-[7px] w-[54px] h-[54px] text-brand" />
             )}
             <User size={20} strokeWidth={2.5} className="relative text-white" />
 
