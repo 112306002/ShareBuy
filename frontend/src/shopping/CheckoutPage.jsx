@@ -89,6 +89,17 @@ function formatNTD(amount) {
   }`;
 }
 
+// 欄位缺漏／格式錯誤的紅色樣式（品牌色是紫色，錯誤要用紅色才看得出來）
+const FIELD_ERROR_CLASS = "border-[#D93025] bg-[#FFF5F5]";
+
+function FieldError({ children }) {
+  return (
+    <p className="mt-1.5 md:mt-2 text-[10px] md:text-[11px] font-bold text-[#D93025]">
+      {children}
+    </p>
+  );
+}
+
 function isValidReceiverName(name) {
   const value = String(name || "").trim();
 
@@ -451,6 +462,43 @@ export default function CheckoutPage({
     );
 
   const canPay = isLoggedIn && shippingValid;
+
+  // 按下「確認並支付」但資料沒填完時才開始標紅，避免一進頁面就整片紅色
+  const [showFieldErrors, setShowFieldErrors] = useState(false);
+  const fieldRefs = {
+    recipient: useRef(null),
+    phone: useRef(null),
+    city: useRef(null),
+    district: useRef(null),
+    address: useRef(null),
+    store: useRef(null),
+  };
+
+  const missingFields = [
+    !receiverNameValid && { key: "recipient", label: "收件人姓名" },
+    !recipientPhoneValid && { key: "phone", label: "收件人電話" },
+    ...(shippingMethod === "home"
+      ? [
+          !recipientCity && { key: "city", label: "縣市" },
+          !recipientDistrict && { key: "district", label: "鄉鎮市區" },
+          !recipientAddress.trim() && { key: "address", label: "詳細地址" },
+        ]
+      : [!selectedStore?.store_id && { key: "store", label: "取貨門市" }]),
+  ].filter(Boolean);
+
+  const fieldHasError = (key) =>
+    showFieldErrors && missingFields.some(field => field.key === key);
+
+  // 資料沒填完時按下支付：標紅所有缺漏欄位、跳出提示，並捲到第一個要填的欄位
+  const revealMissingFields = () => {
+    setShowFieldErrors(true);
+    toast.error(`請完成以下資料：${missingFields.map(field => field.label).join("、")}`);
+    const first = fieldRefs[missingFields[0]?.key]?.current;
+    if (first) {
+      first.scrollIntoView({ behavior: "smooth", block: "center" });
+      first.focus({ preventScroll: true });
+    }
+  };
 
   // ============================
   // 開啟綠界選店 popup
@@ -1225,6 +1273,7 @@ export default function CheckoutPage({
                 </label>
 
                 <input
+                  ref={fieldRefs.recipient}
                   value={recipient}
                   onChange={(e) =>
                     setRecipient(
@@ -1236,19 +1285,20 @@ export default function CheckoutPage({
                   className={`w-full rounded-[10px] border-[1.5px] px-3.5 md:px-4 py-3 md:py-[13px] text-xs md:text-sm outline-none transition-colors ${
                     recipient.trim() && receiverNameValid
                       ? "border-[#6BBF6B] bg-white"
-                      : recipient.trim() && !receiverNameValid
-                      ? "border-brand bg-white"
+                      : (recipient.trim() && !receiverNameValid) || fieldHasError("recipient")
+                      ? FIELD_ERROR_CLASS
                       : "border-edge bg-slate-100 focus:border-ink focus:bg-white"
                   }`}
                 />
 
                 <p
                   className={`mt-1.5 md:mt-2 text-[10px] md:text-[11px] ${
-                    recipient.trim() && !receiverNameValid
-                      ? "font-bold text-brand"
+                    (recipient.trim() && !receiverNameValid) || fieldHasError("recipient")
+                      ? "font-bold text-[#D93025]"
                       : "text-muted"
                   }`}
                 >
+                  {!recipient.trim() && fieldHasError("recipient") ? "請填寫收件人姓名。" : ""}
                   收件人姓名需為中文 2～5 個字，或英文 4～10 個字元。
                 </p>
 
@@ -1272,15 +1322,23 @@ export default function CheckoutPage({
                         .slice(0, 10)
                     )
                   }
+                  ref={fieldRefs.phone}
                   inputMode="tel"
                   maxLength={10}
                   placeholder="請輸入 09 開頭的 10 碼手機號碼"
                   className={`w-full rounded-[10px] border-[1.5px] px-3.5 md:px-4 py-3 md:py-[13px] text-xs md:text-sm outline-none transition-colors ${
                     recipientPhoneValid
                       ? "border-[#6BBF6B] bg-white"
+                      : fieldHasError("phone")
+                      ? FIELD_ERROR_CLASS
                       : "border-edge bg-slate-100 focus:border-ink focus:bg-white"
                   }`}
                 />
+                {fieldHasError("phone") && (
+                  <FieldError>
+                    {phoneDigits ? "手機號碼需為 09 開頭的 10 碼數字。" : "請填寫收件人電話。"}
+                  </FieldError>
+                )}
 
               </div>
 
@@ -1297,11 +1355,14 @@ export default function CheckoutPage({
                       </label>
 
                       <select
+                        ref={fieldRefs.city}
                         value={recipientCity}
                         onChange={handleRecipientCityChange}
                         className={`w-full rounded-[10px] border-[1.5px] px-3.5 md:px-4 py-3 md:py-[13px] text-xs md:text-sm outline-none transition-colors appearance-none ${
                           recipientCity
                             ? "border-[#6BBF6B] bg-white"
+                            : fieldHasError("city")
+                            ? FIELD_ERROR_CLASS
                             : "border-edge bg-slate-100 focus:border-ink focus:bg-white"
                         }`}
                       >
@@ -1313,6 +1374,7 @@ export default function CheckoutPage({
                           </option>
                         ))}
                       </select>
+                      {fieldHasError("city") && <FieldError>請選擇縣市。</FieldError>}
                     </div>
 
                     <div>
@@ -1321,12 +1383,15 @@ export default function CheckoutPage({
                       </label>
 
                       <select
+                        ref={fieldRefs.district}
                         value={recipientDistrict}
                         onChange={handleRecipientDistrictChange}
                         disabled={!recipientCity}
                         className={`w-full rounded-[10px] border-[1.5px] px-3.5 md:px-4 py-3 md:py-[13px] text-xs md:text-sm outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-60 appearance-none ${
                           recipientDistrict
                             ? "border-[#6BBF6B] bg-white"
+                            : fieldHasError("district")
+                            ? FIELD_ERROR_CLASS
                             : "border-edge bg-slate-100 focus:border-ink focus:bg-white"
                         }`}
                       >
@@ -1345,6 +1410,7 @@ export default function CheckoutPage({
                           </option>
                         ))}
                       </select>
+                      {fieldHasError("district") && <FieldError>請選擇鄉鎮市區。</FieldError>}
                     </div>
 
                   </div>
@@ -1372,6 +1438,7 @@ export default function CheckoutPage({
                     </label>
 
                     <input
+                      ref={fieldRefs.address}
                       value={recipientAddress}
                       onChange={(e) =>
                         setRecipientAddress(
@@ -1382,9 +1449,12 @@ export default function CheckoutPage({
                       className={`w-full rounded-[10px] border-[1.5px] px-3.5 md:px-4 py-3 md:py-[13px] text-xs md:text-sm outline-none transition-colors ${
                         recipientAddress.trim()
                           ? "border-[#6BBF6B] bg-white"
+                          : fieldHasError("address")
+                          ? FIELD_ERROR_CLASS
                           : "border-edge bg-slate-100 focus:border-ink focus:bg-white"
                       }`}
                     />
+                    {fieldHasError("address") && <FieldError>請填寫詳細地址。</FieldError>}
                   </div>
 
                 </div>
@@ -1401,11 +1471,14 @@ export default function CheckoutPage({
                   {!selectedStore ? (
 
                     <button
+                      ref={fieldRefs.store}
                       type="button"
                       onClick={
                         handleSelectStore
                       }
-                      className="w-full rounded-[10px] border-[1.5px] border-edge bg-white px-3.5 md:px-4 py-3 md:py-[13px] text-left text-xs md:text-sm transition-colors hover:border-ink"
+                      className={`w-full rounded-[10px] border-[1.5px] px-3.5 md:px-4 py-3 md:py-[13px] text-left text-xs md:text-sm transition-colors hover:border-ink ${
+                        fieldHasError("store") ? FIELD_ERROR_CLASS : "border-edge bg-white"
+                      }`}
                     >
 
                       <div className="font-bold text-ink">
@@ -1462,6 +1535,7 @@ export default function CheckoutPage({
 
                     </div>
                   )}
+                  {fieldHasError("store") && <FieldError>請選擇取貨門市。</FieldError>}
 
                 </div>
               )}
@@ -1532,10 +1606,12 @@ export default function CheckoutPage({
             <button
               type="button"
               onClick={
-                handlePay
+                isLoggedIn && !shippingValid
+                  ? revealMissingFields
+                  : handlePay
               }
               disabled={
-                !canPay ||
+                !isLoggedIn ||
                 submitState ===
                   "success" ||
                 submitState ===
@@ -1604,14 +1680,8 @@ export default function CheckoutPage({
 
             ) : !shippingValid ? (
 
-              <p className="mt-3 text-[11px] md:text-[12px] text-muted text-center md:text-left">
-
-                {!receiverNameValid
-                  ? "收件人姓名需為中文 2～5 個字，或英文 4～10 個字元。"
-                  : shippingMethod === "home"
-                  ? "請填寫 09 開頭手機號碼，選擇縣市與鄉鎮市區，並填寫詳細地址。"
-                  : "請填寫 09 開頭手機號碼，並選擇取貨門市。"}
-
+              <p className="mt-3 text-[11px] md:text-[12px] font-bold text-[#D93025] text-center md:text-left">
+                尚未完成：{missingFields.map(field => field.label).join("、")}
               </p>
 
             ) : null}
