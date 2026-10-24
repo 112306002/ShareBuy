@@ -73,6 +73,7 @@ from .views.platform import (
     admin_product_update_status,
     admin_product_delete,
     admin_product_upload_image,
+    admin_product_upload_description_file,
     admin_bundle_getlist,
     admin_bundle_create,
     admin_campaign_getlist,
@@ -113,7 +114,7 @@ from .views.consumer import (
 )
 
 from .views import koc, vendor
-from .views.vendor import vendor_upload_image
+from .views.vendor import vendor_upload_image, vendor_upload_description_file
 from .views import shipping
 from .views import support
 from .views import order_chat
@@ -289,6 +290,7 @@ urlpatterns = [
     path( 'vendor/product/delete', vendor.vendor_product_delete, name="vendor-product-delete"), 
     path('vendor/product/getlist', vendor.vendor_product_getlist, name='vendor-product-getlist'),
     path('vendor/product/upload-image', vendor_upload_image, name='vendor-upload-image'),
+    path('vendor/product/upload-description-file', vendor_upload_description_file, name='vendor-upload-description-file'),
 
     # Vendor 任務 / Campaign API
     path('vendor/campaign/create', vendor.vendor_campaign_create, name='vendor-campaign-create'),
@@ -424,6 +426,7 @@ urlpatterns = [
     path('platform/product/updateStatus', admin_product_update_status, name='admin-product-update-status'),
     path('platform/product/delete', admin_product_delete, name='admin-product-delete'),
     path('platform/product/upload-image', admin_product_upload_image, name='admin-product-upload-image'),
+    path('platform/product/upload-description-file', admin_product_upload_description_file, name='admin-product-upload-description-file'),
     path('platform/bundle/getlist', admin_bundle_getlist, name='admin-bundle-getlist'),
     path('platform/bundle/create', admin_bundle_create, name='admin-bundle-create'),
     path('platform/campaign/getlist', admin_campaign_getlist, name='admin-campaign-getlist'),

@@ -71,7 +71,6 @@ function mapProductFromApi(product) {
     imageUrls: imagesFromApi(product),
     optionLabel: product.option_label || '',
     options: optionsFromApi(product),
-    description: product.description || '',
     apiStatus: product.status,
     isPromoting: Boolean(product.is_promoting),
     status:
@@ -164,7 +163,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
   const { toast } = useToast()
   const emptyForm = {
     name: '', sku: '', vendorSku: '', category: '', adCategory: 'other', isReturnable: true, nonReturnableReason: '', price: '', discountedPrice: '',
-    costPrice: '', stock: '', description: '', imageUrl: '', thumbnail: '📦',
+    costPrice: '', stock: '', imageUrl: '', thumbnail: '📦',
     imageUrls: [], hasOptions: false, optionLabel: '', options: []
   }
 
@@ -208,7 +207,6 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
         discountedPrice: editingProduct.discountedPrice || '',
         costPrice: editingProduct.costPrice ?? '',
         stock: editingProduct.stock ?? '',
-        description: editingProduct.description || '',
         imageUrl: editingProduct.imageUrl || '',
         thumbnail: editingProduct.thumbnail || '📦',
         imageUrls: editingProduct.imageUrls || [],
@@ -284,7 +282,6 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
             </p>
           </div>
 
-          <Input label="商品描述" value={form.description} onChange={set('description')} placeholder="輸入商品介紹" />
 
           <Input label="廠商料號" value={form.vendorSku} onChange={set('vendorSku')} placeholder="廠商 ERP 裡的料號（選填，串接 ERP 時用來對庫存）" />
 
@@ -542,7 +539,7 @@ export default function AdminProducts() {
   const handleSave = async form => {
     if (!vendorId) throw new Error('請先選擇要管理的廠商')
     const payload = {
-      Admin_id: adminId, vendor_id: vendorId, product_name: form.name.trim(), description: form.description.trim(),
+      Admin_id: adminId, vendor_id: vendorId, product_name: form.name.trim(),
       price: Number(form.price), discounted_price: form.discountedPrice === '' ? null : Number(form.discountedPrice),
       stock: form.hasOptions ? optionsStockTotal(form.options) : Number(form.stock),
       category: form.category || '', ad_category: form.adCategory || 'other',
@@ -568,7 +565,7 @@ export default function AdminProducts() {
     try {
       setError('')
       await updateAdminProduct({
-        Admin_id: adminId, vendor_id: vendorId, product_id: product.id, product_name: product.name, description: product.description || '',
+        Admin_id: adminId, vendor_id: vendorId, product_id: product.id, product_name: product.name,
         price: product.price, discounted_price: product.discountedPrice, stock: product.stock,
         category: product.category === '未分類' ? '' : product.category, ad_category: product.adCategory || 'other',
         image_url: product.imageUrl || '', status: nextStatus

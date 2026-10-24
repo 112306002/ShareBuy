@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Heart, ShoppingBag, Store, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
 import { trackAddToCart } from '../analytics';
+import ProductBriefFiles from '../ProductBriefFiles';
 
 export default function ProductDetailPage({
   onBack, onGoCart, onBuyNow, onAddToCart, userRole, onNavigate, product,
@@ -89,7 +90,12 @@ export default function ProductDetailPage({
         if (Array.isArray(data.image_urls) && data.image_urls.length) setImages(data.image_urls);
         setOptions(Array.isArray(data.options) ? data.options : []);
         setOptionLabel(data.option_label || "");
-        setProductDetail(prev => (prev ? { ...prev, stock: Number(data.stock ?? prev.stock) } : prev));
+        setProductDetail(prev => (prev ? {
+          ...prev,
+          stock: Number(data.stock ?? prev.stock),
+          description: data.description ?? prev.description,
+          descriptionFiles: Array.isArray(data.description_files) ? data.description_files : [],
+        } : prev));
       })
       .catch(() => { });
     return () => { cancelled = true; };
@@ -511,8 +517,14 @@ export default function ProductDetailPage({
             </div>
           )}
           {activeTab === 'description' && (
-            <div className="text-xs md:text-sm text-muted leading-relaxed whitespace-pre-line">
-              {productDetail.description || "暫無詳細描述"}
+            <div className="space-y-4">
+              {(productDetail.description || !productDetail.descriptionFiles?.length) && (
+                <div className="text-xs md:text-sm text-muted leading-relaxed whitespace-pre-line">
+                  {productDetail.description || "暫無詳細描述"}
+                </div>
+              )}
+              {/* 廠商提供的商品說明圖、型錄 PDF，跟文字介紹一起顯示 */}
+              <ProductBriefFiles files={productDetail.descriptionFiles} />
             </div>
           )}
         </div>

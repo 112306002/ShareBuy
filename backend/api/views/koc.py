@@ -881,6 +881,17 @@ def mission_get_detail(request):
         "campaign_name": mission.application.campaign.name,
         "campaign_description": mission.application.campaign.description,
         "promo_copy": mission.application.campaign.promo_copy,
+        # 商品簡介：活動綁定商品的文字介紹與附件（說明圖、型錄 PDF），跟商城商品頁同一份
+        "product_briefs": [
+            {
+                "product_id": cp.product.product_id,
+                "product_name": cp.product.product_name,
+                "description": cp.product.description or "",
+                "description_files": cp.product.description_files or [],
+            }
+            for cp in CampaignProduct.objects.filter(campaign=mission.application.campaign)
+            .select_related("product").order_by("pk")
+        ],
         "stage": STAGE_CODE_MAP[mission.stage],
         "end_reason": mission.end_reason,
         "text_content": latest_submission.text_content if latest_submission else None,

@@ -304,6 +304,16 @@ def admin_product_upload_image(request):
     return _vendor_upload_image_impl(request)
 
 
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_product_upload_description_file(request):
+    from api.views.vendor import _upload_description_file_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return _upload_description_file_impl(request)
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def admin_bundle_getlist(request):

@@ -1,5 +1,7 @@
 import re
 from rest_framework import serializers
+
+from api.product_description_files import DescriptionFilesField
 from .models import Vendor, Product, Campaigns, CampaignProduct, Application, KOCMissionNew, Submissions
 from .views.constants import PRODUCT_CATEGORY_CODES
 
@@ -324,6 +326,9 @@ class VendorCampaignCreateSerializer(serializers.Serializer):
         max_length=5000
     )
 
+    # 商品簡介附件（說明圖、型錄 PDF），寫回活動綁定的商品（Product.description_files）
+    product_description_files = DescriptionFilesField()
+
     budget = serializers.DecimalField(
         max_digits=10,
         decimal_places=2,
@@ -467,6 +472,9 @@ class VendorCampaignUpdateSerializer(serializers.Serializer):
         allow_null=True,
         max_length=5000
     )
+
+    # 商品簡介附件（說明圖、型錄 PDF），寫回活動綁定的商品（Product.description_files）
+    product_description_files = DescriptionFilesField()
 
     budget = serializers.DecimalField(
         max_digits=10,

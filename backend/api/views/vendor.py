@@ -16,6 +16,7 @@ from django.db.models import Sum, Count, Min
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from api.error_messages import internal_error_message, serializer_error_message
 from api.r2_storage import upload_image_to_r2
+from api.product_description_files import DescriptionFileError, DescriptionFilesField, upload_description_file
 
 logger = logging.getLogger(__name__)
 
@@ -982,6 +983,7 @@ def _vendor_product_getlist_impl(request):
             "product_id": product.product_id,
             "product_name": product.product_name,
             "description": product.description,
+            "description_files": product.description_files or [],
             "image_url": product.image_url,
             "price": product.price,
             "discounted_price": product.discounted_price,
@@ -1137,17 +1139,27 @@ def _activate_product_if_needed(product):
 
 
 def _apply_product_description(product, data):
-    """活動精靈裡改了既有商品 / 組合的商品簡介時，寫回 Product.description（商城商品頁同一份）"""
+    """
+    活動精靈裡的商品簡介寫回活動綁定的商品（商城商品頁同一份）：
+    product_description 是文字（選既有商品／組合時才帶；新商品的文字在 product.description），
+    product_description_files 是附件（新舊商品都帶在最外層）。沒帶的欄位不更動。
+    """
+    update_fields = []
+
     description = data.get("product_description")
+    if description is not None:
+        description = description.strip()
+        if description != (product.description or ""):
+            product.description = description
+            update_fields.append("description")
 
-    if description is None:
-        return
+    files = data.get("product_description_files")
+    if files is not None and files != (product.description_files or []):
+        product.description_files = files
+        update_fields.append("description_files")
 
-    description = description.strip()
-
-    if description != (product.description or ""):
-        product.description = description
-        product.save(update_fields=["description"])
+    if update_fields:
+        product.save(update_fields=update_fields)
 
 
 def _bundle_contents_map(product_ids):
@@ -1244,6 +1256,7 @@ def _serialize_bundle(bundle, bundle_items, bound_campaign_map, sold_info, has_o
         "product_id": bundle.product_id,
         "product_name": bundle.product_name,
         "description": bundle.description,
+        "description_files": bundle.description_files or [],
         "price": bundle.price,
         "discounted_price": bundle.discounted_price,
         "image_url": bundle.image_url,
@@ -1635,6 +1648,7 @@ class VendorCampaignDraftSerializer(serializers.Serializer):
     description = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     promo_copy = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=5000)
     product_description = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=5000)
+    product_description_files = DescriptionFilesField()
     budget = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, allow_null=True)
     reward_type = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     discount_type = serializers.ChoiceField(choices=["percentage", "fixed"], required=False, allow_null=True)
@@ -1755,6 +1769,7 @@ def _save_campaign_draft(request, campaign=None):
                     status="active",
                     **new_product_data
                 )
+                _apply_product_description(product, data)
             else:
                 product = None
 
@@ -1965,6 +1980,7 @@ def _vendor_campaign_create_impl(request):
                     ),
                     status="active"
                 )
+                _apply_product_description(product, data)
 
             campaign = Campaigns.objects.create(
                 vendor=vendor,
@@ -2226,6 +2242,7 @@ def _vendor_campaign_update_impl(request):
                     ),
                     status="active"
                 )
+                _apply_product_description(product, data)
 
             campaign.name = data["name"]
             campaign.description = data.get(
@@ -2438,6 +2455,7 @@ def _vendor_campaign_getlist_impl(request):
                 "product_id": product.product_id,
                 "product_name": product.product_name,
                 "description": product.description,
+                "description_files": product.description_files or [],
                 "price": product.price,
                 "discounted_price": product.discounted_price,
                 "stock": product.stock,
@@ -4715,6 +4733,31 @@ def _vendor_upload_image_impl(request):
 @permission_classes([AllowAny])
 def vendor_upload_image(request):
     return _vendor_upload_image_impl(request)
+
+
+def _upload_description_file_impl(request):
+    """
+    上傳商品簡介附件（說明圖或型錄 PDF）到 R2，回傳 {url, name, kind, size}；
+    存檔要等活動精靈送出時，跟著 product_description_files 一起寫回商品。
+    URL: /vendor/product/upload-description-file（multipart，欄位 file）
+    """
+    try:
+        file_info = upload_description_file(request.FILES.get("file"))
+    except DescriptionFileError as error:
+        return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception:
+        logger.exception("商品簡介附件上傳失敗")
+        return Response({
+            "success": False,
+            "err": internal_error_message("檔案上傳失敗")
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    return Response({"success": True, "err": "", "file": file_info}, status=status.HTTP_200_OK)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def vendor_upload_description_file(request):
+    return _upload_description_file_impl(request)
 
 # ==============================================================================
 # Vendor 月結財務
