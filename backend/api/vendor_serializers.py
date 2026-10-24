@@ -318,6 +318,9 @@ class VendorCampaignCreateSerializer(serializers.Serializer):
         max_length=5000
     )
 
+    # 勾選「直接使用商品簡介」當推廣文案
+    promo_copy_from_description = serializers.BooleanField(required=False, default=False)
+
     # 選既有商品 / 組合時，順便更新該商品的商品簡介（Product.description）
     product_description = serializers.CharField(
         required=False,
@@ -464,6 +467,9 @@ class VendorCampaignUpdateSerializer(serializers.Serializer):
         allow_null=True,
         max_length=5000
     )
+
+    # 勾選「直接使用商品簡介」當推廣文案
+    promo_copy_from_description = serializers.BooleanField(required=False, default=False)
 
     # 選既有商品 / 組合時，順便更新該商品的商品簡介（Product.description）
     product_description = serializers.CharField(
