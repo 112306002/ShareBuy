@@ -58,8 +58,12 @@ const PRINTABLE_WIDTH_MM = 200;
 const PRINTABLE_HEIGHT_MM = 287;
 const PX_PER_MM = 96 / 25.4;
 
-// 列印前量出表單在列印寬度下的高度，超過一頁 A4 就整份等比例縮小（內容與排版不變），
-// 寫進 CSS 變數 --tax-print-zoom 給 @media print 使用。內容高度會變（例如未達門檻時多一行備註），
+// 列印時表單的內距：上下 10mm、左右 6mm（左右少一點讓表格更寬）
+const PRINT_PADDING = '10mm 6mm';
+
+// 列印前量出表單的高度，超過一頁 A4 就整份等比例縮小，寫進 CSS 變數 --tax-print-zoom 給 @media print 使用。
+// 縮小時寬度也會跟著縮，所以縮之前先把表單撐寬到「可列印寬度 ÷ 縮放比例」，縮完剛好填滿 A4 寬度；
+// 撐寬後每行變長、高度只會變矮，反覆量幾次讓比例收斂。內容高度會變（例如未達門檻時多一行備註），
 // 所以每次列印都重新量；用瀏覽器選單或 Ctrl+P 列印也會觸發 beforeprint。
 function useFitToOnePage(sheetRef) {
   useEffect(() => {
@@ -67,14 +71,17 @@ function useFitToOnePage(sheetRef) {
       const sheet = sheetRef.current;
       if (!sheet) return;
       const previous = { width: sheet.style.width, maxWidth: sheet.style.maxWidth, padding: sheet.style.padding };
-      // 量的時候先套用列印時的寬度與內距（螢幕上的 md: 樣式跟列印的 print: 樣式相同）
-      sheet.style.width = `${PRINTABLE_WIDTH_MM}mm`;
+      // 量的時候套用列印時的寬度與內距（螢幕上的 md: 樣式跟列印的 print: 樣式相同）
       sheet.style.maxWidth = 'none';
-      sheet.style.padding = '10mm';
-      const height = sheet.getBoundingClientRect().height;
-      Object.assign(sheet.style, previous);
+      sheet.style.padding = PRINT_PADDING;
       // 留 3% 餘裕，避免列印時字型換行些微不同而多出一頁
-      const zoom = Math.min(1, (PRINTABLE_HEIGHT_MM * PX_PER_MM * 0.97) / height);
+      const availableHeight = PRINTABLE_HEIGHT_MM * PX_PER_MM * 0.97;
+      let zoom = 1;
+      for (let i = 0; i < 4; i += 1) {
+        sheet.style.width = `${PRINTABLE_WIDTH_MM / zoom}mm`;
+        zoom = Math.min(1, availableHeight / sheet.getBoundingClientRect().height);
+      }
+      Object.assign(sheet.style, previous);
       sheet.style.setProperty('--tax-print-zoom', zoom.toFixed(3));
     };
     const handleAfterPrint = () => sheetRef.current?.style.removeProperty('--tax-print-zoom');
@@ -348,10 +355,10 @@ export default function TaxFormPrintView() {
           .tax-form-sheet {
             box-shadow: none !important;
             border: none !important;
-            padding: 10mm !important;
-            /* 可列印寬度是 210mm 扣掉左右各 5mm 邊界 */
-            width: ${PRINTABLE_WIDTH_MM}mm !important;
-            max-width: ${PRINTABLE_WIDTH_MM}mm !important;
+            padding: ${PRINT_PADDING} !important;
+            /* 可列印寬度是 210mm 扣掉左右各 5mm 邊界；縮小前先撐寬，縮完剛好填滿 */
+            width: calc(${PRINTABLE_WIDTH_MM}mm / var(--tax-print-zoom, 1)) !important;
+            max-width: none !important;
             margin: 0 auto;
             border-radius: 0 !important;
             /* 整份等比例縮小到一頁（比例由 useFitToOnePage 在列印前算好） */
