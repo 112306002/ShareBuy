@@ -3,6 +3,7 @@ import { ShoppingCart, User, Heart, MessageCircle, Headset, Settings, LogOut, Be
 
 import LogoIcon from '../assets/logo.jpg';
 import HeaderPreview from './HeaderPreview';
+import LaurelWreath from './LaurelWreath';
 import HeaderMessages, { useMessageUnread } from './HeaderMessages';
 import LogoText from '../assets/ShareBuy.png';
 import { ICON_BADGE } from '../badgeStyle';
@@ -257,14 +258,16 @@ export default function Header({
           onMouseEnter={() => setProfileMenuOpen(true)}
           onMouseLeave={() => setProfileMenuOpen(false)}
         >
-          {/* --- KOC 角色會加上外框特效 --- */}
+          {/* --- KOC 頭像外圈加上紫色桂冠，跟一般會員明顯區分 --- */}
           <div
-            className={`relative cursor-pointer bg-brand hover:bg-brand-dark p-2.5 rounded-full transition-all ${
-              userRole === 'koc' ? 'ring-2 ring-brand-light ring-offset-2 ring-offset-white' : ''
-            }`}
+            className="relative cursor-pointer bg-brand hover:bg-brand-dark p-2.5 rounded-full transition-all"
             onClick={() => setProfileMenuOpen(!profileMenuOpen)}
+            title={userRole === 'koc' ? 'KOC 認證帳號' : undefined}
           >
-            <User size={20} strokeWidth={2.5} className="text-white" />
+            {userRole === 'koc' && (
+              <LaurelWreath className="pointer-events-none absolute -inset-[14px] w-[68px] h-[68px] text-brand" />
+            )}
+            <User size={20} strokeWidth={2.5} className="relative text-white" />
 
             {supportUnreadCount > 0 && (
               <span className={`${ICON_BADGE} top-0 right-0`}>

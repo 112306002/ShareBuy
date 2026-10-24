@@ -2292,6 +2292,9 @@ class Earnings(models.Model):
     item_quantity = models.IntegerField(null=True, blank=True)
     commission_rate = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     commission_month = models.DateField(null=True, blank=True, db_index=True)
+    # 建立當下，同任務同月排在這筆之前已經算過幾件（這筆佔第 +1 到 +item_quantity 件）。
+    # 累進制用來顯示這筆跨了哪幾層（見 koc_commission.earnings_rate_breakdown）；舊資料是 null
+    commission_start_quantity = models.IntegerField(null=True, blank=True)
     status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='pending')
     # 這筆分潤有沒有被納入某一張已申報的勞務報酬單。KOC 每次申報時會把當下所有還是
     # null 的分潤一次加總開單，開單後這裡就會指到那張單，之後不會再被算進下一張。
