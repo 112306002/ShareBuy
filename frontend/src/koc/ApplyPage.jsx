@@ -4,7 +4,6 @@ import { Image as ImageIcon, CheckCircle2, PackageCheck, Info } from 'lucide-rea
 import api from '../api/index';
 import { formatApiError } from '../errorMessage';
 import { useToast } from '../vendor/components/ui/Toast';
-import MissionTermsModal from './MissionTermsModal';
 
 export default function ApplyPage() {
   const { toast } = useToast();
@@ -13,8 +12,6 @@ export default function ApplyPage() {
   const [activeTab, setActiveTab] = useState('pending');
   const [showModal, setShowModal] = useState(false);
   const [currentTask, setCurrentTask] = useState(null);
-  // 正在看申請條款的任務；每次申請都要先讀完條款並同意
-  const [termsTarget, setTermsTarget] = useState(null);
   const [pendingProducts, setPendingProducts] = useState([]);
   const [appliedProducts, setAppliedProducts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -78,42 +75,34 @@ export default function ApplyPage() {
     return () => controller.abort();
   }, [user_id]);
 
-  const handleApply = (product) => {
+  const handleApply = async (product) => {
     if (!koc_id) {
       toast.error('找不到 KOC 身分資訊，請重新登入或重新切換 KOC 身分後再試');
       return;
     }
-    setTermsTarget(product);
-  };
 
-  // 條款視窗按下「同意並申請」後才真的送出；失敗時丟錯誤讓視窗顯示訊息
-  const submitApply = async (termsVersion) => {
-    const product = termsTarget;
-    let res;
     try {
-      res = await api.post('/koc/application/applyMission', {
+      const res = await api.post('/koc/application/applyMission', {
         koc_id: koc_id,
         campaign_id: product.id,
         order_id: product.order_id,
-        agree_terms: true,
-        terms_version: termsVersion,
       });
+
+      if (res.data.success) {
+        setCurrentTask(product);
+        setPendingProducts(prev => prev.filter(p => p.id !== product.id));
+        setAppliedProducts(prev => [
+          { ...product, status: '確認中' },
+          ...prev
+        ]);
+        setShowModal(true);
+      } else {
+        toast.error(formatApiError(res.data.err) || '申請失敗');
+      }
     } catch (err) {
       console.error(err);
-      throw new Error(formatApiError(err?.response?.data?.err) || '申請失敗，請稍後再試');
+      toast.error('申請失敗，請稍後再試');
     }
-
-    if (!res.data.success) {
-      throw new Error(formatApiError(res.data.err) || '申請失敗');
-    }
-    setTermsTarget(null);
-    setCurrentTask(product);
-    setPendingProducts(prev => prev.filter(p => p.id !== product.id));
-    setAppliedProducts(prev => [
-      { ...product, status: '確認中' },
-      ...prev
-    ]);
-    setShowModal(true);
   };
 
   const currentList = activeTab === 'pending' ? pendingProducts : appliedProducts;
@@ -273,14 +262,6 @@ export default function ApplyPage() {
           )}
         </div>
       </div>
-
-      {termsTarget && (
-        <MissionTermsModal
-          campaignName={termsTarget.name}
-          onClose={() => setTermsTarget(null)}
-          onConfirm={submitApply}
-        />
-      )}
 
       {/* 申請成功彈窗 */}
       {showModal && currentTask && (
