@@ -116,7 +116,7 @@ export default function DescriptionFilesEditor({ files, onChange, uploadPath, ex
       </button>
       {error && <p className="text-[10px] font-bold text-red-600 ml-1">{error}</p>}
       <p className="text-[10px] text-muted ml-1">
-        可上傳商品說明圖或型錄 PDF（每個 10 MB 以內，最多 {MAX_FILES} 個），會跟上方文字一起顯示在商城商品頁與 KOC 任務頁。
+        可上傳商品說明圖或型錄 PDF（每個 10 MB 以內，最多 {MAX_FILES} 個），會跟上方文字一起顯示在商城商品頁。
       </p>
     </div>
   );

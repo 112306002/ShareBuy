@@ -1,19 +1,20 @@
 """
 商品簡介附件：廠商在活動精靈的「商品簡介」上傳的商品說明圖或型錄 PDF。
 
-存在 Product.description_files（跟文字簡介 Product.description 一樣是商品層級，商城商品頁
-與 KOC 任務頁共用）：[{url, name, kind, size}]，kind 是 image 或 pdf。
+存在 Product.description_files（跟文字簡介 Product.description 一樣是商品層級，顯示在
+商城商品頁）：[{url, name, kind, size}]，kind 是 image 或 pdf。
 
 - 檔案是公開行銷素材，放在 R2 公開 bucket（r2_storage.upload_public_bytes）
 - 上傳時檢查副檔名與檔頭（magic bytes），不信任瀏覽器給的 Content-Type
 - 存檔時只接受我們自己 R2 公開網址底下的檔案，避免被塞進任意外部連結
 """
 import os
+import re
 import uuid
 
 from rest_framework import serializers
 
-from api.r2_storage import public_url_for, upload_public_bytes
+from api.r2_storage import download_public_bytes, public_url_for, upload_public_bytes
 
 MAX_DESCRIPTION_FILES = 10
 MAX_DESCRIPTION_FILE_BYTES = 10 * 1024 * 1024
@@ -93,3 +94,26 @@ class DescriptionFilesField(serializers.ListField):
                 'size': size,
             })
         return cleaned
+
+
+# 商品簡介附件的 object key（upload_description_file 產生的格式），轉送端點只接受這種 key
+DESCRIPTION_FILE_KEY_PATTERN = re.compile(r'^product-descriptions/[0-9a-f]{32}\.(?:pdf|jpg|jpeg|png|webp)$')
+
+
+def key_from_description_url(url):
+    """商品簡介附件網址 -> object key；不是我們上傳的附件回傳 None。"""
+    prefix = public_url_for('')
+    if not url or not url.startswith(prefix):
+        return None
+    key = url[len(prefix):]
+    return key if DESCRIPTION_FILE_KEY_PATTERN.match(key) else None
+
+
+def read_description_file(url):
+    """讀回商品簡介附件，回傳 (bytes, content_type)；不是我們的附件丟 DescriptionFileError。"""
+    key = key_from_description_url(url)
+    if key is None:
+        raise DescriptionFileError('找不到這個檔案')
+    data, content_type = download_public_bytes(key)
+    ext = key.rsplit('.', 1)[-1]
+    return data, DESCRIPTION_FILE_TYPES[ext][1] or content_type

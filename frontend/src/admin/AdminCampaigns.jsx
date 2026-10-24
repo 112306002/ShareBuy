@@ -1081,12 +1081,12 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
             </>
           )}
 
-          {/* ── 給 KOC 的文案素材 ── */}
+          {/* ── 商品簡介與給 KOC 的推廣文案 ── */}
           <div className="pt-4 mt-2 border-t border-edge flex flex-col gap-4">
             <div>
-              <div className="text-sm font-bold text-ink">給 KOC 的文案素材</div>
+              <div className="text-sm font-bold text-ink">商品簡介與推廣文案</div>
               <p className="text-[11px] text-muted mt-0.5">
-                KOC 接案後會看到這兩段內容，可以參考或直接引用來發文。
+                商品簡介顯示在商城商品頁；推廣文案是給 KOC 接案後參考或直接引用來發文。
               </p>
             </div>
 

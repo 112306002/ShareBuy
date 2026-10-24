@@ -6,7 +6,6 @@ import { buildPromoLink } from '../config';
 import { formatApiError } from '../errorMessage';
 import TierProgressCard from './TierProgressCard';
 import AiCheckPanel from './AiCheckPanel';
-import ProductBriefFiles from '../ProductBriefFiles';
 
 function InfoTooltip({ text }) {
   return (
@@ -97,33 +96,6 @@ function PromoCopyBlock({ promoCopy }) {
         <p className="text-[11px] xl:text-xs text-amber-800 leading-relaxed">
           <span className="font-bold">注意事項：</span>發文請務必使用上方廠商提供的制式文案。若另外加上自己的使用心得／推薦內容，建議先用「文案撰寫區」裡的 AI 文案檢測確認是否包含違規字詞——但 AI 檢測結果僅供輔助參考，無法保證完全合規，如後續衍生相關法律責任，平台與廠商均不負責，須由您自行承擔。
         </p>
-      </div>
-    </div>
-  );
-}
-
-// 商品簡介：廠商提供的商品文字介紹，加上說明圖／型錄 PDF（跟商城商品頁同一份），兩者同時顯示
-function ProductBriefBlock({ briefs }) {
-  const shown = (briefs || []).filter(brief => brief.description || brief.description_files?.length);
-  if (!shown.length) return null;
-
-  return (
-    <div className="mb-4 xl:mb-6 bg-white border border-edge rounded-xl xl:rounded-2xl p-4 xl:p-5">
-      <span className="block text-sm xl:text-base font-black text-ink mb-3">商品簡介</span>
-      <div className="space-y-5">
-        {shown.map(brief => (
-          <div key={brief.product_id}>
-            {shown.length > 1 && (
-              <div className="text-xs xl:text-sm font-bold text-ink mb-1.5">{brief.product_name}</div>
-            )}
-            {brief.description && (
-              <p className="text-[11px] xl:text-xs text-ink leading-relaxed whitespace-pre-wrap mb-3">
-                {brief.description}
-              </p>
-            )}
-            <ProductBriefFiles files={brief.description_files} />
-          </div>
-        ))}
       </div>
     </div>
   );
@@ -513,8 +485,6 @@ export default function TaskDetailPage({ task, onBack }) {
                   </div>
                 </div>
               )}
-
-              <ProductBriefBlock briefs={detail?.product_briefs} />
 
               <PromoCopyBlock promoCopy={detail?.promo_copy} />
 

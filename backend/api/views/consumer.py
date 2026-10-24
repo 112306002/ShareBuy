@@ -11,7 +11,7 @@ from django.db import transaction
 from django.utils import timezone
 from api.error_messages import internal_error_message
 from api.r2_storage import upload_image_to_r2
-from api.models import Product, Cart, CartItem, Wishlist, CouponNew, Guest, Order, OrderItem, Transactions, Campaigns, CampaignProduct, User, Vendor, Address, ShipmentInfo, ReturnRequest, ProductBundleItem
+from api.models import Product, Cart, CartItem, Wishlist, CouponNew, Guest, Order, OrderItem, Transactions, Campaigns, CampaignProduct, User, Vendor, Address, ShipmentInfo, ReturnRequest, ProductBundleItem, Application
 from .platform import (
     calculate_order_commission,
     create_vendor_receivables,
@@ -309,6 +309,34 @@ def get_vendor_store(request):
     }, status=status.HTTP_200_OK)
 
 ## 商品詳細資料
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def get_product_description_file(request):
+    """
+    轉送商品簡介附件（主要是 PDF）給前端 pdf.js 繪製成頁面：pdf.js 要用程式抓檔，
+    直接抓 R2 公開網址會被瀏覽器的跨網域限制擋下，改由後端讀回來。只接受我們上傳的附件網址。
+    URL: /consumer/product/descriptionFile?url=
+    """
+    import logging
+
+    from django.http import HttpResponse
+    from api.product_description_files import DescriptionFileError, read_description_file
+
+    try:
+        data, content_type = read_description_file(request.query_params.get('url'))
+    except DescriptionFileError as error:
+        return Response({'success': False, 'err': str(error)}, status=status.HTTP_404_NOT_FOUND)
+    except Exception:
+        logging.getLogger(__name__).exception('讀取商品簡介附件失敗')
+        return Response({'success': False, 'err': '檔案讀取失敗，請稍後再試'}, status=status.HTTP_502_BAD_GATEWAY)
+
+    response = HttpResponse(data, content_type=content_type)
+    # 附件內容不會變（每次上傳都是新的檔名），可以放心快取
+    response['Cache-Control'] = 'public, max-age=86400'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def get_product_detail(request):
@@ -1976,17 +2004,25 @@ def get_product_campaign(request):
             return Response({'success': False, 'err': '找不到對應活動'}, status=status.HTTP_404_NOT_FOUND)
 
         campaign = Campaigns.objects.get(campaign_id=campaign_product.campaign_id)
-        return Response({
+        # 優惠折扣是 KOC 優惠碼給消費者的折扣，只有這個活動接案成功（申請通過）的 KOC 看得到；
+        # 其他人（消費者、還沒接案的 KOC）只回傳 discount_unlocked=False，不帶折扣內容
+        viewer_id = current_user_id(request)
+        discount_unlocked = bool(viewer_id) and Application.objects.filter(
+            campaign=campaign, koc__user_id=viewer_id, status='approved'
+        ).exists()
+        data = {
             'campaign_id': str(campaign.campaign_id),
             'name': campaign.name,
-            'description': campaign.description or "",
             'reward_type': campaign.reward_type,
-            'discount_type': campaign_product.discount_type,
-            'discount_value': float(campaign_product.discount_value),
+            'discount_unlocked': discount_unlocked,
             'start_date': campaign.start_date,
             'end_date': campaign.end_date,
             'status': campaign.status,
-        }, status=status.HTTP_200_OK)
+        }
+        if discount_unlocked:
+            data['discount_type'] = campaign_product.discount_type
+            data['discount_value'] = float(campaign_product.discount_value)
+        return Response(data, status=status.HTTP_200_OK)
     except Exception:
         return Response({'success': False, 'err': internal_error_message('活動資料讀取失敗')}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 

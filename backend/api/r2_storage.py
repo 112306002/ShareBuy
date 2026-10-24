@@ -75,3 +75,9 @@ def upload_private_bytes(data, key, content_type):
 def download_private_bytes(key):
     response = get_r2_client().get_object(Bucket=_private_bucket_name(), Key=key)
     return response['Body'].read()
+
+
+def download_public_bytes(key):
+    """從公開 bucket 讀回檔案（例如商品簡介 PDF 給前端 pdf.js 繪製，避免要另外設定 R2 的 CORS）。"""
+    response = get_r2_client().get_object(Bucket=os.getenv('R2_BUCKET_NAME'), Key=key)
+    return response['Body'].read(), response.get('ContentType')
