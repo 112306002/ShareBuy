@@ -1,7 +1,8 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Heart, ShoppingBag, Store, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
+import { ArrowLeft, Heart, ShoppingBag, Store, ChevronLeft, ChevronRight, MessageCircle, Lock } from 'lucide-react';
+import api from '../api/index';
 import { trackAddToCart } from '../analytics';
 import ProductBriefFiles from '../ProductBriefFiles';
 
@@ -140,15 +141,11 @@ export default function ProductDetailPage({
 
     const fetchCampaign = async () => {
       try {
-        const res = await fetch(
-          `${API_BASE_URL}/api/consumer/product/campaign?Product_id=${product.Product_id}`
-        );
-
-        if (!res.ok) {
-          throw new Error("取得商品活動失敗");
-        }
-
-        const data = await res.json();
+        // 用帶登入 token 的 api 呼叫：後端依登入者判斷能不能看優惠折扣
+        const res = await api.get('/consumer/product/campaign', {
+          params: { Product_id: product.Product_id },
+        });
+        const data = res.data;
         if (!cancelled) {
           setCampaignData(data?.campaign_id ? data : null);
         }
@@ -163,7 +160,7 @@ export default function ProductDetailPage({
     return () => {
       cancelled = true;
     };
-  }, [product?.Product_id]);
+  }, [product?.Product_id, userRole]);
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -482,7 +479,7 @@ export default function ProductDetailPage({
                 <h3 className="font-bold text-ink mb-1 md:mb-2">廠商</h3>
                 {productDetail.vendorId ? (
                   <Link to={`/store/${productDetail.vendorId}`} className="text-brand font-bold hover:underline">
-                    {productDetail.vendorName}（查看這個廠商的所有商品）
+                    {productDetail.vendorName}
                   </Link>
                 ) : (
                   <p>{productDetail.vendorName}</p>
@@ -494,18 +491,24 @@ export default function ProductDetailPage({
                     <h3 className="font-bold text-ink mb-1 md:mb-2">活動名稱</h3>
                     <p>{campaignData.name}</p>
                   </div>
-                  <div>
-                    <h3 className="font-bold text-ink mb-1 md:mb-2">活動描述</h3>
-                    <p>{campaignData.description || "暫無描述"}</p>
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-ink mb-1 md:mb-2">優惠折扣</h3>
-                    <p className="text-brand font-medium">
-                      {campaignData.discount_type === 'percentage'
-                        ? `${campaignData.discount_value}% off`
-                        : `折 $${campaignData.discount_value}`}
-                    </p>
-                  </div>
+                  {/* 優惠折扣只給這個活動接案成功的 KOC 看（後端決定）；還沒接案的 KOC 顯示解鎖提示，消費者不顯示 */}
+                  {campaignData.discount_unlocked ? (
+                    <div>
+                      <h3 className="font-bold text-ink mb-1 md:mb-2">優惠折扣</h3>
+                      <p className="text-brand font-medium">
+                        {campaignData.discount_type === 'percentage'
+                          ? `${campaignData.discount_value}% off`
+                          : `折 $${campaignData.discount_value}`}
+                      </p>
+                    </div>
+                  ) : userRole === 'koc' && (
+                    <div>
+                      <h3 className="font-bold text-ink mb-1 md:mb-2">優惠折扣</h3>
+                      <p className="inline-flex items-center gap-1.5 text-muted">
+                        <Lock size={13} className="shrink-0" /> 接案成功後解鎖
+                      </p>
+                    </div>
+                  )}
                   <div>
                     <h3 className="font-bold text-ink mb-1 md:mb-2">活動期間</h3>
                     <p>{new Date(campaignData.start_date).toLocaleDateString("zh-TW")} ~ {new Date(campaignData.end_date).toLocaleDateString("zh-TW")}</p>

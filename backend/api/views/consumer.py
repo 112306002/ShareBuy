@@ -11,7 +11,7 @@ from django.db import transaction
 from django.utils import timezone
 from api.error_messages import internal_error_message
 from api.r2_storage import upload_image_to_r2
-from api.models import Product, Cart, CartItem, Wishlist, CouponNew, Guest, Order, OrderItem, Transactions, Campaigns, CampaignProduct, User, Vendor, Address, ShipmentInfo, ReturnRequest, ProductBundleItem
+from api.models import Product, Cart, CartItem, Wishlist, CouponNew, Guest, Order, OrderItem, Transactions, Campaigns, CampaignProduct, User, Vendor, Address, ShipmentInfo, ReturnRequest, ProductBundleItem, Application
 from .platform import (
     calculate_order_commission,
     create_vendor_receivables,
@@ -2004,17 +2004,25 @@ def get_product_campaign(request):
             return Response({'success': False, 'err': '找不到對應活動'}, status=status.HTTP_404_NOT_FOUND)
 
         campaign = Campaigns.objects.get(campaign_id=campaign_product.campaign_id)
-        return Response({
+        # 優惠折扣是 KOC 優惠碼給消費者的折扣，只有這個活動接案成功（申請通過）的 KOC 看得到；
+        # 其他人（消費者、還沒接案的 KOC）只回傳 discount_unlocked=False，不帶折扣內容
+        viewer_id = current_user_id(request)
+        discount_unlocked = bool(viewer_id) and Application.objects.filter(
+            campaign=campaign, koc__user_id=viewer_id, status='approved'
+        ).exists()
+        data = {
             'campaign_id': str(campaign.campaign_id),
             'name': campaign.name,
-            'description': campaign.description or "",
             'reward_type': campaign.reward_type,
-            'discount_type': campaign_product.discount_type,
-            'discount_value': float(campaign_product.discount_value),
+            'discount_unlocked': discount_unlocked,
             'start_date': campaign.start_date,
             'end_date': campaign.end_date,
             'status': campaign.status,
-        }, status=status.HTTP_200_OK)
+        }
+        if discount_unlocked:
+            data['discount_type'] = campaign_product.discount_type
+            data['discount_value'] = float(campaign_product.discount_value)
+        return Response(data, status=status.HTTP_200_OK)
     except Exception:
         return Response({'success': False, 'err': internal_error_message('活動資料讀取失敗')}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
