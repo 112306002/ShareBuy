@@ -2939,6 +2939,40 @@ class AiCheckConsent(models.Model):
         return f"AiCheckConsent user={self.user_id} v{self.terms_version}"
 
 
+class MissionTermsConsent(models.Model):
+    """
+    KOC 申請推廣任務時同意《分享夥伴推廣任務申請暨內容責任確認條款》的紀錄
+    （條款內容見 constants.MISSION_TERMS）。
+
+    跟 AiCheckConsent 不同，這份條款每一次申請都要重新同意，所以一筆申請對應
+    一筆紀錄，和申請在同一個交易裡建立。保留條款版本、同意時間、IP 與瀏覽器
+    資訊，日後有爭議時可以查到該次申請同意的是哪一版內容。
+    """
+    consent_id = models.AutoField(primary_key=True, db_column='consent_id')
+    application = models.OneToOneField(
+        Application,
+        on_delete=models.CASCADE,
+        db_column='application_id',
+        related_name='terms_consent'
+    )
+    koc = models.ForeignKey(
+        KOC,
+        on_delete=models.CASCADE,
+        db_column='koc_id',
+        related_name='mission_terms_consents'
+    )
+    terms_version = models.CharField(max_length=20, db_column='terms_version')
+    agreed_at = models.DateTimeField(auto_now_add=True, db_column='agreed_at')
+    ip_address = models.GenericIPAddressField(null=True, blank=True, db_column='ip_address')
+    user_agent = models.CharField(max_length=500, blank=True, default='', db_column='user_agent')
+
+    class Meta:
+        db_table = 'Mission_Terms_Consent'
+
+    def __str__(self):
+        return f"MissionTermsConsent application={self.application_id} v{self.terms_version}"
+
+
 class InquiryRoom(models.Model):
     """
     消費者與廠商的對話：每位消費者跟每家廠商只有一個對話。

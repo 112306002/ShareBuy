@@ -17,6 +17,7 @@ from api.models import (
     User, Vendor,
 )
 from api.test_auth_helpers import AuthClient
+from api.views.constants import MISSION_TERMS_VERSION
 from api.views.platform import _set_campaign_review_mode
 
 
@@ -46,6 +47,7 @@ class CampaignReviewModeTest(TestCase):
         client = AuthClient(user=koc.user)
         return client.post('/api/koc/application/applyMission', {
             'koc_id': koc.koc_id, 'order_id': str(order.order_id), 'campaign_id': str(self.campaign.campaign_id),
+            'agree_terms': True, 'terms_version': MISSION_TERMS_VERSION,
         }, content_type='application/json')
 
     def _review(self, application_id, result):

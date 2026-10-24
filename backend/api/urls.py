@@ -135,6 +135,7 @@ urlpatterns = [
     path('koc/application/getAvailableList', views.get_available_campaign_list, name='get_available_campaign_list'),
     path('koc/application/getAppliedList', views.get_applied_campaign_list, name='koc-get-applied-campaign-list'),
     path('koc/application/applyMission', views.apply_mission, name='apply_mission'),
+    path('koc/application/missionTerms', views.mission_terms, name='koc-mission-terms'),
     path('koc/mission/submit', views.mission_submit, name='koc-mission-submit'),
     path('koc/application/getlist', views.get_application_list, name='get-application-list'),
     path('koc/mission/getDetail', views.mission_get_detail, name='koc-mission-get-detail'),

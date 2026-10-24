@@ -3,6 +3,7 @@ import { Search, Calendar, Image as ImageIcon, ChevronRight, CheckCircle2, Clock
 import api from '../api/index';
 import { formatApiError } from '../errorMessage';
 import { useToast } from '../vendor/components/ui/Toast';
+import MissionTermsModal from './MissionTermsModal';
 
 // 分頁 id 會被其他頁面拿來指定跳轉（例如任務頁返回時 onBack(4)），維持原本編號。
 // 「撰寫文案」(id 2) 已移除：KOC 不再提交文案給廠商審核，任務核准後直接進入上傳作品。
@@ -93,6 +94,8 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
   const [availableCampaigns, setAvailableCampaigns] = useState([]);
   const [kocId, setKocId] = useState(null);
   const [appliedCampaign, setAppliedCampaign] = useState(null);
+  // 正在看申請條款的案件；每次申請都要先讀完條款並同意
+  const [termsCampaign, setTermsCampaign] = useState(null);
 
   // 圖卡／條列：記在 localStorage，下次進來維持上次選的（跟「我的訂單」同一種做法）
   const [viewMode, setViewMode] = useState(() => {
@@ -273,33 +276,42 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
     onNavigate('task_detail', task);
   };
 
-  // 申請任務
-  const handleApply = async (campaign) => {
+  // 申請任務：先跳出申請條款，同意後才送出
+  const handleApply = (campaign) => {
     if (!kocId) {
       toast.error('尚未取得 KOC 身份資料，請稍後再試');
       return;
     }
+    setTermsCampaign(campaign);
+  };
+
+  // 條款視窗按下「同意並申請」後才真的送出；失敗時丟錯誤讓視窗顯示訊息
+  const submitApply = async (termsVersion) => {
+    const campaign = termsCampaign;
+    let res;
     try {
-      const res = await api.post('/koc/application/applyMission', {
+      res = await api.post('/koc/application/applyMission', {
         koc_id: kocId,
         campaign_id: campaign.id,
         order_id: campaign.order_id,
+        agree_terms: true,
+        terms_version: termsVersion,
       });
-
-      if (res.data.success) {
-        setAvailableCampaigns(prev => prev.filter(c => c.id !== campaign.id));
-        setStageCounts(prev => ({
-          ...prev,
-          qualification: prev.qualification + 1
-        }));
-        setAppliedCampaign(campaign);
-      } else {
-        toast.error(formatApiError(res.data.err) || '申請失敗');
-      }
     } catch (err) {
       console.error(err);
-      toast.error('申請失敗，請稍後再試');
+      throw new Error(formatApiError(err?.response?.data?.err) || '申請失敗，請稍後再試');
     }
+
+    if (!res.data.success) {
+      throw new Error(formatApiError(res.data.err) || '申請失敗');
+    }
+    setTermsCampaign(null);
+    setAvailableCampaigns(prev => prev.filter(c => c.id !== campaign.id));
+    setStageCounts(prev => ({
+      ...prev,
+      qualification: prev.qualification + 1
+    }));
+    setAppliedCampaign(campaign);
   };
 
   const renderCardAction = (task) => {
@@ -722,6 +734,14 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
       )}
 
       {/* 申請成功彈出視窗 */}
+      {termsCampaign && (
+        <MissionTermsModal
+          campaignName={termsCampaign.name}
+          onClose={() => setTermsCampaign(null)}
+          onConfirm={submitApply}
+        />
+      )}
+
       {appliedCampaign && (
         <div
           className="fixed inset-0 bg-ink/40 backdrop-blur-sm flex items-center justify-center z-[100] animate-in fade-in duration-300 p-4"

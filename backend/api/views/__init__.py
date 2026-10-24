@@ -5,6 +5,7 @@ from .koc import (
     get_available_campaign_list,
     get_applied_campaign_list,
     apply_mission,
+    mission_terms,
     mission_submit,
     get_application_list,
     mission_get_detail,
