@@ -1,12 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Edit3, AlertCircle, Info, Calendar, Ticket, Loader2, X, Copy, Check, MessageCircle, Upload } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Edit3, AlertCircle, Info, Calendar, Ticket, Loader2, X, Copy, Check, MessageCircle, Upload, ChevronDown, ChevronUp } from 'lucide-react';
 import api from '../api/index';
 import { buildPromoLink } from '../config';
 import { formatApiError } from '../errorMessage';
 import TierProgressCard from './TierProgressCard';
 import AiCheckPanel from './AiCheckPanel';
 import ProductBriefFiles from '../ProductBriefFiles';
+import CollapsibleContent from '../CollapsibleContent';
 
 function InfoTooltip({ text }) {
   return (
@@ -64,6 +65,45 @@ function AnalyticsBarChart({ data, gradientClass }) {
 }
 
 // 廠商提供的制式文案＋發文注意事項，放在「文案撰寫區」入口上方，讓 KOC 不用點進去就能先看到
+// 只有文字的推廣文案：先顯示前 6 行，超過才出現「展開全部」
+function ClampedText({ text }) {
+  const textRef = useRef(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el || expanded) return undefined;
+    const check = () => setOverflowing(el.scrollHeight > el.clientHeight + 1);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text, expanded]);
+
+  return (
+    <>
+      <p
+        ref={textRef}
+        className={`text-[11px] xl:text-xs text-ink leading-relaxed whitespace-pre-wrap ${expanded ? '' : 'line-clamp-6'}`}
+      >
+        {text}
+      </p>
+      {(overflowing || expanded) && (
+        <div className="mt-3 flex justify-center">
+          <button
+            type="button"
+            onClick={() => setExpanded((value) => !value)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-edge bg-white px-5 py-2 text-xs font-bold text-ink hover:bg-cream transition-colors"
+          >
+            {expanded ? (<>收起 <ChevronUp size={14} /></>) : (<>展開全部 <ChevronDown size={14} /></>)}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 // files：廠商勾選「直接使用商品簡介」時，商品簡介的說明圖／PDF 也一起當作推廣素材
 function PromoCopyBlock({ promoCopy, files = [] }) {
   const [copied, setCopied] = useState(false);
@@ -91,15 +131,18 @@ function PromoCopyBlock({ promoCopy, files = [] }) {
             </button>
           )}
         </div>
-        {promoCopy && (
-          <p className="text-[11px] xl:text-xs text-ink leading-relaxed whitespace-pre-wrap line-clamp-6">
-            {promoCopy}
-          </p>
-        )}
-        {files.length > 0 && (
-          <div className={promoCopy ? 'mt-3' : ''}>
-            <ProductBriefFiles files={files} />
-          </div>
+        {/* 只有文字：先顯示前 6 行；有圖片／PDF：先顯示一段高度；其餘都按「展開全部」 */}
+        {files.length > 0 ? (
+          <CollapsibleContent maxHeight={480} fadeClass="from-mist">
+            {promoCopy && (
+              <p className="text-[11px] xl:text-xs text-ink leading-relaxed whitespace-pre-wrap">{promoCopy}</p>
+            )}
+            <div className={promoCopy ? 'mt-3' : ''}>
+              <ProductBriefFiles files={files} />
+            </div>
+          </CollapsibleContent>
+        ) : (
+          <ClampedText text={promoCopy} />
         )}
       </div>
       <div className="bg-amber-50 border border-amber-200 rounded-xl xl:rounded-2xl p-3.5 xl:p-4 flex gap-2.5">

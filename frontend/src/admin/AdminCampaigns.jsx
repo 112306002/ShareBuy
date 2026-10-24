@@ -179,6 +179,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     description: '',
     promoCopy: '',
     promoCopyFromDescription: false,
+    promoCopyFiles: [],
     budget: '',
 
     startDate: getTodayString(),
@@ -640,6 +641,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       description: form.description.trim(),
       promo_copy: form.promoCopy.trim(),
       promo_copy_from_description: Boolean(form.promoCopyFromDescription),
+      promo_copy_files: form.promoCopyFiles || [],
       budget: Number(form.budget),
       reward_type: 'commission',
 
@@ -1115,6 +1117,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 onChange={files => setForm(previous => ({ ...previous, prodDescriptionFiles: files }))}
                 uploadPath="/platform/product/upload-description-file"
                 extraFields={{ Admin_id: localStorage.getItem('admin_id') || '' }}
+                hint="可上傳商品說明圖或型錄 PDF，會跟上方文字一起顯示在商城商品頁"
               />
             </div>
 
@@ -1180,6 +1183,13 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 <p className="text-[10px] text-muted ml-1">
                   選填。可直接貼上，或匯入純文字檔；換行與 emoji 都會保留。
                 </p>
+                <DescriptionFilesEditor
+                  files={form.promoCopyFiles || []}
+                  onChange={files => setForm(previous => ({ ...previous, promoCopyFiles: files }))}
+                  uploadPath="/platform/product/upload-description-file"
+                  extraFields={{ Admin_id: localStorage.getItem('admin_id') || '' }}
+                  hint="可附上給 KOC 的素材圖或 PDF，KOC 接案後會在推廣文案下方看到"
+                />
                 </>
               )}
             </div>
@@ -1491,6 +1501,7 @@ export default function AdminCampaigns() {
       description: campaign.description || '',
       promoCopy: campaign.promo_copy || '',
       promoCopyFromDescription: Boolean(campaign.promo_copy_from_description),
+      promoCopyFiles: campaign.promo_copy_files || [],
       budget: Number(campaign.budget || 0),
 
       startDate: campaign.start_date || '',

@@ -320,6 +320,8 @@ class VendorCampaignCreateSerializer(serializers.Serializer):
 
     # 勾選「直接使用商品簡介」當推廣文案
     promo_copy_from_description = serializers.BooleanField(required=False, default=False)
+    # 推廣文案的附件（素材圖、PDF）
+    promo_copy_files = DescriptionFilesField()
 
     # 選既有商品 / 組合時，順便更新該商品的商品簡介（Product.description）
     product_description = serializers.CharField(
@@ -470,6 +472,8 @@ class VendorCampaignUpdateSerializer(serializers.Serializer):
 
     # 勾選「直接使用商品簡介」當推廣文案
     promo_copy_from_description = serializers.BooleanField(required=False, default=False)
+    # 推廣文案的附件（素材圖、PDF）
+    promo_copy_files = DescriptionFilesField()
 
     # 選既有商品 / 組合時，順便更新該商品的商品簡介（Product.description）
     product_description = serializers.CharField(
