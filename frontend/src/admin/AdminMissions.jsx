@@ -139,7 +139,12 @@ function ReviewPanel({ request, onDone }) {
   );
 }
 
-function CouponDisableRequests({ onPendingCountChange }) {
+// 關鍵字比對優惠碼、廠商、活動、KOC、停用理由（搜尋框在頁面標題列，跟任務進度共用位置）
+const matchesDisableRequest = (req, keyword) =>
+  [req.promotion_code, req.vendor_name, req.vendor_id, req.campaign_name, req.koc_name, req.koc_id, req.reason]
+    .some((text) => String(text || '').toLowerCase().includes(keyword));
+
+function CouponDisableRequests({ onPendingCountChange, keyword = '' }) {
   const [statusTab, setStatusTab] = useState('pending');
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -165,6 +170,11 @@ function CouponDisableRequests({ onPendingCountChange }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  const normalizedKeyword = keyword.trim().toLowerCase();
+  const shownRequests = normalizedKeyword
+    ? requests.filter((req) => matchesDisableRequest(req, normalizedKeyword))
+    : requests;
 
   return (
     <div className="bg-white rounded-[1.5rem] md:rounded-[2rem] shadow-sm border border-edge overflow-hidden animate-in fade-in slide-in-from-bottom-2">
@@ -206,13 +216,15 @@ function CouponDisableRequests({ onPendingCountChange }) {
         <div className="p-10 text-center text-sm font-bold text-muted">載入中...</div>
       ) : error ? (
         <div className="p-10 text-center text-sm font-bold text-red-500">{error}</div>
-      ) : requests.length === 0 ? (
+      ) : shownRequests.length === 0 ? (
         <div className="p-10 text-center text-sm font-bold text-muted">
-          {statusTab === 'pending' ? '目前沒有待確認的停用申請' : '沒有資料'}
+          {normalizedKeyword
+            ? `找不到符合「${keyword.trim()}」的停用申請`
+            : statusTab === 'pending' ? '目前沒有待確認的停用申請' : '沒有資料'}
         </div>
       ) : (
         <ul className="divide-y divide-edge">
-          {requests.map((req) => (
+          {shownRequests.map((req) => (
             <li key={req.request_id} className="p-4 sm:px-6 sm:py-5">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -281,6 +293,7 @@ export default function AdminMissions() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [keyword, setKeyword] = useState('');
+  const [disableKeyword, setDisableKeyword] = useState('');
 
   const fetchMissions = async () => {
     setLoading(true);
@@ -392,6 +405,22 @@ export default function AdminMissions() {
           <h1 className="text-2xl md:text-[28px] font-display font-bold text-ink">任務與活動追蹤</h1>
           <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">管理 KOC 的接案進度與推薦碼轉換成效。</p>
         </div>
+
+        {/* 搜尋框：位置同其他管理頁（標題列右側），成效分頁沒有清單所以不顯示 */}
+        {activeTab !== 'performance' && (
+          <div className="relative w-full md:w-64">
+            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
+            <input
+              type="text"
+              value={activeTab === 'missions' ? keyword : disableKeyword}
+              onChange={(e) =>
+                activeTab === 'missions' ? handleKeywordChange(e.target.value) : setDisableKeyword(e.target.value)
+              }
+              placeholder={activeTab === 'missions' ? '搜尋活動、廠商或 KOC...' : '搜尋優惠碼、廠商、活動或 KOC...'}
+              className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-xl text-xs md:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all shadow-sm"
+            />
+          </div>
+        )}
       </div>
 
       <div className="flex gap-1 sm:gap-4 border-b border-edge pb-px overflow-x-auto custom-scrollbar whitespace-nowrap">
@@ -428,25 +457,12 @@ export default function AdminMissions() {
 
       {/* 廠商停用優惠碼申請：廠商不能直接停用，送平台審核 */}
       {activeTab === 'coupon_disable' && (
-        <CouponDisableRequests onPendingCountChange={setPendingDisableCount} />
+        <CouponDisableRequests onPendingCountChange={setPendingDisableCount} keyword={disableKeyword} />
       )}
 
       {/* 任務進度：依活動分組，點活動展開看接案的 KOC */}
       {activeTab === 'missions' && (
         <div className="bg-white rounded-[1.5rem] md:rounded-[2rem] shadow-sm border border-edge overflow-hidden animate-in fade-in slide-in-from-bottom-2">
-          <div className="p-4 sm:p-5 border-b border-edge flex justify-end bg-mist">
-            <div className="relative w-full sm:w-72">
-              <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
-              <input
-                type="text"
-                value={keyword}
-                onChange={(e) => handleKeywordChange(e.target.value)}
-                placeholder="搜尋活動、廠商或 KOC..."
-                className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-xl text-xs sm:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all shadow-sm"
-              />
-            </div>
-          </div>
-
           <div className="flex flex-col divide-y divide-edge">
             {loading && <div className="p-10 text-center text-sm font-bold text-muted">載入中...</div>}
             {!loading && error && <div className="p-10 text-center text-sm font-bold text-red-500">{error}</div>}

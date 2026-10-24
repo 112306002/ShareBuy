@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Filter, ChevronRight, Mail, Phone, Clock, Users } from 'lucide-react';
+import { Search, ChevronRight, Mail, Phone, Clock, Users } from 'lucide-react';
 import { API_BASE_URL } from '../config'; // 確保有引入 API 網址設定
 
 export default function AdminConsumers() {
@@ -87,9 +87,6 @@ export default function AdminConsumers() {
               className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-xl text-xs md:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all shadow-sm"
             />
           </div>
-          <button className="flex items-center justify-center w-10 h-10 shrink-0 bg-white border border-edge rounded-xl text-ink hover:bg-mist hover:border-brand transition-all shadow-sm">
-            <Filter size={16} />
-          </button>
         </div>
       </div>
 
