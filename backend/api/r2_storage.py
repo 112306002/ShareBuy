@@ -28,6 +28,11 @@ def upload_image_to_r2(file_obj, original_filename):
         ExtraArgs={'ContentType': file_obj.content_type}
     )
 
+    return public_url_for(key)
+
+
+def public_url_for(key):
+    bucket_name = os.getenv('R2_BUCKET_NAME')
     public_url = os.getenv('R2_PUBLIC_URL')
     if public_url:
         return f"{public_url}/{key}"
@@ -35,6 +40,17 @@ def upload_image_to_r2(file_obj, original_filename):
         # 沒有設定自訂網域時，用 R2 的預設公開路徑（需要先在 Cloudflare 開啟 public access）
         account_id = os.getenv('R2_ACCOUNT_ID')
         return f"https://{bucket_name}.{account_id}.r2.dev/{key}"
+
+
+def upload_public_bytes(data, key, content_type):
+    """上傳可以公開瀏覽的檔案（例如商品簡介的型錄 PDF），回傳公開網址。"""
+    get_r2_client().put_object(
+        Bucket=os.getenv('R2_BUCKET_NAME'),
+        Key=key,
+        Body=data,
+        ContentType=content_type,
+    )
+    return public_url_for(key)
 
 def _private_bucket_name():
     # 敏感檔案（例如撥款簽名圖）建議放在沒開 public access 的獨立 bucket；

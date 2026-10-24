@@ -14,6 +14,7 @@ import { useConfirm } from '../vendor/components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
 import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
 import VendorPicker from './VendorPicker'
+import DescriptionFilesEditor from '../DescriptionFilesEditor'
 
 
 // 取得今天的日期字串 (YYYY-MM-DD)，用於防呆與排程判斷
@@ -189,6 +190,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     prodId: '',
     prodName: '',
     prodDescription: '',
+    prodDescriptionFiles: [],
     prodPrice: '',
     prodDiscountedPrice: '',
     prodCostPrice: '',
@@ -463,6 +465,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       prodId: '',
       prodName: '',
       prodDescription: '',
+      prodDescriptionFiles: [],
       prodPrice: '',
       prodDiscountedPrice: '',
       prodCostPrice: '',
@@ -494,6 +497,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         prodId: '',
         prodName: '',
         prodDescription: '',
+        prodDescriptionFiles: [],
         prodPrice: '',
         prodDiscountedPrice: '',
         prodCostPrice: '',
@@ -511,6 +515,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       prodId: selected.product_id,
       prodName: selected.product_name,
       prodDescription: selected.description || '',
+      prodDescriptionFiles: selected.description_files || [],
       prodPrice: selected.price,
       prodDiscountedPrice:
         selected.discounted_price ?? '',
@@ -646,6 +651,8 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       // 活動不再設定招募人數上限（欄位已從表單拿掉），新活動一律不限制
       recruit_limit: null,
       review_mode: form.reviewMode || 'vendor',
+      // 商品簡介附件：新舊商品都帶在最外層，後端寫回活動綁定的商品
+      product_description_files: form.prodDescriptionFiles || [],
       status: campaignStatus
     }
 
@@ -1101,6 +1108,12 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                   ? '會存成這個商品的介紹，商城商品頁也會顯示。'
                   : '選擇商品後會帶入目前的介紹；修改會同步更新商城商品頁。'}
               </p>
+              <DescriptionFilesEditor
+                files={form.prodDescriptionFiles || []}
+                onChange={files => setForm(previous => ({ ...previous, prodDescriptionFiles: files }))}
+                uploadPath="/platform/product/upload-description-file"
+                extraFields={{ Admin_id: localStorage.getItem('admin_id') || '' }}
+              />
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -1472,6 +1485,7 @@ export default function AdminCampaigns() {
       isBundle: Boolean(product.is_bundle),
       prodName: product.product_name || '',
       prodDescription: product.description || '',
+      prodDescriptionFiles: product.description_files || [],
       prodPrice: product.price || '',
       prodDiscountedPrice: product.discounted_price ?? '',
       prodStock: product.stock ?? '',

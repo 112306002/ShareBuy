@@ -410,8 +410,9 @@ class KOCMissionNew(models.Model):
 class RemunerationForm(models.Model):
     """
     勞務報酬單（勞報單）：不再綁定單一案件，而是 KOC 每次申報時，把「目前所有還沒
-    申報過的分潤」加總成一筆金額，開一張勞報單。KOC 下載固定範本簽署，上傳到自己的
-    雲端硬碟，把「公開檢視連結」貼回來給平台審核。平台不接收檔案直接上傳，只收連結。
+    申報過的分潤」加總成一筆金額，開一張勞報單。KOC 下載固定範本簽署後，把檔案直接
+    上傳到平台（存在 R2 私有空間，每次提交一筆 RemunerationFormFile，退回前的版本也留著）。
+    cloud_link_url 是舊流程（KOC 貼自己雲端硬碟的公開連結）留下的資料，新的單不會再寫入。
     這筆申報實際涵蓋了哪幾筆分潤，記在 Earnings.remuneration_form（見該欄位註解）。
     """
     STATUS_CHOICES = [
@@ -431,7 +432,7 @@ class RemunerationForm(models.Model):
     # 被指到這張單的加總，之後不會因為新的分潤產生而變動）
     amount = models.IntegerField(db_column='amount')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending_review', db_column='status')
-    cloud_link_url = models.URLField(max_length=500, db_column='cloud_link_url')
+    cloud_link_url = models.URLField(max_length=500, blank=True, default='', db_column='cloud_link_url')
     submitted_at = models.DateTimeField(db_column='submitted_at')
     reviewed_at = models.DateTimeField(null=True, blank=True, db_column='reviewed_at')
     # 對應 Admins.admin_id，不是外鍵（跟其他 admin_id 欄位一樣走鬆散關聯）
@@ -445,6 +446,45 @@ class RemunerationForm(models.Model):
 
     def __str__(self):
         return f"RemunerationForm {self.form_id} for KOC {self.koc_id} ({self.status})"
+
+
+class RemunerationFormFile(models.Model):
+    """
+    勞報單的一次提交：KOC 每次送出（含被退回後重新提交）都新增一筆，舊的不覆蓋，
+    才查得到當時審核的是哪一份檔案、為什麼被退回。
+
+    檔案放在 R2 私有空間（r2_storage.upload_private_bytes），這裡只存 object key；
+    勞報單有身分證字號、地址、銀行帳號，一律由後端驗權限後代為讀取，不給公開網址。
+    sha256 用來確認讀回來的檔案跟當初上傳的是同一份。
+    """
+    REVIEW_STATUS_CHOICES = RemunerationForm.STATUS_CHOICES
+
+    file_id = models.AutoField(primary_key=True)
+    form = models.ForeignKey(
+        RemunerationForm,
+        on_delete=models.CASCADE,
+        db_column='form_id',
+        related_name='files',
+    )
+    file_key = models.CharField(max_length=300)
+    file_name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=100)
+    size = models.PositiveIntegerField()
+    sha256 = models.CharField(max_length=64)
+    # 提交當下的申報金額：退回後重新提交可能併入新分潤，金額會跟上一次不同
+    amount = models.IntegerField()
+    submitted_at = models.DateTimeField(auto_now_add=True)
+    # 這次提交的審核結果（勞報單本身的狀態看 RemunerationForm.status）
+    review_status = models.CharField(max_length=20, choices=REVIEW_STATUS_CHOICES, default='pending_review')
+    reject_reason = models.TextField(blank=True, null=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'Remuneration_Form_File'
+        ordering = ['-file_id']
+
+    def __str__(self):
+        return f"RemunerationFormFile {self.file_id} form={self.form_id}"
 
 
 class Submissions(models.Model):
@@ -688,6 +728,9 @@ class Product(models.Model):
     image_url = models.CharField(max_length=500, blank=True, null=True)
     # 商品頁輪播的所有照片網址（最多 MAX_PRODUCT_IMAGES 張，第一張是封面）
     image_urls = models.JSONField(default=list, blank=True, db_column='image_urls')
+    # 商品簡介的附件（廠商提供的商品說明圖、型錄 PDF），跟文字簡介 description 一起顯示在
+    # 商城商品頁與 KOC 任務頁：[{url, name, kind: image|pdf, size}]，見 api/product_description_files.py
+    description_files = models.JSONField(default=list, blank=True, db_column='description_files')
     status = models.CharField(max_length=50)
     # 商品選項的名稱（例如「顏色」）；有選項時每個選項各自記庫存（ProductOption），
     # 這裡的 stock 是所有選項庫存的加總快取，商品列表、售完判斷照舊看 stock

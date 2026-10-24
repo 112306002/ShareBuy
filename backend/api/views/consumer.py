@@ -361,6 +361,8 @@ def get_product_detail(request):
         'Vendor_name': vendor.company_name if vendor else p.vendor_id,
         'Product_name': p.product_name,
         'description': p.description,
+        # 商品簡介附件（廠商提供的說明圖、型錄 PDF），顯示在文字介紹下方
+        'description_files': p.description_files or [],
         'price': p.price,
         'discounted_price': p.discounted_price,
         'stock': p.stock,

@@ -1,12 +1,52 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ExternalLink, FileText } from 'lucide-react';
+import { ArrowLeft, ExternalLink, FileText, Paperclip } from 'lucide-react';
 import api from '../api/index';
+import { getErrorMessage } from '../errorMessage';
+import { openPrivateFile } from '../privateFile';
+import { useToast } from '../vendor/components/ui/Toast';
 
 function formatDateTime(value) {
   if (!value) return '-';
   return new Date(value).toLocaleString('zh-TW', {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
   });
+}
+
+// 提交的檔案：新的單是上傳到平台的檔案；舊流程的單只有當時貼的雲端連結
+function SubmittedFile({ form }) {
+  const { toast } = useToast();
+  const userId = localStorage.getItem('userId');
+  const file = form.latest_file;
+
+  if (file) {
+    return (
+      <button
+        type="button"
+        onClick={() =>
+          openPrivateFile('/koc/mission/taxFormFile', { User_id: userId, file_id: file.file_id })
+            .catch((err) => toast.error(getErrorMessage(err, '檔案開啟失敗，請稍後再試')))
+        }
+        title={file.file_name}
+        className="flex items-center gap-1 text-xs font-bold text-muted hover:text-brand max-w-full"
+      >
+        <Paperclip size={10} className="shrink-0" />
+        <span className="truncate">查看已上傳檔案</span>
+      </button>
+    );
+  }
+  if (form.cloud_link_url) {
+    return (
+      <a
+        href={form.cloud_link_url}
+        target="_blank"
+        rel="noreferrer"
+        className="flex items-center gap-1 text-xs font-bold text-muted hover:text-brand"
+      >
+        查看已提交連結 <ExternalLink size={10} />
+      </a>
+    );
+  }
+  return <span className="text-xs text-muted">-</span>;
 }
 
 function FormRow({ form }) {
@@ -25,15 +65,8 @@ function FormRow({ form }) {
           查看勞報單 <FileText size={10} />
         </a>
       </div>
-      <div>
-        <a
-          href={form.cloud_link_url}
-          target="_blank"
-          rel="noreferrer"
-          className="flex items-center gap-1 text-xs font-bold text-muted hover:text-brand"
-        >
-          查看已提交連結 <ExternalLink size={10} />
-        </a>
+      <div className="min-w-0">
+        <SubmittedFile form={form} />
       </div>
     </div>
   );
@@ -47,7 +80,7 @@ function FormsTable({ records, emptyText }) {
         <span>申報時間</span>
         <span>審核時間</span>
         <span>勞報單</span>
-        <span>連結</span>
+        <span>已提交檔案</span>
       </div>
       {records.length === 0 ? (
         <div className="py-12 text-center text-muted font-bold">{emptyText}</div>

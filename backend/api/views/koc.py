@@ -1,3 +1,4 @@
+import logging
 from datetime import timedelta
 from urllib.parse import urlencode
 
@@ -28,7 +29,7 @@ from ..serializers import (
 )
 from api.koc_commission import campaign_commission_summary, format_commission_rate, get_mission_tier_progress
 from api.error_messages import internal_error_message, serializer_error_message
-from api.models import User, Order, OrderItem, Campaigns, CampaignProduct, Product, Application, KOC, KOCMissionNew, Submissions, CouponNew, KocLinkClickDaily, KocWallet, Earnings, ChatRoom, Message, Payouts, RemunerationForm, MissionApplyTermsConsent
+from api.models import User, Order, OrderItem, Campaigns, CampaignProduct, Product, Application, KOC, KOCMissionNew, Submissions, CouponNew, KocLinkClickDaily, KocWallet, Earnings, ChatRoom, Message, Payouts, RemunerationForm, RemunerationFormFile, MissionApplyTermsConsent
 from .constants import (
     APPLICATION_STATUS_REVERSE_MAP,
     APPLICATION_STATUS_CODE_MAP,
@@ -57,6 +58,15 @@ from .constants import (
     MISSION_APPLY_TERMS_VERSION,
 )
 from api.auth_tokens import current_user_id
+from api.tax_form_files import (
+    TaxFormFileError,
+    file_response,
+    read_tax_form_upload,
+    serialize_tax_form_file,
+    store_tax_form_file,
+)
+
+logger = logging.getLogger(__name__)
 
 
 def _own_mission_q(request, prefix=''):
@@ -871,6 +881,17 @@ def mission_get_detail(request):
         "campaign_name": mission.application.campaign.name,
         "campaign_description": mission.application.campaign.description,
         "promo_copy": mission.application.campaign.promo_copy,
+        # 商品簡介：活動綁定商品的文字介紹與附件（說明圖、型錄 PDF），跟商城商品頁同一份
+        "product_briefs": [
+            {
+                "product_id": cp.product.product_id,
+                "product_name": cp.product.product_name,
+                "description": cp.product.description or "",
+                "description_files": cp.product.description_files or [],
+            }
+            for cp in CampaignProduct.objects.filter(campaign=mission.application.campaign)
+            .select_related("product").order_by("pk")
+        ],
         "stage": STAGE_CODE_MAP[mission.stage],
         "end_reason": mission.end_reason,
         "text_content": latest_submission.text_content if latest_submission else None,
@@ -1032,7 +1053,7 @@ def _get_unapproved_declared_amount(koc):
 def _get_open_form(koc):
     """
     這個 KOC 目前「進行中」的勞報單：審核中、或被退回還沒重新送出的那一張。
-    正常情況下同時間只會有一張（送出後要等審核完才能再開下一張，見 submit_tax_form_link），
+    正常情況下同時間只會有一張（送出後要等審核完才能再開下一張，見 submit_tax_form_file），
     所以直接抓最新一筆即可。
     """
     return (
@@ -1055,7 +1076,7 @@ def get_tax_form_data(request):
     帶 form_id：查看某一張「已經送出過」的勞報單當時申報的金額與時間。
     不帶 form_id：預覽「現在馬上申報／重新提交的話」會是多少錢——目前所有還沒申報過的
     分潤加總，若剛好有一張被退回、待重新提交的單，會一併加上那張單的金額（跟
-    submit_tax_form_link 重新提交時的合併邏輯一致），給 KOC 在正式送出連結前
+    submit_tax_form_file 重新提交時的合併邏輯一致），給 KOC 在正式送出檔案前
     先把單子印出來看金額用。
 
     只回傳系統裡目前有的資料；身分證字號、代扣稅額、二代健保費、執行業務代號
@@ -1107,44 +1128,63 @@ def get_tax_form_data(request):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
-def submit_tax_form_link(request):
+def submit_tax_form_file(request):
     """
-    KOC 申報勞務報酬單：把「目前所有還沒申報過的分潤」加總成一筆金額，開一張新的單。
-    URL: /koc/mission/submitTaxFormLink
+    KOC 申報勞務報酬單：上傳簽好的勞報單檔案（multipart：User_id、file），
+    把「目前所有還沒申報過的分潤」加總成一筆金額，開一張新的單。
+    URL: /koc/mission/submitTaxFormFile
 
+    檔案存在 R2 私有空間，每次提交都新增一筆 RemunerationFormFile（舊的保留）。
     同時間只能有一張進行中的單：如果上一張還在審核中，不能再開新的；如果上一張被
-    退回，只能在同一張單上重新提交（換連結、重新送審）——這時候會順便把退回期間
+    退回，只能在同一張單上重新提交（換檔案、重新送審）——這時候會順便把退回期間
     新累積的未申報分潤一起併進這張單，金額可能因此變大。回傳的 amount_changed
     會標示金額是否因此變動，前端要提醒 KOC 金額變了的話記得重新列印、簽名。
     """
     user_id = request.data.get('User_id')
-    url = (request.data.get('url') or '').strip()
-
     if not user_id:
         return Response({'success': False, 'err': 'User_id 為必填'}, status=http_status.HTTP_400_BAD_REQUEST)
-    if not url:
-        return Response({'success': False, 'err': '請貼上雲端分享連結'}, status=http_status.HTTP_400_BAD_REQUEST)
-
-    validator = URLValidator(schemes=['http', 'https'])
-    try:
-        validator(url)
-    except ValidationError:
-        return Response({'success': False, 'err': '連結格式不正確，請確認是完整的網址'}, status=http_status.HTTP_400_BAD_REQUEST)
 
     try:
         koc = KOC.objects.get(user_id=user_id)
     except KOC.DoesNotExist:
         return Response({'success': False, 'err': '找不到對應的 KOC'}, status=http_status.HTTP_404_NOT_FOUND)
 
+    try:
+        data, ext, content_type, file_name = read_tax_form_upload(request.FILES.get('file'))
+    except TaxFormFileError as error:
+        return Response({'success': False, 'err': str(error)}, status=http_status.HTTP_400_BAD_REQUEST)
+
     open_form = _get_open_form(koc)
     if open_form and open_form.status == 'pending_review':
         return Response({'success': False, 'err': '您已有一張審核中的勞務報酬單，請等候審核結果'}, status=http_status.HTTP_400_BAD_REQUEST)
+    # 先擋掉一定會失敗的申報，避免白白把檔案傳上 R2
+    if not open_form and not Earnings.objects.filter(
+        user=koc.user, remuneration_form__isnull=True, status='withdrawable'
+    ).exists():
+        return Response({'success': False, 'err': '目前沒有可申報的分潤'}, status=http_status.HTTP_400_BAD_REQUEST)
+
+    try:
+        stored = store_tax_form_file(data, ext, koc.koc_id)
+    except Exception:
+        logger.exception('勞報單檔案上傳 R2 失敗（koc_id=%s）', koc.koc_id)
+        return Response({'success': False, 'err': '檔案上傳失敗，請稍後再試'}, status=http_status.HTTP_502_BAD_GATEWAY)
+
+    def record_file(form):
+        return RemunerationFormFile.objects.create(
+            form=form,
+            file_key=stored['key'],
+            file_name=file_name,
+            content_type=content_type,
+            size=stored['size'],
+            sha256=stored['sha256'],
+            amount=form.amount,
+        )
 
     now = timezone.now()
     amount_changed = False
 
     if open_form:
-        # 重新提交被退回的單：換連結、重置審核狀態，並把退回期間新累積的未申報
+        # 重新提交被退回的單：換檔案、重置審核狀態，並把退回期間新累積的未申報
         # 分潤一起併進這張單（同一張單、同一個 form_id，不是開新單）。
         with transaction.atomic():
             form = RemunerationForm.objects.select_for_update().get(pk=open_form.pk)
@@ -1159,16 +1199,16 @@ def submit_tax_form_link(request):
                 newly_undeclared.update(remuneration_form=form)
                 form.amount = previous_amount + additional
 
-            form.cloud_link_url = url
             form.status = 'pending_review'
             form.submitted_at = now
             form.reject_reason = None
             form.reviewed_at = None
             form.reviewed_by_admin_id = None
             form.save(update_fields=[
-                'amount', 'cloud_link_url', 'status', 'submitted_at',
+                'amount', 'status', 'submitted_at',
                 'reject_reason', 'reviewed_at', 'reviewed_by_admin_id',
             ])
+            file_record = record_file(form)
             amount_changed = form.amount != previous_amount
     else:
         with transaction.atomic():
@@ -1185,11 +1225,11 @@ def submit_tax_form_link(request):
             form = RemunerationForm.objects.create(
                 koc=koc,
                 amount=total,
-                cloud_link_url=url,
                 status='pending_review',
                 submitted_at=now,
             )
             undeclared_earnings.update(remuneration_form=form)
+            file_record = record_file(form)
 
     return Response({
         'success': True,
@@ -1198,8 +1238,35 @@ def submit_tax_form_link(request):
         'amount': form.amount,
         'amount_changed': amount_changed,
         'tax_form_status': form.status,
-        'tax_form_url': form.cloud_link_url,
+        'tax_form_file': serialize_tax_form_file(file_record),
     }, status=http_status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def koc_tax_form_file(request):
+    """
+    KOC 查看自己上傳過的勞報單檔案（只能看自己的）。
+    URL: /koc/mission/taxFormFile?User_id=&file_id=
+    """
+    user_id = request.query_params.get('User_id')
+    file_id = request.query_params.get('file_id')
+    if not user_id or not file_id:
+        return Response({'success': False, 'err': 'User_id、file_id 為必填'}, status=http_status.HTTP_400_BAD_REQUEST)
+
+    file_record = (
+        RemunerationFormFile.objects.select_related('form__koc')
+        .filter(file_id=file_id).first()
+    )
+    if not file_record:
+        return Response({'success': False, 'err': '找不到這個檔案'}, status=http_status.HTTP_404_NOT_FOUND)
+    if str(file_record.form.koc.user_id) != str(user_id):
+        return Response({'success': False, 'err': '無權查看這個檔案'}, status=http_status.HTTP_403_FORBIDDEN)
+
+    response = file_response(file_record)
+    if response is None:
+        return Response({'success': False, 'err': '檔案讀取失敗，請稍後再試'}, status=http_status.HTTP_502_BAD_GATEWAY)
+    return response
 
 
 @api_view(['GET'])
@@ -1219,7 +1286,7 @@ def get_remuneration_forms(request):
     except KOC.DoesNotExist:
         return Response({'success': False, 'err': '找不到對應的 KOC'}, status=http_status.HTTP_404_NOT_FOUND)
 
-    forms = RemunerationForm.objects.filter(koc=koc).order_by('-created_at')
+    forms = RemunerationForm.objects.filter(koc=koc).prefetch_related('files').order_by('-created_at')
 
     return Response({
         'success': True,
@@ -1230,7 +1297,11 @@ def get_remuneration_forms(request):
                 'form_id': form.form_id,
                 'amount': form.amount,
                 'status': form.status,
+                # 舊流程的雲端連結（新的單是空字串），新的單看 latest_file
                 'cloud_link_url': form.cloud_link_url,
+                'latest_file': (
+                    serialize_tax_form_file(form.files.all()[0]) if form.files.all() else None
+                ),
                 'submitted_at': form.submitted_at,
                 'reviewed_at': form.reviewed_at,
                 'reject_reason': form.reject_reason,

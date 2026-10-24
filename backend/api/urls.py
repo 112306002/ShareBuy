@@ -66,12 +66,14 @@ from .views.platform import (
     admin_resolve_return_dispute,
     admin_get_tax_forms,
     admin_review_tax_form,
+    admin_tax_form_file,
     admin_product_getlist,
     admin_product_create,
     admin_product_update,
     admin_product_update_status,
     admin_product_delete,
     admin_product_upload_image,
+    admin_product_upload_description_file,
     admin_bundle_getlist,
     admin_bundle_create,
     admin_campaign_getlist,
@@ -112,7 +114,7 @@ from .views.consumer import (
 )
 
 from .views import koc, vendor
-from .views.vendor import vendor_upload_image
+from .views.vendor import vendor_upload_image, vendor_upload_description_file
 from .views import shipping
 from .views import support
 from .views import order_chat
@@ -140,7 +142,8 @@ urlpatterns = [
     path('koc/mission/getDetail', views.mission_get_detail, name='koc-mission-get-detail'),
     path('koc/mission/getlist', views.get_mission_list, name='koc-mission-get-list'),
     path('koc/mission/getStageCounts', views.get_mission_stage_counts, name='koc-mission-get-stage-counts'),
-    path('koc/mission/submitTaxFormLink', views.submit_tax_form_link, name='koc-mission-submit-tax-form-link'),
+    path('koc/mission/submitTaxFormFile', views.submit_tax_form_file, name='koc-mission-submit-tax-form-file'),
+    path('koc/mission/taxFormFile', views.koc_tax_form_file, name='koc-mission-tax-form-file'),
     path('koc/mission/taxFormData', views.get_tax_form_data, name='koc-mission-tax-form-data'),
     path('koc/application/remove/<int:application_id>', views.remove_application, name='koc-application-remove'),
     path('koc/revenue/getTotal', views.get_revenue_total, name='koc-revenue-get-total'),
@@ -223,6 +226,7 @@ urlpatterns = [
     path('platform/audit/logs', get_audit_logs, name='platform-audit-logs'),
     path('platform/taxForms/getlist', admin_get_tax_forms, name='platform-tax-forms-get-list'),
     path('platform/taxForms/review', admin_review_tax_form, name='platform-tax-forms-review'),
+    path('platform/taxForms/file', admin_tax_form_file, name='platform-tax-forms-file'),
     # consumer - 商品
     path('consumer/products', get_products, name='get-products'),
     path('consumer/vendor/store', get_vendor_store, name='consumer-vendor-store'),
@@ -286,6 +290,7 @@ urlpatterns = [
     path( 'vendor/product/delete', vendor.vendor_product_delete, name="vendor-product-delete"), 
     path('vendor/product/getlist', vendor.vendor_product_getlist, name='vendor-product-getlist'),
     path('vendor/product/upload-image', vendor_upload_image, name='vendor-upload-image'),
+    path('vendor/product/upload-description-file', vendor_upload_description_file, name='vendor-upload-description-file'),
 
     # Vendor 任務 / Campaign API
     path('vendor/campaign/create', vendor.vendor_campaign_create, name='vendor-campaign-create'),
@@ -421,6 +426,7 @@ urlpatterns = [
     path('platform/product/updateStatus', admin_product_update_status, name='admin-product-update-status'),
     path('platform/product/delete', admin_product_delete, name='admin-product-delete'),
     path('platform/product/upload-image', admin_product_upload_image, name='admin-product-upload-image'),
+    path('platform/product/upload-description-file', admin_product_upload_description_file, name='admin-product-upload-description-file'),
     path('platform/bundle/getlist', admin_bundle_getlist, name='admin-bundle-getlist'),
     path('platform/bundle/create', admin_bundle_create, name='admin-bundle-create'),
     path('platform/campaign/getlist', admin_campaign_getlist, name='admin-campaign-getlist'),

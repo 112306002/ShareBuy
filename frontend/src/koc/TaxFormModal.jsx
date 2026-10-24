@@ -1,15 +1,19 @@
 import React, { useState } from 'react';
-import { AlertCircle, Download, Loader2, X } from 'lucide-react';
+import { AlertCircle, Download, FileText, Loader2, ShieldCheck, Upload, X } from 'lucide-react';
 import api from '../api/index';
 import { getErrorMessage } from '../errorMessage';
+import { formatFileSize } from '../privateFile';
 
-function isValidUrl(value) {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'http:' || url.protocol === 'https:';
-  } catch {
-    return false;
-  }
+// 跟後端 api/tax_form_files.py 的限制一致；後端會再檢查一次檔案內容
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png'];
+
+function validateFile(file) {
+  if (!file) return '請選擇簽署好的勞務報酬單檔案';
+  const ext = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
+  if (!ALLOWED_EXTENSIONS.includes(ext)) return '只接受 PDF、JPG、PNG 檔';
+  if (file.size > MAX_FILE_BYTES) return '檔案太大，請上傳 10 MB 以內的檔案';
+  return '';
 }
 
 // isResubmit：true 代表在修正一張被退回的單——重新提交時會把退回期間新累積的
@@ -17,19 +21,14 @@ function isValidUrl(value) {
 // 那部分金額（> 0 時代表金額跟退回當時不一樣了）；false 代表要開一張全新的單，
 // 金額是目前所有還沒申報過的分潤加總。
 export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAmount, userId, onClose, onSubmitted }) {
-  const [url, setUrl] = useState('');
+  const [file, setFile] = useState(null);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async () => {
-    const trimmed = url.trim();
-
-    if (!trimmed) {
-      setError('請貼上雲端分享連結');
-      return;
-    }
-    if (!isValidUrl(trimmed)) {
-      setError('連結格式不正確，請確認是完整的網址（需以 http:// 或 https:// 開頭）');
+    const message = validateFile(file);
+    if (message) {
+      setError(message);
       return;
     }
 
@@ -37,9 +36,12 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
       setSubmitting(true);
       setError('');
 
-      const res = await api.post('/koc/mission/submitTaxFormLink', {
-        User_id: userId,
-        url: trimmed,
+      const formData = new FormData();
+      formData.append('User_id', userId);
+      formData.append('file', file);
+      // api 預設 Content-Type 是 JSON，axios 會把 FormData 轉成 JSON，所以這裡要明確指定
+      const res = await api.post('/koc/mission/submitTaxFormFile', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
       });
 
       if (!res.data.success) {
@@ -68,14 +70,14 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
       >
         <div className="flex items-start justify-between mb-1 shrink-0">
           <h3 className="text-base md:text-lg font-bold text-ink pr-4">
-            {isResubmit ? '重新上傳勞報單連結' : '申報勞務報酬單'}
+            {isResubmit ? '重新上傳勞務報酬單' : '申報勞務報酬單'}
           </h3>
           <button onClick={onClose} className="text-muted hover:text-ink transition-colors -mt-1 -mr-1 p-1">
             <X size={20} className="w-5 h-5 md:w-[22px] md:h-[22px]" />
           </button>
         </div>
         <p className="text-[10px] md:text-xs font-bold text-muted mb-5 md:mb-6 shrink-0">
-          {isResubmit ? '修正連結後重新送審，會一併併入這段期間新累積的未申報分潤' : '本次申報將涵蓋目前所有還沒申報過的分潤'}
+          {isResubmit ? '上傳修正後的檔案重新送審，會一併併入這段期間新累積的未申報分潤' : '本次申報將涵蓋目前所有還沒申報過的分潤'}
         </p>
 
         <div className="overflow-y-auto pr-1 shrink">
@@ -89,7 +91,7 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
           {isResubmit && mergeAmount > 0 && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl md:rounded-2xl p-3.5 md:p-4 mb-4 md:mb-5 text-[11px] md:text-xs text-amber-800 leading-relaxed">
               將一併併入期間新增加的 <span className="font-bold">NT$ {mergeAmount.toLocaleString()}</span> 未申報分潤，
-              金額跟上次退回時不一樣，送出後請重新列印、簽署勞務報酬單。
+              金額跟上次退回時不一樣，請先用下方按鈕重新列印、簽署新金額的勞務報酬單再上傳。
             </div>
           )}
 
@@ -121,32 +123,56 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
             開啟勞務報酬單（可列印/存 PDF）
           </a>
 
-          {/* 連結輸入 */}
+          {/* 上傳簽好的檔案 */}
           <label className="block text-[11px] md:text-xs font-bold text-ink mb-1.5 md:mb-2">
-            請貼上您的雲端分享連結（Google Drive / Dropbox）
+            上傳簽署好的勞務報酬單（PDF、JPG、PNG，10 MB 以內）
           </label>
-          <input
-            type="url"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://drive.google.com/..."
-            className="w-full bg-mist border border-edge rounded-xl px-3.5 md:px-4 py-2.5 md:py-3 text-xs md:text-sm text-ink placeholder:text-muted/60 outline-none focus:ring-4 focus:ring-brand/10 focus:border-brand transition-all mb-2"
-          />
+          <label
+            className={`flex items-center gap-3 w-full border-2 border-dashed rounded-xl px-4 py-3.5 mb-2 cursor-pointer transition-colors ${
+              file ? 'border-brand/40 bg-brand-soft/40' : 'border-edge bg-mist hover:border-brand/40'
+            }`}
+          >
+            <input
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+              className="sr-only"
+              onChange={(e) => {
+                const picked = e.target.files?.[0] || null;
+                setFile(picked);
+                setError(picked ? validateFile(picked) : '');
+              }}
+            />
+            {file ? (
+              <>
+                <FileText size={20} className="text-brand shrink-0" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs md:text-sm font-bold text-ink">{file.name}</span>
+                  <span className="block text-[10px] text-muted">{formatFileSize(file.size)}・點此更換</span>
+                </span>
+              </>
+            ) : (
+              <>
+                <Upload size={20} className="text-muted shrink-0" />
+                <span className="text-xs md:text-sm font-bold text-muted">點此選擇檔案</span>
+              </>
+            )}
+          </label>
           {error && (
             <p className="text-[10px] md:text-xs font-bold text-brand mb-3">{error}</p>
           )}
 
-          {/* 警示提示 */}
+          {/* 提示 */}
+          <div className="bg-mist border border-edge rounded-xl md:rounded-2xl p-3.5 md:p-4 mb-3 text-[10px] md:text-xs text-muted leading-relaxed flex gap-2">
+            <ShieldCheck size={14} className="shrink-0 mt-0.5 md:w-4 md:h-4 text-brand" />
+            <span>檔案存放在平台的私有空間，只有你和平台財務人員看得到，不會公開在網路上。</span>
+          </div>
           <div className="bg-amber-50 border border-amber-200 rounded-xl md:rounded-2xl p-3.5 md:p-4 mb-5 md:mb-6 text-[10px] md:text-xs text-amber-800 leading-relaxed flex gap-2">
             <AlertCircle size={14} className="shrink-0 mt-0.5 md:w-4 md:h-4" />
             <div>
               <span className="font-bold text-[11px] md:text-xs">注意事項：</span>
               <ol className="list-decimal list-inside mt-1 md:mt-1.5 space-y-0.5 md:space-y-1 pl-1">
-                <li>請將簽署好的檔案（PDF 或清晰照片）上傳至您的雲端硬碟。</li>
-                <li>
-                  請務必將權限開啟為「<span className="font-bold">知道連結的人皆可檢視</span>」，
-                  否則財務無法審核將被退回。
-                </li>
+                <li>請先用上方按鈕開啟勞務報酬單，列印並親筆簽名。</li>
+                <li>拍照請確認文字、簽名與金額都清楚可辨識，金額要跟上方的申報金額一致，否則會被退回。</li>
               </ol>
             </div>
           </div>
