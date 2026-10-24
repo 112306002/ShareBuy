@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { ShieldCheck, Loader2, X, ChevronDown, ChevronUp, AlertCircle } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ShieldCheck, Loader2, X, ChevronsDown, AlertCircle } from 'lucide-react';
 import api from '../api/index';
 import { getErrorMessage } from '../errorMessage';
+
+// 捲到距離底部這麼近就算讀完，避免不同瀏覽器捲動的小數誤差讓使用者卡住
+const BOTTOM_TOLERANCE_PX = 8;
 
 /**
  * KOC 申請推廣任務前的條款確認視窗。
  *
  * 條款內容、版本、重點提醒、勾選項目都由後端提供（constants.MISSION_APPLY_TERMS），
- * 每次申請都要全部勾選；送出時把 terms_version 一起帶給 applyMission，
+ * 完整條款必須捲到最下方才能勾選，每次申請都要全部勾選；送出時把 terms_version 一起帶給 applyMission，
  * 後端核對是目前版本才建立申請並寫入同意紀錄（MissionApplyTermsConsent）。
  *
  * onSubmit(termsVersion) 由呼叫端實作真正的申請 API，成功 resolve、失敗 throw。
@@ -18,7 +21,8 @@ export default function MissionApplyTermsModal({ campaign, onClose, onSubmit }) 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [checked, setChecked] = useState([]);
-  const [showFull, setShowFull] = useState(false);
+  const [readToEnd, setReadToEnd] = useState(false);
+  const termsRef = useRef(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -30,6 +34,7 @@ export default function MissionApplyTermsModal({ campaign, onClose, onSubmit }) 
       const res = await api.get('/koc/application/applyTerms');
       setTerms(res.data);
       setChecked((res.data.acks || []).map(() => false));
+      setReadToEnd(false);
     } catch (err) {
       setLoadError(getErrorMessage(err, '無法讀取申請條款，請稍後再試'));
     } finally {
@@ -42,9 +47,21 @@ export default function MissionApplyTermsModal({ campaign, onClose, onSubmit }) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const allChecked = checked.length > 0 && checked.every(Boolean);
+  const checkScrolledToEnd = useCallback(() => {
+    const el = termsRef.current;
+    if (!el) return;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - BOTTOM_TOLERANCE_PX) setReadToEnd(true);
+  }, []);
+
+  // 螢幕很高、條款不需要捲動就看得完時，載入後直接算讀完
+  useEffect(() => {
+    if (terms && !loading) checkScrolledToEnd();
+  }, [terms, loading, checkScrolledToEnd]);
+
+  const allChecked = readToEnd && checked.length > 0 && checked.every(Boolean);
 
   const toggle = (index) => {
+    if (!readToEnd) return;
     setChecked(prev => prev.map((v, i) => (i === index ? !v : v)));
   };
 
@@ -58,7 +75,6 @@ export default function MissionApplyTermsModal({ campaign, onClose, onSubmit }) 
       const status = err?.response?.status;
       if (status === 409 || err?.response?.data?.need_terms) {
         setNotice('申請條款已更新，請重新閱讀並勾選後再送出。');
-        setShowFull(false);
         await loadTerms();
       } else {
         setError(getErrorMessage(err, '申請失敗，請稍後再試'));
@@ -139,28 +155,31 @@ export default function MissionApplyTermsModal({ campaign, onClose, onSubmit }) 
               </ul>
             </div>
 
-            {/* 完整條款（收合） */}
-            <button
-              type="button"
-              onClick={() => setShowFull(v => !v)}
-              className="w-full flex items-center justify-between text-xs xl:text-sm font-bold text-brand mb-2 hover:underline underline-offset-2"
+            {/* 完整條款：要捲到最下方才能勾選下面的確認項目 */}
+            <div className="text-xs xl:text-sm font-bold text-ink mb-2">完整條款《{terms.title}》</div>
+            <div
+              ref={termsRef}
+              onScroll={checkScrolledToEnd}
+              className="border border-edge rounded-xl p-4 mb-2 max-h-72 overflow-y-auto text-[12px] xl:text-[13px] text-ink leading-relaxed space-y-3"
             >
-              <span>{showFull ? '收合完整條款' : `查看完整條款《${terms.title}》`}</span>
-              {showFull ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-            </button>
-            {showFull && (
-              <div className="border border-edge rounded-xl p-4 mb-4 max-h-72 overflow-y-auto text-[12px] xl:text-[13px] text-ink leading-relaxed space-y-3">
-                <div className="font-bold text-center">{terms.title} {terms.terms_version}</div>
-                {(terms.preamble || []).map((p, i) => <p key={`p${i}`}>{p}</p>)}
-                {(terms.sections || []).map((section, i) => (
-                  <div key={i}>
-                    <div className="font-bold mb-1">{section.title}</div>
-                    <ol className="list-decimal pl-5 space-y-1">
-                      {section.items.map((item, j) => <li key={j}>{item}</li>)}
-                    </ol>
-                  </div>
-                ))}
-              </div>
+              <div className="font-bold text-center">{terms.title} {terms.terms_version}</div>
+              {(terms.preamble || []).map((p, i) => <p key={`p${i}`}>{p}</p>)}
+              {(terms.sections || []).map((section, i) => (
+                <div key={i}>
+                  <div className="font-bold mb-1">{section.title}</div>
+                  <ol className="list-decimal pl-5 space-y-1">
+                    {section.items.map((item, j) => <li key={j}>{item}</li>)}
+                  </ol>
+                </div>
+              ))}
+              <p className="pt-3 border-t border-edge text-[11px] text-muted text-center">— 條款結束 —</p>
+            </div>
+            {readToEnd ? (
+              <div className="mb-4" />
+            ) : (
+              <p className="flex items-center justify-center gap-1 text-[11px] xl:text-xs font-bold text-brand mb-4">
+                <ChevronsDown size={14} /> 請將條款捲動至最下方，閱讀完畢後才能勾選確認
+              </p>
             )}
 
             {/* 勾選確認 */}
@@ -168,11 +187,12 @@ export default function MissionApplyTermsModal({ campaign, onClose, onSubmit }) 
               {(terms.acks || []).map((text, index) => (
                 <label
                   key={index}
-                  className="flex items-start gap-2.5 bg-mist border border-edge rounded-xl p-3 cursor-pointer"
+                  className={`flex items-start gap-2.5 bg-mist border border-edge rounded-xl p-3 ${readToEnd ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
                 >
                   <input
                     type="checkbox"
                     checked={!!checked[index]}
+                    disabled={!readToEnd}
                     onChange={() => toggle(index)}
                     className="mt-0.5 w-4 h-4 accent-brand shrink-0"
                   />
@@ -201,7 +221,7 @@ export default function MissionApplyTermsModal({ campaign, onClose, onSubmit }) 
                 className="flex-[2] bg-brand text-white py-3 rounded-xl font-bold text-xs xl:text-sm hover:bg-brand-dark transition-all disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 {submitting && <Loader2 size={14} className="animate-spin" />}
-                {submitting ? '送出中...' : allChecked ? '確認並申請任務' : '尚未完成確認'}
+                {submitting ? '送出中...' : allChecked ? '確認並申請任務' : readToEnd ? '尚未完成確認' : '請先閱讀完整條款'}
               </button>
             </div>
             <p className="text-[10px] text-muted mt-3 text-center">
