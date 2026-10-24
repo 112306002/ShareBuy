@@ -269,8 +269,8 @@ export default function Header({
 
             {/* KOC 認證徽章：放右下角，不跟右上角的未讀數字撞位置 */}
             {userRole === 'koc' && (
-              <span className="pointer-events-none absolute -bottom-1.5 -right-1.5 flex items-center justify-center w-5 h-5 rounded-full bg-white">
-                <BadgeCheck size={18} strokeWidth={2.2} fill="var(--color-gold-bright)" className="text-white" />
+              <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 flex items-center justify-center w-4 h-4 rounded-full bg-white">
+                <BadgeCheck size={14} strokeWidth={2.4} fill="var(--color-gold-bright)" className="text-white" />
               </span>
             )}
 
