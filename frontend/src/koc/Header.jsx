@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShoppingCart, User, Heart, MessageCircle, Headset, Settings, LogOut, Bell, Package, Briefcase, Menu, X, TrendingUp, Sparkles, FileText, Lock } from 'lucide-react';
+import { ShoppingCart, User, Heart, MessageCircle, Headset, Settings, LogOut, Bell, Package, Briefcase, Menu, X, TrendingUp, Sparkles, FileText, Lock, BadgeCheck } from 'lucide-react';
 
 import LogoIcon from '../assets/logo.jpg';
 import HeaderPreview from './HeaderPreview';
@@ -263,8 +263,16 @@ export default function Header({
               userRole === 'koc' ? 'ring-2 ring-brand-light ring-offset-2 ring-offset-white' : ''
             }`}
             onClick={() => setProfileMenuOpen(!profileMenuOpen)}
+            title={userRole === 'koc' ? 'KOC 認證帳號' : undefined}
           >
             <User size={20} strokeWidth={2.5} className="text-white" />
+
+            {/* KOC 認證徽章：放右下角，不跟右上角的未讀數字撞位置 */}
+            {userRole === 'koc' && (
+              <span className="pointer-events-none absolute -bottom-1.5 -right-1.5 flex items-center justify-center w-5 h-5 rounded-full bg-white">
+                <BadgeCheck size={18} strokeWidth={2.2} fill="var(--color-gold-bright)" className="text-white" />
+              </span>
+            )}
 
             {supportUnreadCount > 0 && (
               <span className={`${ICON_BADGE} top-0 right-0`}>
