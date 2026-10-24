@@ -5,7 +5,7 @@ KOC / 廠商的核准、退回只有 super_admin / reviewer 能做；finance 帳
 from django.test import TestCase, RequestFactory
 
 from api.models import Admins, KOC, User, Vendor
-from api.views.platform import admin_vendor_audit, admin_vendor_review, koc_approve, koc_reject
+from api.views.platform import admin_vendor_review, koc_approve, koc_reject
 
 
 class AdminReviewRoleTest(TestCase):
@@ -32,8 +32,6 @@ class AdminReviewRoleTest(TestCase):
             (koc_approve, {'koc_id': self.koc.koc_id, 'admin_id': self.finance.admin_id}, 'post'),
             (koc_reject, {'koc_id': self.koc.koc_id, 'admin_id': self.finance.admin_id,
                           'reject_reason': '資料不完整'}, 'post'),
-            (admin_vendor_audit, {'Admin_id': self.finance.admin_id, 'Vendor_id': self.vendor.vendor_id,
-                                  'Action_type': 'approve_vendor'}, 'post'),
             (admin_vendor_review, {'Admin_id': self.finance.admin_id, 'Vendor_id': self.vendor.vendor_id,
                                    'Status': 'approved'}, 'patch'),
         ]

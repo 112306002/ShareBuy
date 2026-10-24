@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Check, X, Mail, Instagram, Clock } from 'lucide-react';
+import { ArrowLeft, Check, X, Mail, Clock } from 'lucide-react';
 import { getKOCPendingList, approveKOC, rejectKOC } from '../api/platform';
 import { formatApiError } from '../errorMessage';
 import { useToast } from '../vendor/components/ui/Toast';
 import { useConfirm } from '../vendor/components/ui/ConfirmDialog';
+import KocSocialLinks from './KocSocialLinks';
 
 const ROLE_LABELS = { 0: '廠商', 1: 'KOC', 2: '消費者' };
 
@@ -309,28 +310,8 @@ export default function AdminKOCPending({ embedded = false, onCountChange } = {}
                 <div className="bg-mist rounded-xl p-3.5 mb-4 flex flex-col gap-3 border border-edge/50">
                   <div className="flex flex-col gap-1.5">
                     <span className="text-[10px] font-bold text-muted">社群帳號</span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {koc.ig_account && (
-                        <a href={koc.ig_url || '#'} target={koc.ig_url ? "_blank" : "_self"} rel="noopener noreferrer" 
-                           className={`text-[11px] font-bold px-2 py-1 rounded-md flex items-center gap-1 w-fit ${koc.ig_url ? 'text-brand bg-white border border-edge hover:underline shadow-sm' : 'text-muted bg-edge/30'}`}>
-                          <Instagram size={12} /> {koc.ig_account}
-                        </a>
-                      )}
-                      {koc.fb_account && (
-                        <a href={koc.fb_url || '#'} target={koc.fb_url ? "_blank" : "_self"} rel="noopener noreferrer" 
-                           className={`text-[11px] font-bold px-2 py-1 rounded-md flex items-center gap-1 w-fit ${koc.fb_url ? 'text-brand bg-white border border-edge hover:underline shadow-sm' : 'text-muted bg-edge/30'}`}>
-                          FB: {koc.fb_account}
-                        </a>
-                      )}
-                      {koc.threads_account && (
-                        <a href={koc.threads_url || '#'} target={koc.threads_url ? "_blank" : "_self"} rel="noopener noreferrer" 
-                           className={`text-[11px] font-bold px-2 py-1 rounded-md flex items-center gap-1 w-fit ${koc.threads_url ? 'text-brand bg-white border border-edge hover:underline shadow-sm' : 'text-muted bg-edge/30'}`}>
-                          Threads: {koc.threads_account}
-                        </a>
-                      )}
-                      {!koc.ig_account && !koc.fb_account && !koc.threads_account && (
-                        <span className="text-[11px] font-medium text-muted">未提供社群帳號</span>
-                      )}
+                    <div>
+                      <KocSocialLinks koc={koc} emptyText="未提供社群帳號" />
                     </div>
                   </div>
                   <div className="flex items-center justify-between border-t border-edge pt-2 mt-1">
@@ -424,28 +405,8 @@ export default function AdminKOCPending({ embedded = false, onCountChange } = {}
                       </div>
                     </td>
                     <td className="px-6 py-4">
-                      <div className="flex flex-wrap gap-1.5 max-w-[300px]">
-                        {koc.ig_account && (
-                          <a href={koc.ig_url || '#'} target={koc.ig_url ? "_blank" : "_self"} rel="noopener noreferrer" 
-                             className={`inline-block whitespace-nowrap text-xs font-bold px-2 py-1 rounded-md flex items-center gap-1 w-fit ${koc.ig_url ? 'text-brand bg-white border border-edge hover:underline shadow-sm' : 'text-muted bg-edge/30'}`}>
-                            <Instagram size={11} /> {koc.ig_account}
-                          </a>
-                        )}
-                        {koc.fb_account && (
-                          <a href={koc.fb_url || '#'} target={koc.fb_url ? "_blank" : "_self"} rel="noopener noreferrer" 
-                             className={`inline-block whitespace-nowrap text-xs font-bold px-2 py-1 rounded-md flex items-center gap-1 w-fit ${koc.fb_url ? 'text-brand bg-white border border-edge hover:underline shadow-sm' : 'text-muted bg-edge/30'}`}>
-                            FB: {koc.fb_account}
-                          </a>
-                        )}
-                        {koc.threads_account && (
-                          <a href={koc.threads_url || '#'} target={koc.threads_url ? "_blank" : "_self"} rel="noopener noreferrer" 
-                             className={`inline-block whitespace-nowrap text-xs font-bold px-2 py-1 rounded-md flex items-center gap-1 w-fit ${koc.threads_url ? 'text-brand bg-white border border-edge hover:underline shadow-sm' : 'text-muted bg-edge/30'}`}>
-                            Threads: {koc.threads_account}
-                          </a>
-                        )}
-                        {!koc.ig_account && !koc.fb_account && !koc.threads_account && (
-                          <span className="text-xs font-medium text-muted">未提供社群帳號</span>
-                        )}
+                      <div>
+                        <KocSocialLinks koc={koc} emptyText="未提供社群帳號" />
                       </div>
                     </td>
                     <td className="px-6 py-4 text-xs font-bold text-muted">

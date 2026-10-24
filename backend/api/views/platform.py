@@ -2541,6 +2541,26 @@ def _serialize_platform_return(r):
     }
 
 
+def _filter_orders_by_keyword(queryset, q, prefix=''):
+    """
+    平台後台搜尋：比對訂單編號、消費者姓名／Email／手機、收件人姓名／手機。
+    訂單管理、退貨處理、發票開立失敗共用；prefix 是從 queryset 走到 Order 的路徑（例如退貨是 'order__'）。
+    """
+    from django.db.models import CharField, Q
+    from django.db.models.functions import Cast
+
+    q = (q or '').strip()
+    if not q:
+        return queryset, None
+    condition = (
+        Q(search_order_id_text__icontains=q.replace('-', '')) | Q(search_order_id_text__icontains=q)
+        | Q(**{f'{prefix}user__name__icontains': q}) | Q(**{f'{prefix}user__display_name__icontains': q})
+        | Q(**{f'{prefix}user__email__icontains': q}) | Q(**{f'{prefix}user__phone__icontains': q})
+        | Q(**{f'{prefix}address__recipient_name__icontains': q}) | Q(**{f'{prefix}address__phone__icontains': q})
+    )
+    return queryset.annotate(search_order_id_text=Cast(f'{prefix}order_id', CharField())), condition
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 @admin_role_required(SUPPORT_ADMIN_ROLES)
@@ -2564,6 +2584,21 @@ def admin_list_returns(request):
     condition = request.query_params.get('condition')
     if condition:
         returns = returns.filter(received_condition=condition)
+    # 關鍵字：跟訂單管理同一套比對，再加上退貨單號、商品名稱、逆物流單號
+    returns, keyword_condition = _filter_orders_by_keyword(returns, request.query_params.get('q'), prefix='order__')
+    if keyword_condition is not None:
+        from django.db.models import CharField, Q
+        from django.db.models.functions import Cast
+
+        q = request.query_params.get('q').strip()
+        returns = returns.annotate(search_return_id_text=Cast('return_id', CharField())).filter(
+            keyword_condition
+            | Q(search_return_id_text__icontains=q)
+            | Q(order_item__product__product_name__icontains=q)
+            | Q(ecpay_return_order_no__icontains=q)
+            | Q(ecpay_return_trade_no__icontains=q)
+            | Q(return_logistics_id__icontains=q)
+        ).distinct()
     return Response({
         'success': True,
         'err': '',
@@ -2796,23 +2831,15 @@ def admin_list_orders(request):
     q（訂單編號、消費者姓名／Email／手機、收件人姓名／手機）、page、page_size（最多 50）。
     回傳每個分頁的筆數，讓前端顯示在分頁標籤上。
     """
-    from django.db.models import CharField, Q
-    from django.db.models.functions import Cast
 
     filters = _order_tab_filters()
     tab = request.query_params.get('tab') or 'all'
     if tab not in filters:
         return Response({'success': False, 'err': '不支援的訂單分類'}, status=status.HTTP_400_BAD_REQUEST)
 
-    base = Order.objects.all()
-    q = (request.query_params.get('q') or '').strip()
-    if q:
-        base = base.annotate(order_id_text=Cast('order_id', CharField())).filter(
-            Q(order_id_text__icontains=q.replace('-', '')) | Q(order_id_text__icontains=q)
-            | Q(user__name__icontains=q) | Q(user__display_name__icontains=q)
-            | Q(user__email__icontains=q) | Q(user__phone__icontains=q)
-            | Q(address__recipient_name__icontains=q) | Q(address__phone__icontains=q)
-        )
+    base, keyword_condition = _filter_orders_by_keyword(Order.objects.all(), request.query_params.get('q'))
+    if keyword_condition is not None:
+        base = base.filter(keyword_condition)
 
     counts = {key: base.filter(condition).distinct().count() for key, condition in filters.items()}
 
@@ -2852,8 +2879,13 @@ def admin_list_orders(request):
 @permission_classes([AllowAny])
 @admin_role_required(SUPPORT_ADMIN_ROLES | FINANCE_ADMIN_ROLES)
 def admin_list_failed_invoices(request):
-    """付款成功但銷售發票沒開成功的訂單，客服／財務可以重開。"""
-    orders = Order.objects.filter(invoice_status='failed').select_related('user').order_by('-created_at')[:100]
+    """付款成功但銷售發票沒開成功的訂單，客服／財務可以重開。可用 q 搜尋（同訂單管理）。"""
+    orders, keyword_condition = _filter_orders_by_keyword(
+        Order.objects.filter(invoice_status='failed'), request.query_params.get('q')
+    )
+    if keyword_condition is not None:
+        orders = orders.filter(keyword_condition)
+    orders = orders.select_related('user').order_by('-created_at')[:100]
     return Response({
         'success': True,
         'err': '',
@@ -3726,80 +3758,6 @@ def admin_vendor_detail(request):
 
 
 # ==============================================================================
-# Platform Admin - 記錄廠商審核操作
-# POST /platform_admin/vendor/audit
-# ==============================================================================
-
-@api_view(['POST'])
-@permission_classes([AllowAny])
-def admin_vendor_audit(request):
-    admin_id = request.data.get('Admin_id')
-    vendor_id = request.data.get('Vendor_id')
-    action_type = request.data.get('Action_type')
-    action_reason = request.data.get('Action_reason')
-
-    if not admin_id:
-        return Response({
-            "success": False,
-            "err": "Admin_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    if not vendor_id:
-        return Response({
-            "success": False,
-            "err": "Vendor_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    if not action_type:
-        return Response({
-            "success": False,
-            "err": "Action_type is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    try:
-        admin_obj = Admins.objects.get(admin_id=admin_id)
-    except Admins.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "Admin not found"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    role_err = reject_unless_review_admin(admin_obj)
-    if role_err:
-        return role_err
-
-    try:
-        vendor = Vendor.objects.get(vendor_id=vendor_id)
-    except Vendor.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "Vendor not found"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    audit_log = AdminAuditLogs.objects.create(
-        admin_id=admin_obj,
-        action_type=action_type,
-        vendor_id=str(vendor.vendor_id),
-        action_reason=action_reason
-    )
-
-    return Response({
-        "success": True,
-        "log": {
-            "Log_id": audit_log.log_id,
-            "Admin_id": audit_log.admin_id.admin_id,
-            "Action_type": audit_log.action_type,
-            "Submission_id": audit_log.submission_id,
-            "Tasks_id": audit_log.tasks_id,
-            "Influencer_id": audit_log.koc_id,
-            "Vendor_id": audit_log.vendor_id,
-            "Action_reason": audit_log.action_reason,
-            "Created_at": audit_log.created_at,
-        }
-    }, status=status.HTTP_201_CREATED)
-
-
-# ==============================================================================
 # Platform Admin - 審核廠商申請
 # PATCH /platform_admin/vendor/review
 # ==============================================================================
@@ -4588,9 +4546,11 @@ def koc_get_list(request):
             "koc_id": koc.koc_id,
             "name": koc.user.name,
             "ig_account": koc.ig_account,
+            "ig_url": koc.ig_url,
             "fb_account": koc.fb_account,
             "fb_url": koc.fb_url,
             "threads_account": koc.threads_account,
+            "threads_url": koc.threads_url,
             "status": 1 if koc.is_suspended else 0,  # 0:已啟用, 1:已停權
         })
 
@@ -5343,28 +5303,23 @@ def get_transactions(request):
 
 
 # 操作紀錄 action_type 的中文名稱（平台總覽「最新系統動態」顯示用）
+# 目前還會寫入的操作類型（篩選選單只列這些）。新增操作類型時，前端 admin/auditActionLabels.js 要一起加。
 AUDIT_ACTION_LABELS = {
     'approve_koc': '核准 KOC 申請',
     'reject_koc': '退回 KOC 申請',
     'approve_vendor': '核准廠商入駐',
     'reject_vendor': '退回廠商申請',
     'review_vendor': '更新廠商確認狀態',
-    'generate_vendor_monthly_settlement': '產生廠商貨款月結單',
-    'confirm_vendor_settlement_paid': '確認廠商貨款已撥付',
-    'confirm_vendor_settlement_failed': '廠商貨款撥付失敗',
     'generate_vendor_monthly_payout_batch': '產生廠商月撥款批次',
     'confirm_vendor_monthly_payout': '確認廠商月撥款',
     'vendor_monthly_payout_failed': '廠商月撥款失敗',
     'generate_koc_payouts': '產生 KOC 撥款',
     'confirm_koc_payout_completed': '確認 KOC 撥款完成',
     'confirm_koc_payout_failed': 'KOC 撥款失敗',
-    'settle_campaign_earnings': '結算活動分潤',
     'resolve_return_dispute_approve': '退貨爭議：同意退款',
     'resolve_return_dispute_reject': '退貨爭議：維持拒絕',
-    'notify_vendor_review_overdue': '提醒廠商確認逾期',
     'create_admin': '新增管理員帳號',
     'update_product_cost': '設定商品成本價',
-    'return_confirm_received': '平台確認收到退貨',
     'return_refund': '確認退貨退款',
     'return_manual_refunded': '人工退款完成',
     'return_reject': '退貨不予退款',
@@ -5374,23 +5329,73 @@ AUDIT_ACTION_LABELS = {
     'admin_revert_mission_stage': '退回 KOC 任務階段',
 }
 
+# 舊功能留下的紀錄：程式已經不會再寫入，只用來把舊紀錄顯示成中文，不列在篩選選單裡
+LEGACY_AUDIT_ACTION_LABELS = {
+    'generate_vendor_monthly_settlement': '產生廠商貨款月結單（舊）',
+    'confirm_vendor_settlement_paid': '確認廠商貨款已撥付（舊）',
+    'confirm_vendor_settlement_failed': '廠商貨款撥付失敗（舊）',
+    'reject_vendor_settlement_payment': '退回廠商貨款撥付（舊）',
+    'confirm_vendor_remittance_issued': '確認廠商匯款已開立（舊）',
+    'confirm_vendor_payout_completed': '確認廠商撥款完成（舊）',
+    'run_monthly_vendor_payouts': '執行廠商月撥款（舊）',
+    'settle_vendor_earnings': '結算廠商收入（舊）',
+    'settle_campaign_earnings': '結算活動分潤（舊）',
+    'notify_vendor_review_overdue': '提醒廠商確認逾期（舊）',
+    'return_confirm_received': '平台確認收到退貨（舊）',
+}
+
+# tasks_id 欄位依操作類型存不同東西（撥款批次、商品、任務、退貨單…），顯示時要用對應的名稱
+AUDIT_TASK_REF_LABELS = {
+    'generate_vendor_monthly_payout_batch': '撥款批次',
+    'confirm_vendor_monthly_payout': '撥款批次',
+    'vendor_monthly_payout_failed': '撥款批次',
+    'confirm_koc_payout_completed': 'KOC 撥款單',
+    'confirm_koc_payout_failed': 'KOC 撥款單',
+    'update_product_cost': '商品',
+    'admin_close_mission': 'KOC 任務',
+    'admin_revert_mission_stage': 'KOC 任務',
+    'approve_coupon_disable': 'KOC 任務',
+    'reject_coupon_disable': 'KOC 任務',
+    'return_refund': '退貨單',
+    'return_manual_refunded': '退貨單',
+    'return_reject': '退貨單',
+}
+
+
+def audit_action_label(action_type):
+    return AUDIT_ACTION_LABELS.get(action_type) or LEGACY_AUDIT_ACTION_LABELS.get(action_type) or action_type
+
 
 # ── 查看管理員操作紀錄 ──
-# 選填 limit：只取最新 N 筆（平台總覽用）
+# 超級管理員看得到所有管理員的紀錄，可再用 Operator_id（某位管理員）、Operator_role（某種角色）篩選；
+# 其他角色只看得到自己的操作。Admin_id 是登入者本人（權限檢查用），不是篩選條件。
+# 選填 Action_type、Vendor_id、Influencer_id；limit：只取最新 N 筆（平台總覽用）
 @api_view(['GET'])
 @permission_classes([AllowAny])
 @admin_role_required(ALL_ADMIN_ROLES)
 def get_audit_logs(request):
-    admin_id = request.query_params.get('Admin_id', None)
+    viewer, _err = require_admin_role(request, ALL_ADMIN_ROLES, source='query')
     action_type = request.query_params.get('Action_type', None)
     vendor_id = request.query_params.get('Vendor_id', None)
     influencer_id = request.query_params.get('Influencer_id', None)
     limit = request.query_params.get('limit', None)
 
-    logs = AdminAuditLogs.objects.select_related('admin_id').order_by('-created_at')
+    logs = AdminAuditLogs.objects.select_related('admin_id', 'vendor', 'koc__user').order_by('-created_at')
 
-    if admin_id:
-        logs = logs.filter(admin_id=admin_id)
+    if normalize_admin_role(viewer.role) == 'super_admin':
+        operator_id = request.query_params.get('Operator_id')
+        if operator_id:
+            logs = logs.filter(admin_id=operator_id)
+        operator_role = normalize_admin_role(request.query_params.get('Operator_role'))
+        if operator_role:
+            # 舊資料的 role 可能存成 "Super Admin"，所以先撈出該角色的管理員再篩
+            logs = logs.filter(admin_id__in=[
+                a.admin_id for a in Admins.objects.only('admin_id', 'role')
+                if normalize_admin_role(a.role) == operator_role
+            ])
+    else:
+        logs = logs.filter(admin_id=viewer.admin_id)
+
     if action_type:
         logs = logs.filter(action_type=action_type)
     if vendor_id:
@@ -5402,16 +5407,34 @@ def get_audit_logs(request):
 
     result = []
     for log in logs:
+        operator_role = normalize_admin_role(log.admin_id.role)
+        targets = []
+        if log.vendor_id:
+            targets.append({'label': '廠商', 'value': log.vendor.company_name if log.vendor else log.vendor_id})
+        if log.koc_id:
+            koc_user = log.koc.user if log.koc else None
+            targets.append({
+                'label': 'KOC',
+                'value': ((koc_user.display_name or koc_user.name) if koc_user else '') or log.koc_id,
+            })
+        if log.tasks_id:
+            targets.append({'label': AUDIT_TASK_REF_LABELS.get(log.action_type, '編號'), 'value': log.tasks_id})
+        if log.submission_id:
+            targets.append({'label': '投稿', 'value': log.submission_id})
         result.append({
             'Log_id': log.log_id,
             'Admin_id': log.admin_id.admin_id,
             'Admin_name': log.admin_id.name,
+            'Admin_role': operator_role,
+            'Admin_role_label': ADMIN_ROLE_LABELS.get(operator_role, log.admin_id.role or ''),
             'Action_type': log.action_type,
-            'Action_label': AUDIT_ACTION_LABELS.get(log.action_type, log.action_type),
+            'Action_label': audit_action_label(log.action_type),
+            'Is_legacy_action': log.action_type not in AUDIT_ACTION_LABELS,
             'Submission_id': log.submission_id,
             'Tasks_id': log.tasks_id,
             'Influencer_id': log.koc_id,
             'Vendor_id': log.vendor_id,
+            'Targets': targets,
             'Action_reason': log.action_reason,
             'created_at': log.created_at,
         })
