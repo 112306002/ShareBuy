@@ -311,6 +311,34 @@ def get_vendor_store(request):
 ## 商品詳細資料
 @api_view(['GET'])
 @permission_classes([AllowAny])
+def get_product_description_file(request):
+    """
+    轉送商品簡介附件（主要是 PDF）給前端 pdf.js 繪製成頁面：pdf.js 要用程式抓檔，
+    直接抓 R2 公開網址會被瀏覽器的跨網域限制擋下，改由後端讀回來。只接受我們上傳的附件網址。
+    URL: /consumer/product/descriptionFile?url=
+    """
+    import logging
+
+    from django.http import HttpResponse
+    from api.product_description_files import DescriptionFileError, read_description_file
+
+    try:
+        data, content_type = read_description_file(request.query_params.get('url'))
+    except DescriptionFileError as error:
+        return Response({'success': False, 'err': str(error)}, status=status.HTTP_404_NOT_FOUND)
+    except Exception:
+        logging.getLogger(__name__).exception('讀取商品簡介附件失敗')
+        return Response({'success': False, 'err': '檔案讀取失敗，請稍後再試'}, status=status.HTTP_502_BAD_GATEWAY)
+
+    response = HttpResponse(data, content_type=content_type)
+    # 附件內容不會變（每次上傳都是新的檔名），可以放心快取
+    response['Cache-Control'] = 'public, max-age=86400'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
 def get_product_detail(request):
     product_id = request.query_params.get('Product_id', None)
 

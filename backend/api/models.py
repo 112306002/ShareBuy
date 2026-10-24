@@ -729,7 +729,7 @@ class Product(models.Model):
     # 商品頁輪播的所有照片網址（最多 MAX_PRODUCT_IMAGES 張，第一張是封面）
     image_urls = models.JSONField(default=list, blank=True, db_column='image_urls')
     # 商品簡介的附件（廠商提供的商品說明圖、型錄 PDF），跟文字簡介 description 一起顯示在
-    # 商城商品頁與 KOC 任務頁：[{url, name, kind: image|pdf, size}]，見 api/product_description_files.py
+    # 商城商品頁：[{url, name, kind: image|pdf, size}]，見 api/product_description_files.py
     description_files = models.JSONField(default=list, blank=True, db_column='description_files')
     status = models.CharField(max_length=50)
     # 商品選項的名稱（例如「顏色」）；有選項時每個選項各自記庫存（ProductOption），

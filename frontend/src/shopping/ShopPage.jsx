@@ -552,9 +552,6 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                     {products[0].Vendor_name && (
                       <p className="font-mono text-[10px] md:text-[11px] tracking-[0.18em] uppercase text-muted">{products[0].Vendor_name}</p>
                     )}
-                    {products[0].description && (
-                      <p className="mt-1.5 text-sm leading-relaxed text-ink/80 line-clamp-2">{products[0].description}</p>
-                    )}
                     <div className="mt-3 flex items-baseline gap-2.5">
                       <span className="font-display text-2xl md:text-[28px] font-bold text-brand-dark">{formatNTD(products[0].discounted_price || products[0].price)}</span>
                       {products[0].discounted_price && Number(products[0].discounted_price) < Number(products[0].price) && (

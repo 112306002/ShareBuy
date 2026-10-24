@@ -3,7 +3,7 @@
 
 1. 上傳只收 JPG / PNG / WEBP / PDF，並檢查檔頭；成功回傳 {url, name, kind, size}
 2. 活動精靈送出時寫回活動綁定的商品；只接受我們自己 R2 公開網址底下的檔案
-3. 商城商品頁、KOC 任務頁都看得到文字簡介與附件
+3. 商城商品頁看得到文字簡介與附件（KOC 任務頁不顯示商品簡介）
 """
 from datetime import date, timedelta
 from unittest.mock import patch
@@ -73,7 +73,7 @@ class ProductDescriptionFilesTest(TestCase):
         self.assertEqual(res.status_code, 400)
         self.assertFalse(Campaigns.objects.exists())
 
-    def test_store_page_and_koc_task_show_brief(self):
+    def test_store_page_shows_brief_but_koc_task_does_not(self):
         files = [{'url': PDF_URL, 'name': '型錄.pdf', 'kind': 'pdf', 'size': 2048}]
         self.product.description_files = files
         self.product.save(update_fields=['description_files'])
@@ -92,7 +92,24 @@ class ProductDescriptionFilesTest(TestCase):
 
         res = AuthClient(user=user).get('/api/koc/mission/getDetail', {'KOCMission_id': mission.kocmission_id})
         self.assertEqual(res.status_code, 200, res.content)
-        self.assertEqual(res.json()['product_briefs'], [{
-            'product_id': self.product.product_id, 'product_name': '防曬乳',
-            'description': 'SPF50+', 'description_files': files,
-        }])
+        self.assertNotIn('product_briefs', res.json())
+
+    def test_description_file_proxy_only_serves_our_files(self):
+        from api.views.consumer import get_product_description_file
+
+        good = 'https://files.sharebuy.test/product-descriptions/' + 'a' * 32 + '.pdf'
+        with patch('api.product_description_files.download_public_bytes',
+                   return_value=(b'%PDF-1.7 catalog', 'application/pdf')) as download:
+            res = get_product_description_file(self.factory.get('/', {'url': good}))
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.content, b'%PDF-1.7 catalog')
+            self.assertEqual(res['Content-Type'], 'application/pdf')
+            download.assert_called_once_with('product-descriptions/' + 'a' * 32 + '.pdf')
+
+            # 外部網址、別的資料夾（例如勞報單、簽名圖）、亂組的 key 都不轉送
+            for url in ['https://evil.test/x.pdf',
+                        'https://files.sharebuy.test/remuneration-forms/K1/abc.pdf',
+                        'https://files.sharebuy.test/product-descriptions/../payout-signatures/x.png',
+                        '']:
+                self.assertEqual(get_product_description_file(self.factory.get('/', {'url': url})).status_code, 404, url)
+            self.assertEqual(download.call_count, 1)

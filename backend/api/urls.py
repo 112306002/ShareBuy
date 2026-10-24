@@ -86,6 +86,7 @@ from .views.consumer import (
     get_products,
     get_vendor_store,
     get_product_detail,
+    get_product_description_file,
     get_product_categories,
     create_cart,
     add_cart_item,
@@ -232,6 +233,7 @@ urlpatterns = [
     path('consumer/vendor/store', get_vendor_store, name='consumer-vendor-store'),
     path('consumer/product/categories', get_product_categories, name='get-product-categories'),
     path('consumer/product/detail', get_product_detail, name='get-product-detail'),
+    path('consumer/product/descriptionFile', get_product_description_file, name='get-product-description-file'),
     # consumer - 購物車
     path('consumer/cart/create', create_cart, name='create-cart'),
     path('consumer/cart/item/add', add_cart_item, name='add-cart-item'),
