@@ -22,7 +22,8 @@ from .koc import (
     koc_link_redirect,
     save_draft,
     koc_apply,
-    submit_tax_form_link,
+    submit_tax_form_file,
+    koc_tax_form_file,
     get_tax_form_data,
 )
 # 有新寫的 function 就要補進來

@@ -1,9 +1,71 @@
 import React, { useEffect, useState } from 'react';
-import { ExternalLink, CheckCircle2, XCircle, Loader2, FileText, Calendar, DollarSign, Search } from 'lucide-react';
+import { ExternalLink, CheckCircle2, XCircle, Loader2, FileText, Calendar, DollarSign, Search, Paperclip } from 'lucide-react';
 import { getAdminTaxForms, reviewAdminTaxForm } from '../api/platform';
 import { getErrorMessage } from '../errorMessage';
+import { openPrivateFile, formatFileSize } from '../privateFile';
 import { useToast } from '../vendor/components/ui/Toast';
 import { useConfirm } from '../vendor/components/ui/ConfirmDialog';
+
+const FILE_REVIEW_LABELS = { pending_review: '待審核', approved: '已通過', rejected: '已退回' };
+
+// KOC 上傳的勞報單檔案：最上面是這次送審的檔案，退回前的舊版本收在「歷次提交」裡；
+// 舊流程的單沒有檔案，只有 KOC 當時貼的雲端連結
+function TaxFormFiles({ form, onError }) {
+  const files = form.files || [];
+  const open = (file) =>
+    openPrivateFile('/platform/taxForms/file', { file_id: file.file_id })
+      .catch((err) => onError(getErrorMessage(err, '檔案開啟失敗，請稍後再試')));
+
+  if (files.length === 0) {
+    return form.cloud_link_url ? (
+      <a
+        href={form.cloud_link_url}
+        target="_blank"
+        rel="noreferrer"
+        title="舊流程：KOC 自己雲端硬碟的連結"
+        className="inline-flex items-center gap-1 text-[11px] font-bold text-muted hover:text-brand bg-white border border-edge px-2 py-1 rounded-md shadow-sm"
+      >
+        舊雲端連結 <ExternalLink size={10} />
+      </a>
+    ) : (
+      <span className="text-[11px] text-muted">—</span>
+    );
+  }
+
+  const [latest, ...earlier] = files;
+  return (
+    <div className="space-y-1.5">
+      <button
+        type="button"
+        onClick={() => open(latest)}
+        title={latest.file_name}
+        className="inline-flex max-w-[180px] items-center gap-1 text-[11px] font-bold text-brand hover:underline bg-white border border-edge px-2 py-1 rounded-md shadow-sm hover:border-brand/30"
+      >
+        <Paperclip size={11} className="shrink-0" />
+        <span className="truncate">開啟檔案</span>
+        <span className="text-muted font-medium shrink-0">{formatFileSize(latest.size)}</span>
+      </button>
+      {earlier.length > 0 && (
+        <details className="text-[10px] text-muted">
+          <summary className="cursor-pointer font-bold hover:text-ink">歷次提交（{earlier.length}）</summary>
+          <ul className="mt-1.5 space-y-1.5">
+            {earlier.map((file) => (
+              <li key={file.file_id} className="rounded-md bg-mist border border-edge px-2 py-1.5">
+                <button type="button" onClick={() => open(file)} className="font-bold text-brand hover:underline">
+                  {formatDateTime(file.submitted_at)}・NT$ {(file.amount || 0).toLocaleString()}
+                </button>
+                <div>
+                  {FILE_REVIEW_LABELS[file.review_status] || file.review_status}
+                  {file.reject_reason ? `：${file.reject_reason}` : ''}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
 
 const STATUS_TABS = [
   { value: '', label: '全部' },
@@ -19,7 +81,7 @@ const STATUS_BADGE = {
 };
 
 const QUICK_REJECT_REASONS = [
-  '無法開啟連結（權限未開）',
+  '檔案模糊或不完整，無法辨識',
   '未親筆簽名',
   '個人資料/金額不符',
 ];
@@ -236,11 +298,9 @@ export default function AdminTaxForms() {
                   <span className="text-[10px] font-bold text-muted flex items-center gap-1"><Calendar size={12}/> 提交時間</span>
                   <span className="text-[10px] font-bold text-ink">{formatDateTime(form.submitted_at)}</span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-muted">雲端連結</span>
-                  <a href={form.cloud_link_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] font-bold text-brand hover:underline bg-white border border-edge px-2 py-1 rounded-md shadow-sm">
-                    開啟檔案 <ExternalLink size={10} />
-                  </a>
+                <div className="flex items-start justify-between gap-3">
+                  <span className="text-[10px] font-bold text-muted pt-1">勞報單檔案</span>
+                  <TaxFormFiles form={form} onError={toast.error} />
                 </div>
               </div>
 
@@ -276,7 +336,7 @@ export default function AdminTaxForms() {
                 <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">金額</th>
                 <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">提交時間</th>
                 <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">狀態</th>
-                <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">雲端連結</th>
+                <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">勞報單檔案</th>
                 <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider text-center">操作</th>
               </tr>
             </thead>
@@ -335,14 +395,7 @@ export default function AdminTaxForms() {
                     )}
                   </td>
                   <td className="px-6 py-4">
-                    <a
-                      href={form.cloud_link_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-brand hover:underline bg-white border border-edge px-2 py-1 rounded-md shadow-sm transition-all hover:border-brand/30"
-                    >
-                      開啟連結 <ExternalLink size={12} />
-                    </a>
+                    <TaxFormFiles form={form} onError={toast.error} />
                   </td>
                   <td className="px-6 py-4">
                     {form.status === 'pending_review' ? (

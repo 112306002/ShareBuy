@@ -5,9 +5,11 @@
 一併併入同一張單。
 """
 import json
+from unittest.mock import patch
 from decimal import Decimal
 from datetime import timedelta
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, RequestFactory
 from django.utils import timezone
 
@@ -20,7 +22,7 @@ from api.views.platform import (
     calculate_order_commission, admin_review_tax_form,
     reverse_earning_and_vendor_income_for_return,
 )
-from api.views.koc import get_revenue_total, get_remuneration_forms, get_tax_form_data, submit_tax_form_link
+from api.views.koc import get_revenue_total, get_remuneration_forms, get_tax_form_data, submit_tax_form_file
 
 
 class TaxFormFlowDiagnosticTest(TestCase):
@@ -51,6 +53,11 @@ class TaxFormFlowDiagnosticTest(TestCase):
         self.application = Application.objects.create(koc=self.koc, campaign=self.campaign, status='approved')
         self.mission = KOCMissionNew.objects.create(application=self.application, koc=self.koc)
         self.coupon = CouponNew.objects.create(kocmission=self.mission, promotion_code='TFCODE1', status='active')
+        # R2 不連線：勞報單檔案上傳只回假的 key
+        patcher = patch('api.views.koc.store_tax_form_file',
+                        side_effect=lambda data, ext, koc_id: {'key': f'test/{koc_id}.{ext}', 'sha256': 'x', 'size': len(data)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _get(self, view, params):
         req = RequestFactory().get('/x', data=params)
@@ -62,6 +69,16 @@ class TaxFormFlowDiagnosticTest(TestCase):
     def _post(self, view, payload):
         req = RequestFactory().post('/x', data=json.dumps(payload), content_type='application/json')
         resp = view(req)
+        if hasattr(resp, 'render'):
+            resp.render()
+        return json.loads(resp.content)
+
+    def _submit_tax_form(self):
+        req = RequestFactory().post('/x', data={
+            'User_id': self.koc_user.user_id,
+            'file': SimpleUploadedFile('signed.pdf', b'%PDF-1.4 signed'),
+        })
+        resp = submit_tax_form_file(req)
         if hasattr(resp, 'render'):
             resp.render()
         return json.loads(resp.content)
@@ -103,8 +120,8 @@ class TaxFormFlowDiagnosticTest(TestCase):
         self.assertEqual(res['amount'], r1['commission_amount'])
 
         # 4) 送出勞報單
-        res = self._post(submit_tax_form_link, {'User_id': self.koc_user.user_id, 'url': 'https://drive.google.com/fake-link'})
-        print(f'[4] submit_tax_form_link -> {res}')
+        res = self._submit_tax_form()
+        print(f'[4] submit_tax_form_file -> {res}')
         self.assertTrue(res['success'])
         form_id = res['form_id']
         self.assertEqual(res['amount'], r1['commission_amount'])
@@ -174,7 +191,7 @@ class TaxFormFlowDiagnosticTest(TestCase):
         order1 = self._make_order(1)
         r1 = calculate_order_commission(order1)
 
-        res = self._post(submit_tax_form_link, {'User_id': self.koc_user.user_id, 'url': 'https://drive.google.com/fake-link'})
+        res = self._submit_tax_form()
         form_id = res['form_id']
 
         res = self._post(admin_review_tax_form, {'form_id': form_id, 'admin_id': self.admin.admin_id, 'action': 'reject', 'reject_reason': '連結權限未開放'})
@@ -194,8 +211,8 @@ class TaxFormFlowDiagnosticTest(TestCase):
         self.assertEqual(res['forms'][0]['amount'], r1['commission_amount'])
 
         # 重新提交（同一張單，這段期間沒有新分潤累積，所以金額不變、amount_changed=False）
-        res = self._post(submit_tax_form_link, {'User_id': self.koc_user.user_id, 'url': 'https://drive.google.com/fixed-link'})
-        print(f'[reject-4] submit_tax_form_link (重新提交) -> {res}')
+        res = self._submit_tax_form()
+        print(f'[reject-4] submit_tax_form_file (重新提交) -> {res}')
         self.assertEqual(res['form_id'], form_id)
         self.assertEqual(res['amount'], r1['commission_amount'])
         self.assertFalse(res['amount_changed'])
@@ -211,7 +228,7 @@ class TaxFormFlowDiagnosticTest(TestCase):
         order1 = self._make_order(1)
         r1 = calculate_order_commission(order1)
 
-        res = self._post(submit_tax_form_link, {'User_id': self.koc_user.user_id, 'url': 'https://drive.google.com/fake-link'})
+        res = self._submit_tax_form()
         form_id = res['form_id']
 
         res = self._post(admin_review_tax_form, {'form_id': form_id, 'admin_id': self.admin.admin_id, 'action': 'reject', 'reject_reason': '連結權限未開放'})
@@ -228,8 +245,8 @@ class TaxFormFlowDiagnosticTest(TestCase):
         self.assertEqual(res['amount'], r1['commission_amount'] + r2['commission_amount'])
 
         # 重新提交：同一張單，金額變成合計，amount_changed=True
-        res = self._post(submit_tax_form_link, {'User_id': self.koc_user.user_id, 'url': 'https://drive.google.com/fixed-link'})
-        print(f'[merge-3] submit_tax_form_link (重新提交，併入新分潤) -> {res}')
+        res = self._submit_tax_form()
+        print(f'[merge-3] submit_tax_form_file (重新提交，併入新分潤) -> {res}')
         self.assertEqual(res['form_id'], form_id)
         self.assertEqual(res['amount'], r1['commission_amount'] + r2['commission_amount'])
         self.assertTrue(res['amount_changed'])
@@ -253,7 +270,7 @@ class TaxFormFlowDiagnosticTest(TestCase):
         order1 = self._make_order(1)
         r1 = calculate_order_commission(order1)
 
-        res = self._post(submit_tax_form_link, {'User_id': self.koc_user.user_id, 'url': 'https://drive.google.com/fake-link'})
+        res = self._submit_tax_form()
         form_id = res['form_id']
 
         return_request = ReturnRequest.objects.create(
@@ -277,7 +294,7 @@ class TaxFormFlowDiagnosticTest(TestCase):
         order1 = self._make_order(1)
         r1 = calculate_order_commission(order1)
 
-        res = self._post(submit_tax_form_link, {'User_id': self.koc_user.user_id, 'url': 'https://drive.google.com/fake-link'})
+        res = self._submit_tax_form()
         form_id = res['form_id']
         res = self._post(admin_review_tax_form, {'form_id': form_id, 'admin_id': self.admin.admin_id, 'action': 'approve'})
         self.assertTrue(res['success'])

@@ -191,7 +191,7 @@ def send_tax_form_rejected_email(user, amount, reject_reason):
         f"{user.display_name or user.name} 您好，\n\n"
         f"您申報金額 NT$ {amount:,} 的勞務報酬單經審核後需要修正：\n\n"
         f"退回原因：{reject_reason}\n\n"
-        "請登入平台重新上傳連結。\n\n"
+        "請登入平台重新上傳勞務報酬單檔案。\n\n"
         "KOC Platform 團隊"
     )
 

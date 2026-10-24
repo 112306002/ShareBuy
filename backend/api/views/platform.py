@@ -41,6 +41,7 @@ from api.models import (
     OrderItem,
     KocWallet,
     RemunerationForm,
+    RemunerationFormFile,
     VendorPayouts,
     VendorReceivable,
     VendorReceivablePayout,
@@ -74,6 +75,7 @@ from api.koc_commission import (
 from api.views.koc import _get_undeclared_amount, _get_unapproved_declared_amount
 from api.koc_performance import koc_campaign_performance
 from api.auth_tokens import current_id
+from api.tax_form_files import file_response, serialize_tax_form_file
 
 logger = logging.getLogger(__name__)
 
@@ -5645,7 +5647,7 @@ def admin_get_tax_forms(request):
             'err': f"status 必須是 {', '.join(sorted(valid_statuses))} 其中之一"
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    forms = RemunerationForm.objects.select_related('koc__user').order_by('-submitted_at')
+    forms = RemunerationForm.objects.select_related('koc__user').prefetch_related('files').order_by('-submitted_at')
 
     if status_filter:
         forms = forms.filter(status=status_filter)
@@ -5661,7 +5663,9 @@ def admin_get_tax_forms(request):
             'service_content': REMUNERATION_SERVICE_CONTENT,
             'amount': form.amount,
             'status': form.status,
+            # 舊流程的雲端連結（新的單是空字串）；新的單看 files（新到舊，第一筆是目前送審的檔案）
             'cloud_link_url': form.cloud_link_url,
+            'files': [serialize_tax_form_file(f) for f in form.files.all()],
             'submitted_at': form.submitted_at,
             'reviewed_at': form.reviewed_at,
             'reject_reason': form.reject_reason,
@@ -5687,7 +5691,7 @@ def admin_review_tax_form(request):
         "form_id": 1,
         "admin_id": "1",
         "action": "approve" | "reject",
-        "reject_reason": "連結權限未開放"   # action=reject 時必填
+        "reject_reason": "簽名不清楚"   # action=reject 時必填
     }
     """
     form_id = request.data.get('form_id')
@@ -5718,6 +5722,13 @@ def admin_review_tax_form(request):
     form.reviewed_by_admin_id = str(current_id(request, 'admin') or admin_id)
     form.reject_reason = reject_reason if action == 'reject' else None
     form.save(update_fields=['status', 'reviewed_at', 'reviewed_by_admin_id', 'reject_reason'])
+    # 審核結果也記在這次提交的檔案上，之後重新提交時才查得到「哪一份因為什麼被退回」
+    latest_file = form.files.order_by('-file_id').first()
+    if latest_file:
+        latest_file.review_status = form.status
+        latest_file.reject_reason = form.reject_reason
+        latest_file.reviewed_at = form.reviewed_at
+        latest_file.save(update_fields=['review_status', 'reject_reason', 'reviewed_at'])
 
     if action == 'reject':
         koc_user = form.koc.user if form.koc else None
@@ -5746,3 +5757,23 @@ def admin_review_tax_form(request):
         'form_id': form.form_id,
         'status': form.status,
     }, status=status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(FINANCE_ADMIN_ROLES)
+def admin_tax_form_file(request):
+    """
+    財務查看 KOC 上傳的勞報單檔案（含退回前的舊版本）。
+    URL: /platform/taxForms/file?file_id=
+    """
+    file_id = request.query_params.get('file_id')
+    if not file_id:
+        return Response({'success': False, 'err': 'file_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+    file_record = RemunerationFormFile.objects.filter(file_id=file_id).first()
+    if not file_record:
+        return Response({'success': False, 'err': '找不到這個檔案'}, status=status.HTTP_404_NOT_FOUND)
+    response = file_response(file_record)
+    if response is None:
+        return Response({'success': False, 'err': '檔案讀取失敗，請稍後再試'}, status=status.HTTP_502_BAD_GATEWAY)
+    return response
