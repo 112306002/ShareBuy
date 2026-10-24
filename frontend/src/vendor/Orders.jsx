@@ -13,7 +13,8 @@ import {
   MessageCircle,
   Download,
   Info,
-  RotateCcw
+  RotateCcw,
+  Search
 } from 'lucide-react'
 
 import OrderChatModal from './OrderChatModal'
@@ -1287,6 +1288,7 @@ export default function Orders() {
   // 下單日期篩選（空字串 = 不限）
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
+  const [keyword, setKeyword] = useState('')
   const [exporting, setExporting] = useState(false)
   const [exportScope, setExportScope] = useState('current')
 
@@ -1404,11 +1406,30 @@ export default function Orders() {
 
   useEffect(() => {
     setSelectedOrderIds([])
-  }, [filter, startDate, endDate])
+  }, [filter, startDate, endDate, keyword])
+
+  const normalizedKeyword = keyword.trim().toLowerCase()
 
   const filteredOrders = useMemo(() => {
     const base = orders.filter(order => {
       if (filter !== 'all' && order.shippingStatus !== filter) return false
+
+      // 關鍵字比對訂單編號、物流單號、門市、商品名稱／編號／料號（含組合內容）
+      if (normalizedKeyword) {
+        const texts = [
+          order.orderId,
+          order.trackingNumber,
+          order.ecpayLogisticsId,
+          order.storeName,
+          ...order.items.flatMap(item => [
+            item.productName,
+            item.productId,
+            item.vendorSku,
+            ...item.bundleItems.map(component => component.productName)
+          ])
+        ]
+        if (!texts.some(text => String(text || '').toLowerCase().includes(normalizedKeyword))) return false
+      }
 
       if (startDate || endDate) {
         if (!order.createdAt) return false
@@ -1424,7 +1445,7 @@ export default function Orders() {
     return [...base].sort(
       (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
     )
-  }, [orders, filter, startDate, endDate])
+  }, [orders, filter, startDate, endDate, normalizedKeyword])
 
   const totalAmount = useMemo(
     () =>
@@ -2091,6 +2112,17 @@ export default function Orders() {
         </div>
       </div>
 
+      <div className="relative w-full">
+        <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
+        <input
+          type="search"
+          value={keyword}
+          onChange={event => setKeyword(event.target.value)}
+          placeholder="搜尋訂單編號、商品名稱／編號、料號、物流單號或門市"
+          className="w-full rounded-xl border border-edge bg-white py-2.5 pl-10 pr-4 text-sm font-medium text-ink placeholder:text-muted focus:border-brand focus:outline-none"
+        />
+      </div>
+
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 w-full">
         <span className="text-xs sm:text-sm font-bold text-muted shrink-0">
           下單日期
@@ -2433,7 +2465,9 @@ export default function Orders() {
                     colSpan={9}
                     className="py-20 text-center text-xs sm:text-sm font-bold text-muted"
                   >
-                    目前沒有符合狀態的訂單記錄
+                    {normalizedKeyword
+                      ? `找不到符合「${keyword.trim()}」的訂單`
+                      : '目前沒有符合狀態的訂單記錄'}
                   </td>
                 </tr>
               )}

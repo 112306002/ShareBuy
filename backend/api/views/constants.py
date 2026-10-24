@@ -116,6 +116,58 @@ def sync_expired_koc_suspensions():
     ).update(is_suspended=False, suspended_until=None)
 
 
+# 退貨還沒有結果的狀態：退款完成（refunded）、被拒絕（rejected）、取消（cancelled）以外都算
+ACTIVE_RETURN_STATUSES = ('requested', 'approved', 'disputed', 'returning', 'received', 'refunding')
+
+
+def _missions_with_active_koc_return(missions):
+    """
+    回傳「KOC 把申請任務用的訂單拿去退貨、退貨還在進行中」的任務 id。
+
+    任務要等退款完成才會被終止（platform.close_missions_for_koc_return），退貨期間
+    任務還開著；如果這段期間活動剛好到期，不能當成 KOC 逾期未完成而記違規。
+    比對規則跟 close_missions_for_koc_return 一致：整張訂單退貨都算，
+    單一品項退貨只有退的是這個活動的商品才算。
+    """
+    from api.models import CampaignProduct, ReturnRequest
+
+    missions = [m for m in missions if m.application and m.application.order_id]
+    if not missions:
+        return set()
+
+    returns = list(
+        ReturnRequest.objects.filter(
+            order_id__in={m.application.order_id for m in missions},
+            status__in=ACTIVE_RETURN_STATUSES,
+        ).select_related('order_item')
+    )
+    if not returns:
+        return set()
+
+    campaign_product_ids = {}
+    for campaign_id, product_id in CampaignProduct.objects.filter(
+        campaign_id__in={m.application.campaign_id for m in missions}
+    ).values_list('campaign_id', 'product_id'):
+        campaign_product_ids.setdefault(campaign_id, set()).add(product_id)
+
+    result = set()
+    for mission in missions:
+        application = mission.application
+        for return_request in returns:
+            if return_request.order_id != application.order_id:
+                continue
+            # 退貨要是 KOC 本人的訂單（跟 close_missions_for_koc_return 一樣用訂單的買家比對）
+            if mission.koc and return_request.user_id != mission.koc.user_id:
+                continue
+            if (
+                not return_request.order_item_id
+                or return_request.order_item.product_id in campaign_product_ids.get(application.campaign_id, set())
+            ):
+                result.add(mission.kocmission_id)
+                break
+    return result
+
+
 def record_koc_violation(koc):
     """
     記一次 KOC 違規：任務被放到過期還沒完成該做的事
@@ -183,6 +235,9 @@ def _sync_expired_promoting_missions():
        （算「已取消」，跟正常跑完整個推廣期的情況要分開），同時記一次
        KOC 違規（見 record_koc_violation）——沒交文案/連結、放到過期，
        跟 KOC 自己主動取消一樣，都算沒履行任務。
+       申請任務用的訂單正在退貨中的任務先跳過，等退貨有結果再判斷
+       （見 _missions_with_active_koc_return）：退款完成會改成「KOC 退貨終止」
+       不記違規；退貨被拒絕或取消，下次呼叫時才照常算逾期。
     2. 把所屬 Campaign.end_date 已過期、狀態仍是 'active' 的優惠碼，
        改成 'expired'。這一步跟任務目前的 stage 無關（不論任務是
        promoting 還是早已 completed，只要活動過期、優惠碼還 active
@@ -235,6 +290,9 @@ def _sync_expired_promoting_missions():
             + timedelta(days=mission.application.campaign.promo_days or 0)
         ).date()
     ]
+
+    returning_mission_ids = _missions_with_active_koc_return(stuck_missions)
+    stuck_missions = [m for m in stuck_missions if m.kocmission_id not in returning_mission_ids]
 
     for mission in stuck_missions:
         mission.stage = 'completed'

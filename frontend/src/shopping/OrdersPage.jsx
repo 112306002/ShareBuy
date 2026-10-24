@@ -217,36 +217,6 @@ export default function OrdersPage({
 
   const userId = localStorage.getItem("userId");
 
-  // 已完成／已取消不像其他分類單純顯示總筆數，而是「有新的才顯示角標」：
-  // 用 localStorage 記住看過的訂單 id（依使用者區分），點進該分類就把
-  // 目前看到的全部記為已讀，角標會消失，之後只有新出現的訂單才會再冒出來。
-  const seenStorageKey = (category) => `orders_seen_${category}_${userId || "guest"}`;
-  const readSeenIds = (category) => {
-    try {
-      const raw = localStorage.getItem(seenStorageKey(category));
-      return raw ? new Set(JSON.parse(raw)) : new Set();
-    } catch {
-      return new Set();
-    }
-  };
-  const [seenIds, setSeenIds] = useState(() => ({
-    completed: readSeenIds("completed"),
-    cancelled: readSeenIds("cancelled"),
-  }));
-
-  const markCategorySeen = (category, ids) => {
-    setSeenIds((prev) => {
-      const merged = new Set(prev[category]);
-      ids.forEach((id) => merged.add(id));
-      try {
-        localStorage.setItem(seenStorageKey(category), JSON.stringify([...merged]));
-      } catch {
-        // localStorage 寫入失敗（例如無痕模式）不影響當前畫面顯示，忽略即可
-      }
-      return { ...prev, [category]: merged };
-    });
-  };
-
   // 背景同步也用這支（不顯示載入中），廠商出貨、綠界回報送達後不用重新整理
   const fetchOrders = async () => {
       try {
@@ -364,15 +334,13 @@ export default function OrdersPage({
       })
     : [];
 
-  const newCompletedCount = completedOrders.filter((o) => !seenIds.completed.has(o.id)).length;
-  const newCancelledCount = cancelledOrders.filter((o) => !seenIds.cancelled.has(o.id)).length;
-
+  // 已完成、已取消是結束的訂單，不用提醒，不顯示數量角標
   const ORDER_CATEGORIES = [
     { key: "established", label: "已成立", icon: ClipboardCheck, list: establishedOrders, badgeCount: establishedOrders.length },
     { key: "preparing", label: "備貨中", icon: PackageSearch, list: preparingOrders, badgeCount: preparingOrders.length },
     { key: "shipped", label: "已出貨", icon: Truck, list: shippedOrders, badgeCount: shippedOrders.length },
-    { key: "completed", label: "已完成", icon: CheckCircle2, list: completedOrders, badgeCount: newCompletedCount },
-    { key: "cancelled", label: "已取消", icon: XCircle, list: cancelledOrders, badgeCount: newCancelledCount },
+    { key: "completed", label: "已完成", icon: CheckCircle2, list: completedOrders, badgeCount: 0 },
+    { key: "cancelled", label: "已取消", icon: XCircle, list: cancelledOrders, badgeCount: 0 },
   ];
 
   const handleSelectCategory = (category) => {
@@ -380,9 +348,6 @@ export default function OrdersPage({
     // 點分類代表要看那一類，清掉搜尋條件
     setKeyword("");
     setSearchDate("");
-    if (category.key === "completed" || category.key === "cancelled") {
-      markCategorySeen(category.key, category.list.map((o) => o.id));
-    }
   };
 
   if (loading) {

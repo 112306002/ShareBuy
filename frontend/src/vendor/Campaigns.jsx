@@ -1358,7 +1358,7 @@ export default function Campaigns() {
           gmv: 0,
           avatar: '👤',
           violationCount: application.koc_violation_count || 0,
-          avgSalesAmount: application.koc_avg_sales_amount
+          avgOrders: application.koc_avg_orders
         }))
       )
     } catch (error) {
@@ -1928,7 +1928,7 @@ export default function Campaigns() {
             <table className="w-full text-left border-collapse min-w-[800px]">
               <thead>
                 <tr className="bg-mist border-b border-edge sticky top-0 z-10">
-                  {['KOC 資訊', '確認狀態', '歷史違規', '平均接案銷售額', '帶來訂單', '創造 GMV', '確認'].map(h => (
+                  {['KOC 資訊', '確認狀態', '歷史違規', '平均接案訂單', '帶來訂單', '創造 GMV', '確認'].map(h => (
                     <th
                       key={h}
                       className={cn(
@@ -2013,7 +2013,7 @@ export default function Campaigns() {
                       </td>
 
                       <td className="p-4 sm:p-5 text-sm font-bold text-ink">
-                        {koc.avgSalesAmount != null ? formatCurrency(koc.avgSalesAmount) : '—'}
+                        {koc.avgOrders != null ? `${koc.avgOrders.toFixed(1)} 筆` : '—'}
                       </td>
 
                       <td className="p-4 sm:p-5 text-sm font-black text-ink">{koc.orders}</td>
