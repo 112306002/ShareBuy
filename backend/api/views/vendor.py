@@ -1648,6 +1648,7 @@ class VendorCampaignDraftSerializer(serializers.Serializer):
     description = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     promo_copy = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=5000)
     promo_copy_from_description = serializers.BooleanField(required=False, default=False)
+    promo_copy_files = DescriptionFilesField()
     product_description = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=5000)
     product_description_files = DescriptionFilesField()
     budget = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, allow_null=True)
@@ -1781,6 +1782,8 @@ def _save_campaign_draft(request, campaign=None):
             campaign.description = data.get("description") or ""
             campaign.promo_copy = (data.get("promo_copy") or "").strip()
             campaign.promo_copy_from_description = bool(data.get("promo_copy_from_description"))
+            if data.get("promo_copy_files") is not None:
+                campaign.promo_copy_files = data["promo_copy_files"]
             campaign.budget = data.get("budget") or Decimal("0")
             campaign.reward_type = data.get("reward_type") or "commission"
             campaign.promo_days = data.get("promo_days") or 7
@@ -1992,6 +1995,7 @@ def _vendor_campaign_create_impl(request):
                 description=data.get("description", ""),
                 promo_copy=(data.get("promo_copy") or "").strip(),
                 promo_copy_from_description=bool(data.get("promo_copy_from_description")),
+                promo_copy_files=data.get("promo_copy_files") or [],
                 budget=data["budget"],
                 reward_type=data.get(
                     "reward_type",
@@ -2254,6 +2258,8 @@ def _vendor_campaign_update_impl(request):
             )
             campaign.promo_copy = (data.get("promo_copy") or "").strip()
             campaign.promo_copy_from_description = bool(data.get("promo_copy_from_description"))
+            if data.get("promo_copy_files") is not None:
+                campaign.promo_copy_files = data["promo_copy_files"]
             campaign.budget = data["budget"]
             campaign.reward_type = data.get(
                 "reward_type",
@@ -2482,6 +2488,7 @@ def _vendor_campaign_getlist_impl(request):
             "description": campaign.description,
             "promo_copy": campaign.promo_copy,
             "promo_copy_from_description": campaign.promo_copy_from_description,
+            "promo_copy_files": campaign.promo_copy_files or [],
             "budget": str(campaign.budget),
             "reward_type": campaign.reward_type,
             "promo_days": campaign.promo_days,

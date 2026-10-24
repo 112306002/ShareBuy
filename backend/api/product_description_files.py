@@ -62,7 +62,7 @@ def _our_public_prefix():
 
 class DescriptionFilesField(serializers.ListField):
     """
-    活動精靈送來的商品簡介附件清單。沒帶這個欄位代表不更動；空陣列代表全部移除。
+    活動精靈送來的附件清單（商品簡介、推廣文案共用）。沒帶這個欄位代表不更動；空陣列代表全部移除。
     只保留我們需要的欄位，並確認網址是我們自己上傳的檔案。
     """
 
@@ -75,14 +75,14 @@ class DescriptionFilesField(serializers.ListField):
     def to_internal_value(self, data):
         raw = super().to_internal_value(data)
         if len(raw) > MAX_DESCRIPTION_FILES:
-            raise serializers.ValidationError(f'商品簡介附件最多 {MAX_DESCRIPTION_FILES} 個')
+            raise serializers.ValidationError(f'附件最多 {MAX_DESCRIPTION_FILES} 個')
         prefix = _our_public_prefix()
         cleaned = []
         for item in raw:
             url = str(item.get('url') or '').strip()
             kind = item.get('kind')
             if not url.startswith(prefix) or kind not in KINDS:
-                raise serializers.ValidationError('商品簡介附件格式不正確，請重新上傳')
+                raise serializers.ValidationError('附件格式不正確，請重新上傳')
             try:
                 size = max(0, int(item.get('size') or 0))
             except (TypeError, ValueError):

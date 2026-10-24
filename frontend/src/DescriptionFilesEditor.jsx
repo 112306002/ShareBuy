@@ -10,12 +10,13 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'pdf'];
 
 /**
- * 活動精靈「商品簡介」的附件上傳（廠商端、平台上架人員共用）：說明圖或型錄 PDF。
- * 檔案選了就先上傳拿網址，存檔要等活動送出時跟著 product_description_files 一起寫回商品。
+ * 活動精靈的附件上傳（商品簡介、推廣文案共用；廠商端、平台上架人員共用）：圖片或 PDF。
+ * 檔案選了就先上傳拿網址，存檔要等活動送出時跟著 product_description_files／promo_copy_files 一起送。
+ * hint：按鈕下方的說明文字（各欄位顯示在哪裡不同）
  * uploadPath：廠商 '/vendor/product/upload-description-file'、平台 '/platform/product/upload-description-file'
  * extraFields：跟檔案一起送的欄位（例如平台端的 Admin_id）
  */
-export default function DescriptionFilesEditor({ files, onChange, uploadPath, extraFields = {} }) {
+export default function DescriptionFilesEditor({ files, onChange, uploadPath, extraFields = {}, hint }) {
   const inputRef = useRef(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
@@ -112,11 +113,11 @@ export default function DescriptionFilesEditor({ files, onChange, uploadPath, ex
         className="self-start inline-flex items-center gap-1.5 text-[11px] font-bold text-ink bg-white border border-edge hover:border-brand px-3 py-1.5 rounded-full transition-all disabled:opacity-50"
       >
         {uploading ? <Loader2 size={12} className="animate-spin" /> : <Paperclip size={12} />}
-        {uploading ? '上傳中...' : '上傳說明圖或 PDF'}
+        {uploading ? '上傳中...' : '上傳圖片或 PDF'}
       </button>
       {error && <p className="text-[10px] font-bold text-red-600 ml-1">{error}</p>}
       <p className="text-[10px] text-muted ml-1">
-        可上傳商品說明圖或型錄 PDF（每個 10 MB 以內，最多 {MAX_FILES} 個），會跟上方文字一起顯示在商城商品頁。
+        {hint || '可上傳說明圖或 PDF'}（每個 10 MB 以內，最多 {MAX_FILES} 個）。
       </p>
     </div>
   );

@@ -895,12 +895,16 @@ def mission_get_detail(request):
 
 def _mission_promo_copy(campaign):
     """
-    KOC 任務頁的推廣文案。廠商沒另外寫、勾選「直接使用商品簡介」時，用活動商品當下的
+    KOC 任務頁的推廣文案（文字與廠商另外附的素材圖／PDF）。廠商沒另外寫、勾選「直接使用商品簡介」時，用活動商品當下的
     商品簡介（Product.description 與 description_files），商品簡介改了這裡會跟著變。
     回傳 promo_copy（文字）、promo_copy_files（附件）、promo_copy_source（campaign / product_description）。
     """
     if not campaign.promo_copy_from_description:
-        return {"promo_copy": campaign.promo_copy, "promo_copy_files": [], "promo_copy_source": "campaign"}
+        return {
+            "promo_copy": campaign.promo_copy,
+            "promo_copy_files": campaign.promo_copy_files or [],
+            "promo_copy_source": "campaign",
+        }
 
     products = [
         cp.product

@@ -169,6 +169,9 @@ class Campaigns(models.Model):
     # 廠商勾選「直接使用商品簡介」時為 True：不另外寫推廣文案，KOC 任務頁改顯示活動商品的簡介
     # （文字與說明圖／PDF，讀當下的 Product.description／description_files，商品簡介改了會跟著變）
     promo_copy_from_description = models.BooleanField(default=False, db_column='promo_copy_from_description')
+    # 推廣文案的附件（廠商另外提供給 KOC 的素材圖、PDF）：[{url, name, kind, size}]，
+    # 格式與驗證同商品簡介附件（api/product_description_files.py）；勾選直接使用商品簡介時不使用
+    promo_copy_files = models.JSONField(default=list, blank=True, db_column='promo_copy_files')
 
     # KOC 分潤方式（計算邏輯見 api/koc_commission.py）。廠商不能自訂：新活動建立時
     # 一律寫入平台累進制（progressive，3%／5%／7%），下面其他選項只為相容先前的活動。
