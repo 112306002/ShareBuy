@@ -328,12 +328,12 @@ export default function TaxFormPrintView() {
 
         {/* 附件區 */}
         <SectionLabel>附件</SectionLabel>
-        {/* [RWD 優化] 附件框手機版上下疊加 */}
+        {/* [RWD 優化] 附件框手機版上下疊加；框的比例同身分證（85.6 × 54 mm），影本貼得剛好 */}
         <div className="flex flex-col sm:flex-row print:flex-row gap-4 md:gap-6 print:gap-6">
-          <div className="flex-1 h-24 md:h-32 print:h-32 border-2 border-dashed border-edge rounded-xl flex items-center justify-center text-xs md:text-sm print:text-sm text-muted font-bold">
+          <div className="flex-1 aspect-[85.6/54] border-2 border-dashed border-edge rounded-xl flex items-center justify-center text-xs md:text-sm print:text-sm text-muted font-bold">
             身分證影本正面
           </div>
-          <div className="flex-1 h-24 md:h-32 print:h-32 border-2 border-dashed border-edge rounded-xl flex items-center justify-center text-xs md:text-sm print:text-sm text-muted font-bold">
+          <div className="flex-1 aspect-[85.6/54] border-2 border-dashed border-edge rounded-xl flex items-center justify-center text-xs md:text-sm print:text-sm text-muted font-bold">
             身分證影本反面
           </div>
         </div>
