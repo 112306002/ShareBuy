@@ -3257,10 +3257,13 @@ def vendor_order_getlist(request):
     ).prefetch_related("payment_transactions")
 
     failed_order_ids = set()
+    payment_status_by_order = {}
     for order in orders_with_transactions:
         payment_tx = pick_relevant_payment(order.payment_transactions.all())
         if payment_tx and is_payment_effectively_failed(payment_tx):
             failed_order_ids.add(order.order_id)
+        elif payment_tx:
+            payment_status_by_order[order.order_id] = payment_tx.status
 
     order_items = [
         item for item in order_items
@@ -3295,7 +3298,9 @@ def vendor_order_getlist(request):
                 "vendor_cost_amount": Decimal("0.00"),
                 "is_multi_vendor": order.order_id in multi_vendor_order_ids,
                 "order_status": order.order_status,
-                "payment_status": order.payment_status,
+                # 退款只會更新付款交易（已退款／部分退款／待退款），Order.payment_status 不會跟著變，
+                # 有付款交易時以交易狀態為準；轉帳/貨到付款的舊訂單沒有交易，才看 Order.payment_status
+                "payment_status": payment_status_by_order.get(order.order_id, order.payment_status),
                 "shipping_status": order.shipping_status,
                 "cancel_reason": order.cancel_reason,
                 "shipping_carrier": (
@@ -3759,6 +3764,29 @@ def vendor_order_get_detail(request):
         "payment_status": payment_tx.status if payment_tx else order.payment_status,
     }
 
+    # 退貨不會改 Order.order_status（見 ReturnRequest 的說明），廠商要從這裡看到訂單有沒有被退貨。
+    # 跟訂單其他欄位一樣不給金額：退款金額是消費者付的售價，屬於平台的銷售資訊
+    returns_data = [
+        {
+            "return_id": str(r.return_id),
+            "status": r.status,
+            "reason": r.reason,
+            "description": r.description,
+            "order_item_id": str(r.order_item_id) if r.order_item_id else None,
+            "product_name": r.order_item.product.product_name if r.order_item_id else None,
+            "quantity": r.quantity,
+            "received_condition": r.received_condition,
+            "requested_at": r.requested_at,
+            "returned_at": r.returned_at,
+            "refunded_at": r.refunded_at,
+        }
+        for r in ReturnRequest.objects.filter(order_id=order_id)
+        .select_related("order_item__product")
+        .order_by("-requested_at")
+        # 只看自家商品的退貨；整張訂單層級的舊退貨（沒有 order_item）也算
+        if not r.order_item_id or r.order_item.product.vendor_id == vendor_id
+    ]
+
     return Response({
         "success": True,
         "err": "",
@@ -3770,7 +3798,7 @@ def vendor_order_get_detail(request):
             "vendor_cost_amount": str(vendor_cost_amount) if vendor_cost_amount is not None else None,
             "is_multi_vendor": is_multi_vendor,
             "order_status": order.order_status,
-            "payment_status": order.payment_status,
+            "payment_status": payment_data["payment_status"],
             "shipping_status": order.shipping_status,
             "cancel_reason": order.cancel_reason,
             "address_id": order.address_id,
@@ -3807,7 +3835,8 @@ def vendor_order_get_detail(request):
                 else None
             ),
             "items": items,
-            "payment": payment_data
+            "payment": payment_data,
+            "returns": returns_data,
         }
     }, status=status.HTTP_200_OK)
 

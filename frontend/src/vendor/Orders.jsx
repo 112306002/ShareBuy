@@ -12,7 +12,8 @@ import {
   Store,
   MessageCircle,
   Download,
-  Info
+  Info,
+  RotateCcw
 } from 'lucide-react'
 
 import OrderChatModal from './OrderChatModal'
@@ -363,6 +364,39 @@ function OrderDetailModal({
                     ? `取消原因：${order.cancelReason}`
                     : '買家未填寫取消原因'}
                 </div>
+              </div>
+            )}
+
+            {/* 退貨不會改訂單狀態，這張訂單有退貨紀錄時在這裡提醒廠商 */}
+            {order.returns?.length > 0 && (
+              <div className="p-4 sm:p-5 rounded-[1.5rem] bg-amber-50 border border-amber-200 space-y-3">
+                <div className="flex items-center gap-2 text-[11px] sm:text-xs font-bold text-amber-700">
+                  <RotateCcw size={15} />
+                  這張訂單有退貨紀錄（{order.returns.length}）
+                </div>
+                {order.returns.map(item => (
+                  <div key={item.returnId} className="rounded-xl bg-white border border-amber-100 px-3 sm:px-4 py-3 text-xs sm:text-sm">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <span className="font-bold text-ink">
+                        {item.productName
+                          ? `${item.productName}${item.quantity ? ` x${item.quantity}` : ''}`
+                          : '整張訂單'}
+                      </span>
+                      <span className="text-[10px] sm:text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 whitespace-nowrap">
+                        {RETURN_STATUS_LABELS[item.status] || item.status}
+                      </span>
+                    </div>
+                    <div className="text-muted mt-1.5">
+                      原因：{RETURN_REASON_LABELS[item.reason] || item.reason}
+                      {item.description && `・${item.description}`}
+                    </div>
+                    <div className="text-[10px] sm:text-xs text-muted mt-1 flex flex-wrap gap-x-3">
+                      {item.requestedAt && <span>申請：{new Date(item.requestedAt).toLocaleString('zh-TW')}</span>}
+                      {item.returnedAt && <span>收到退貨：{new Date(item.returnedAt).toLocaleString('zh-TW')}</span>}
+                      {item.refundedAt && <span>退款完成：{new Date(item.refundedAt).toLocaleString('zh-TW')}</span>}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
 
@@ -1552,7 +1586,19 @@ export default function Orders() {
               paymentMethod: detail.payment.payment_method,
               paymentStatus: detail.payment.payment_status
             }
-          : null
+          : null,
+        returns: (detail.returns || []).map(item => ({
+          returnId: item.return_id,
+          status: item.status,
+          reason: item.reason,
+          description: item.description || '',
+          productName: item.product_name || '',
+          quantity: item.quantity,
+          receivedCondition: item.received_condition || '',
+          requestedAt: item.requested_at || null,
+          returnedAt: item.returned_at || null,
+          refundedAt: item.refunded_at || null
+        }))
       })
     } catch (error) {
       setError(
