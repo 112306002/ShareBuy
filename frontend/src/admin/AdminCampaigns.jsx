@@ -1,7 +1,7 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, Store, UserCheck, Search } from 'lucide-react'
+import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, UserCheck, Search } from 'lucide-react'
 import { formatCurrency, budgetUsedPct, cn } from '../vendor/lib/utils'
 import {
   getAdminVendorList,
@@ -13,6 +13,7 @@ import { commissionModeHint, commissionTiersText } from '../commissionText'
 import { useConfirm } from '../vendor/components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
 import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
+import VendorPicker from './VendorPicker'
 
 
 // 取得今天的日期字串 (YYYY-MM-DD)，用於防呆與排程判斷
@@ -162,27 +163,6 @@ const DEFAULT_PLATFORM_COMMISSION = {
     { name: '第 2 層', min_quantity: 11, max_quantity: 50, rate: '5' },
     { name: '第 3 層', min_quantity: 51, max_quantity: null, rate: '7' },
   ],
-}
-
-// ─── 廠商選擇器：admin 沒有「自己是哪個廠商」的概念，必須明選要代操哪一家 ──────────────
-function VendorPicker({ vendors, loading, value, onChange }) {
-  return (
-    <div className="flex items-center gap-2 sm:gap-3 bg-white border border-edge rounded-full px-4 sm:px-5 py-2 sm:py-2.5 shadow-sm w-full sm:w-auto">
-      <Store size={16} className="text-muted shrink-0" />
-      <select
-        value={value}
-        onChange={e => onChange(e.target.value)}
-        disabled={loading || vendors.length === 0}
-        className="bg-transparent text-sm font-bold text-ink outline-none w-full sm:w-56"
-      >
-        {loading && <option value="">載入廠商清單中...</option>}
-        {!loading && vendors.length === 0 && <option value="">目前沒有已通過確認的廠商</option>}
-        {!loading && vendors.map(v => (
-          <option key={v.Vendor_id} value={v.Vendor_id}>{v.Company_name}</option>
-        ))}
-      </select>
-    </div>
-  )
 }
 
 function CampaignWizard({ open, onClose, onComplete, initialData, existingProducts, existingBundles = [], onBundleCreated, platformCommission = DEFAULT_PLATFORM_COMMISSION, vendorId }) {

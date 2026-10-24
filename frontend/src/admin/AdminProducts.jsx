@@ -1,7 +1,7 @@
 import { API_BASE_URL } from '../config';
 import React, { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Plus, Search, LayoutGrid, List, Edit3, Trash2, X, Package, ShoppingCart, TrendingUp, Archive, Store } from 'lucide-react'
+import { Plus, Search, LayoutGrid, List, Edit3, Trash2, X, Package, ShoppingCart, TrendingUp, Archive } from 'lucide-react'
 import { formatCurrency, cn } from '../vendor/lib/utils'
 import { getAdminVendorList, getAdminProductList, createAdminProduct, deleteAdminProduct, updateAdminProduct } from '../api/platform'
 import { useToast } from '../vendor/components/ui/Toast'
@@ -11,6 +11,7 @@ import {
   ProductImagesField, ProductOptionsField, imagesFromApi, imagesOptionsPayload, optionsFromApi, optionsStockTotal, validateOptions,
 } from '../vendor/components/ProductImagesOptionsEditor'
 import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
+import VendorPicker from './VendorPicker'
 
 const statusCfg = {
   active:   { label: '推廣中', cls: 'bg-brand-soft text-brand', dot: 'bg-brand' }, // 掛在一個進行中的活動
@@ -147,27 +148,6 @@ function Thumb({ emoji, size = 'md' }) {
   }
 
   return <div className={cn('bg-cream border border-edge flex items-center justify-center shrink-0', s)}>{emoji}</div>
-}
-
-// ─── 廠商選擇器：admin 沒有「自己是哪個廠商」的概念，必須明選要代操哪一家 ──────────────
-function VendorPicker({ vendors, loading, value, onChange }) {
-  return (
-    <div className="flex items-center gap-2 sm:gap-3 bg-white border border-edge rounded-full px-4 sm:px-5 py-2 sm:py-2.5 shadow-sm w-full sm:w-auto">
-      <Store size={16} className="text-muted shrink-0" />
-      <select
-        value={value}
-        onChange={e => onChange(e.target.value)}
-        disabled={loading || vendors.length === 0}
-        className="bg-transparent text-sm font-bold text-ink outline-none w-full sm:w-56"
-      >
-        {loading && <option value="">載入廠商清單中...</option>}
-        {!loading && vendors.length === 0 && <option value="">目前沒有已通過確認的廠商</option>}
-        {!loading && vendors.map(v => (
-          <option key={v.Vendor_id} value={v.Vendor_id}>{v.Company_name}</option>
-        ))}
-      </select>
-    </div>
-  )
 }
 
 // 商品卡片／列表上的收貨成本價；沒設定時提醒上架人員補上

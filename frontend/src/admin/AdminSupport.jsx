@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Headset, Info, Loader2, Send, Store, Tag, User, ArrowLeft } from 'lucide-react';
+import { Headset, Info, Loader2, Search, Send, Store, Tag, User, ArrowLeft } from 'lucide-react';
 
 import {
   getAdminSupportRooms,
@@ -29,6 +29,7 @@ export default function AdminSupport() {
   const [rooms, setRooms] = useState([]);
   const [roomsLoading, setRoomsLoading] = useState(true);
   const [roomsError, setRoomsError] = useState('');
+  const [roomKeyword, setRoomKeyword] = useState('');
 
   const [selectedRoom, setSelectedRoom] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -45,11 +46,21 @@ export default function AdminSupport() {
 
   useEffect(() => {
     loadRooms(participantType);
+    setRoomKeyword('');
     setSelectedRoom(null);
     setMessages([]);
     setThreads([]);
     setOpenTopic(null);
   }, [participantType]);
+
+  // 聊天室列表搜尋：比對對象名稱／編號、最新問題主題、最後一則訊息
+  const normalizedRoomKeyword = roomKeyword.trim().toLowerCase();
+  const shownRooms = normalizedRoomKeyword
+    ? rooms.filter((room) =>
+        [room.participant_name, room.participant_id, room.latest_topic?.label, room.last_message]
+          .some((text) => String(text || '').toLowerCase().includes(normalizedRoomKeyword))
+      )
+    : rooms;
 
   const activeThread = threads.find((t) => t.key === activeKey) || threads[0] || { key: GENERAL_THREAD, topic: null, closed: false };
   const threadMessages = messages.filter((m) => m.thread === activeThread.key);
@@ -259,6 +270,19 @@ export default function AdminSupport() {
             </button>
           </div>
 
+          <div className="px-3 py-2.5 border-b border-edge shrink-0">
+            <div className="relative">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+              <input
+                type="search"
+                value={roomKeyword}
+                onChange={(e) => setRoomKeyword(e.target.value)}
+                placeholder={participantType === 'vendor' ? '搜尋廠商、主題或訊息' : '搜尋消費者／KOC、主題或訊息'}
+                className="w-full pl-8 pr-3 py-2 bg-mist border border-edge rounded-lg text-xs outline-none focus:border-brand focus:bg-white transition-colors"
+              />
+            </div>
+          </div>
+
           <div className="flex-1 overflow-y-auto custom-scrollbar">
             {roomsError && (
               <div className="m-4 bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-xs font-bold text-red-600">
@@ -270,8 +294,8 @@ export default function AdminSupport() {
               <div className="h-full flex flex-col items-center justify-center py-16">
                 <Loader2 size={24} className="animate-spin text-brand" />
               </div>
-            ) : rooms.length > 0 ? (
-              rooms.map((room) => (
+            ) : shownRooms.length > 0 ? (
+              shownRooms.map((room) => (
                 <button
                   key={room.room_id}
                   type="button"
@@ -307,7 +331,9 @@ export default function AdminSupport() {
             ) : (
               <div className="flex flex-col items-center justify-center h-full py-16 text-muted">
                 <Headset size={24} className="mb-2 text-edge" />
-                <p className="text-xs sm:text-sm font-bold">目前沒有聊天室</p>
+                <p className="text-xs sm:text-sm font-bold">
+                  {normalizedRoomKeyword ? `找不到符合「${roomKeyword.trim()}」的聊天室` : '目前沒有聊天室'}
+                </p>
               </div>
             )}
           </div>
