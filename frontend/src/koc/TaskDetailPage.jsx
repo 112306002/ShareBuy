@@ -6,6 +6,7 @@ import { buildPromoLink } from '../config';
 import { formatApiError } from '../errorMessage';
 import TierProgressCard from './TierProgressCard';
 import AiCheckPanel from './AiCheckPanel';
+import ProductBriefFiles from '../ProductBriefFiles';
 
 function InfoTooltip({ text }) {
   return (
@@ -63,9 +64,10 @@ function AnalyticsBarChart({ data, gradientClass }) {
 }
 
 // 廠商提供的制式文案＋發文注意事項，放在「文案撰寫區」入口上方，讓 KOC 不用點進去就能先看到
-function PromoCopyBlock({ promoCopy }) {
+// files：廠商勾選「直接使用商品簡介」時，商品簡介的說明圖／PDF 也一起當作推廣素材
+function PromoCopyBlock({ promoCopy, files = [] }) {
   const [copied, setCopied] = useState(false);
-  if (!promoCopy) return null;
+  if (!promoCopy && !files.length) return null;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(promoCopy);
@@ -78,18 +80,27 @@ function PromoCopyBlock({ promoCopy }) {
       <div className="bg-mist border border-dashed border-edge rounded-xl xl:rounded-2xl p-4 xl:p-5 mb-3">
         <div className="flex items-center justify-between gap-2 mb-2">
           <span className="text-sm xl:text-base font-black text-ink">請使用廠商提供的制式文案</span>
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="shrink-0 flex items-center gap-1 text-[10px] xl:text-xs font-bold text-brand bg-white border border-brand/30 hover:border-brand px-2.5 py-1 rounded-full transition-all"
-          >
-            {copied ? <Check size={11} /> : <Copy size={11} />}
-            {copied ? '已複製' : '複製這份文案'}
-          </button>
+          {promoCopy && (
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="shrink-0 flex items-center gap-1 text-[10px] xl:text-xs font-bold text-brand bg-white border border-brand/30 hover:border-brand px-2.5 py-1 rounded-full transition-all"
+            >
+              {copied ? <Check size={11} /> : <Copy size={11} />}
+              {copied ? '已複製' : '複製這份文案'}
+            </button>
+          )}
         </div>
-        <p className="text-[11px] xl:text-xs text-ink leading-relaxed whitespace-pre-wrap line-clamp-6">
-          {promoCopy}
-        </p>
+        {promoCopy && (
+          <p className="text-[11px] xl:text-xs text-ink leading-relaxed whitespace-pre-wrap line-clamp-6">
+            {promoCopy}
+          </p>
+        )}
+        {files.length > 0 && (
+          <div className={promoCopy ? 'mt-3' : ''}>
+            <ProductBriefFiles files={files} />
+          </div>
+        )}
       </div>
       <div className="bg-amber-50 border border-amber-200 rounded-xl xl:rounded-2xl p-3.5 xl:p-4 flex gap-2.5">
         <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5" />
@@ -486,7 +497,7 @@ export default function TaskDetailPage({ task, onBack }) {
                 </div>
               )}
 
-              <PromoCopyBlock promoCopy={detail?.promo_copy} />
+              <PromoCopyBlock promoCopy={detail?.promo_copy} files={detail?.promo_copy_files || []} />
 
               <CopyDraftCard
                 draftContent={detail?.draft_content}

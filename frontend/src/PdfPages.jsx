@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ExternalLink, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { API_BASE_URL } from './config';
 
 // 超過這麼多頁只畫前面幾頁，其餘請使用者開啟完整 PDF（避免型錄太厚拖慢頁面）
@@ -86,7 +86,7 @@ function PdfPage({ pdf, pageNumber, width }) {
 
 /**
  * 把 PDF 每一頁畫成白色紙頁直接顯示在頁面上（沒有瀏覽器 PDF 檢視器的深色工具列與灰底），
- * 手機也能看。載入失敗時退回只顯示「開啟 PDF」按鈕。
+ * 手機也能看。不顯示檔名與開啟按鈕；載入失敗或頁數太多時才附開啟原檔的連結。
  * file：{url}
  */
 export default function PdfPages({ file }) {
@@ -126,21 +126,12 @@ export default function PdfPages({ file }) {
 
   return (
     <div className="rounded-xl bg-mist/60 p-2.5 sm:p-3">
-      {/* 不顯示檔名（廠商的檔名常是內部命名），只留開啟原檔的按鈕 */}
-      <div className="flex justify-end px-1 pb-2">
-        <a
-          href={file.url}
-          target="_blank"
-          rel="noreferrer"
-          className="shrink-0 inline-flex items-center gap-1 text-[11px] font-bold text-brand hover:underline"
-        >
-          開啟 PDF <ExternalLink size={11} />
-        </a>
-      </div>
-
       <div ref={containerRef} className="space-y-2.5">
         {failed ? (
-          <p className="py-6 text-center text-xs text-muted">無法在頁面上預覽這份 PDF，請點右上角「開啟 PDF」查看。</p>
+          <p className="py-6 text-center text-xs text-muted">
+            無法在頁面上預覽這份 PDF，
+            <a href={file.url} target="_blank" rel="noreferrer" className="font-bold text-brand hover:underline">點此開啟原檔</a>
+          </p>
         ) : !pdf ? (
           <div className="flex items-center justify-center gap-2 py-10 text-xs font-bold text-muted">
             <Loader2 size={14} className="animate-spin" /> PDF 載入中...
@@ -152,7 +143,8 @@ export default function PdfPages({ file }) {
         )}
         {pdf && pdf.numPages > MAX_RENDERED_PAGES && (
           <p className="text-center text-[11px] text-muted">
-            只顯示前 {MAX_RENDERED_PAGES} 頁，完整內容請點「開啟 PDF」。
+            只顯示前 {MAX_RENDERED_PAGES} 頁，
+            <a href={file.url} target="_blank" rel="noreferrer" className="font-bold text-brand hover:underline">開啟完整 PDF</a>
           </p>
         )}
       </div>

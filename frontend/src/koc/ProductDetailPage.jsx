@@ -5,6 +5,7 @@ import { ArrowLeft, Heart, ShoppingBag, Store, ChevronLeft, ChevronRight, Messag
 import api from '../api/index';
 import { trackAddToCart } from '../analytics';
 import ProductBriefFiles from '../ProductBriefFiles';
+import CollapsibleContent from '../CollapsibleContent';
 
 export default function ProductDetailPage({
   onBack, onGoCart, onBuyNow, onAddToCart, userRole, onNavigate, product,
@@ -520,6 +521,7 @@ export default function ProductDetailPage({
             </div>
           )}
           {activeTab === 'description' && (
+            <CollapsibleContent maxHeight={640}>
             <div className="space-y-4">
               {(productDetail.description || !productDetail.descriptionFiles?.length) && (
                 <div className="text-xs md:text-sm text-muted leading-relaxed whitespace-pre-line">
@@ -529,6 +531,7 @@ export default function ProductDetailPage({
               {/* 廠商提供的商品說明圖、型錄 PDF，跟文字介紹一起顯示 */}
               <ProductBriefFiles files={productDetail.descriptionFiles} />
             </div>
+            </CollapsibleContent>
           )}
         </div>
 

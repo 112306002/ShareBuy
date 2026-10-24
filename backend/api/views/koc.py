@@ -880,7 +880,8 @@ def mission_get_detail(request):
         "KOCMission_id": str(mission.kocmission_id),
         "campaign_name": mission.application.campaign.name,
         "campaign_description": mission.application.campaign.description,
-        "promo_copy": mission.application.campaign.promo_copy,
+        # 推廣文案：廠商勾選「直接使用商品簡介」時，改給活動商品的簡介文字與說明圖／PDF
+        **_mission_promo_copy(mission.application.campaign),
         "stage": STAGE_CODE_MAP[mission.stage],
         "end_reason": mission.end_reason,
         "text_content": latest_submission.text_content if latest_submission else None,
@@ -891,6 +892,27 @@ def mission_get_detail(request):
         "coupon_status": coupon.status if coupon else None,
         "earnings_total": earnings_total,
     }, status=http_status.HTTP_200_OK)
+
+def _mission_promo_copy(campaign):
+    """
+    KOC 任務頁的推廣文案。廠商沒另外寫、勾選「直接使用商品簡介」時，用活動商品當下的
+    商品簡介（Product.description 與 description_files），商品簡介改了這裡會跟著變。
+    回傳 promo_copy（文字）、promo_copy_files（附件）、promo_copy_source（campaign / product_description）。
+    """
+    if not campaign.promo_copy_from_description:
+        return {"promo_copy": campaign.promo_copy, "promo_copy_files": [], "promo_copy_source": "campaign"}
+
+    products = [
+        cp.product
+        for cp in CampaignProduct.objects.filter(campaign=campaign).select_related("product").order_by("pk")
+    ]
+    texts = [(product.description or "").strip() for product in products]
+    return {
+        "promo_copy": "\n\n".join(text for text in texts if text),
+        "promo_copy_files": [file for product in products for file in (product.description_files or [])],
+        "promo_copy_source": "product_description",
+    }
+
 
 #獲取任務完整狀態
 @api_view(['GET'])

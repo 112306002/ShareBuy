@@ -1647,6 +1647,7 @@ class VendorCampaignDraftSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
     description = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     promo_copy = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=5000)
+    promo_copy_from_description = serializers.BooleanField(required=False, default=False)
     product_description = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=5000)
     product_description_files = DescriptionFilesField()
     budget = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, allow_null=True)
@@ -1779,6 +1780,7 @@ def _save_campaign_draft(request, campaign=None):
             campaign.name = data["name"].strip()
             campaign.description = data.get("description") or ""
             campaign.promo_copy = (data.get("promo_copy") or "").strip()
+            campaign.promo_copy_from_description = bool(data.get("promo_copy_from_description"))
             campaign.budget = data.get("budget") or Decimal("0")
             campaign.reward_type = data.get("reward_type") or "commission"
             campaign.promo_days = data.get("promo_days") or 7
@@ -1989,6 +1991,7 @@ def _vendor_campaign_create_impl(request):
                 name=data["name"],
                 description=data.get("description", ""),
                 promo_copy=(data.get("promo_copy") or "").strip(),
+                promo_copy_from_description=bool(data.get("promo_copy_from_description")),
                 budget=data["budget"],
                 reward_type=data.get(
                     "reward_type",
@@ -2250,6 +2253,7 @@ def _vendor_campaign_update_impl(request):
                 ""
             )
             campaign.promo_copy = (data.get("promo_copy") or "").strip()
+            campaign.promo_copy_from_description = bool(data.get("promo_copy_from_description"))
             campaign.budget = data["budget"]
             campaign.reward_type = data.get(
                 "reward_type",
@@ -2477,6 +2481,7 @@ def _vendor_campaign_getlist_impl(request):
             "name": campaign.name,
             "description": campaign.description,
             "promo_copy": campaign.promo_copy,
+            "promo_copy_from_description": campaign.promo_copy_from_description,
             "budget": str(campaign.budget),
             "reward_type": campaign.reward_type,
             "promo_days": campaign.promo_days,

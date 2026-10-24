@@ -178,6 +178,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     name: '',
     description: '',
     promoCopy: '',
+    promoCopyFromDescription: false,
     budget: '',
 
     startDate: getTodayString(),
@@ -638,6 +639,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       name: form.name.trim(),
       description: form.description.trim(),
       promo_copy: form.promoCopy.trim(),
+      promo_copy_from_description: Boolean(form.promoCopyFromDescription),
       budget: Number(form.budget),
       reward_type: 'commission',
 
@@ -1137,17 +1139,49 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                   <span className="text-[10px] text-muted">{form.promoCopy.length} / 5000</span>
                 </div>
               </div>
-              <textarea
-                value={form.promoCopy}
-                onChange={set('promoCopy')}
-                maxLength={5000}
-                rows={7}
-                placeholder={'例：\n☀️ 夏天出門最怕曬黑又黏膩？\n這瓶防曬我已經用了一整個月，清爽到幾乎感覺不到有擦！\n✔ SPF50+ PA++++\n✔ 敏感肌也能用\n👉 用我的專屬折扣碼下單再折 15%'}
-                className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all resize-y placeholder:text-muted/50 whitespace-pre-wrap"
-              />
-              <p className="text-[10px] text-muted ml-1">
-                選填。可直接貼上，或匯入純文字檔；換行與 emoji 都會保留。
-              </p>
+              <label className="flex items-start gap-2 bg-mist border border-edge rounded-xl px-3.5 py-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.promoCopyFromDescription)}
+                  onChange={e => setForm(previous => ({ ...previous, promoCopyFromDescription: e.target.checked }))}
+                  className="mt-0.5 w-4 h-4 accent-brand shrink-0"
+                />
+                <span className="text-xs text-ink">
+                  <span className="font-bold">不另外撰寫，直接使用商品簡介</span>
+                  <span className="block text-[10px] text-muted mt-0.5">KOC 會看到上方的商品簡介（含說明圖／PDF）當作推廣文案，之後修改商品簡介也會同步。</span>
+                </span>
+              </label>
+              {form.promoCopyFromDescription ? (
+                <div className="rounded-xl border border-dashed border-edge bg-white px-4 py-3">
+                  <div className="text-[10px] font-bold text-muted mb-1.5">KOC 會看到的推廣文案</div>
+                  {(form.prodDescription || '').trim() || (form.prodDescriptionFiles || []).length ? (
+                    <>
+                      {(form.prodDescription || '').trim() && (
+                        <p className="text-xs text-ink whitespace-pre-wrap line-clamp-6">{form.prodDescription.trim()}</p>
+                      )}
+                      {(form.prodDescriptionFiles || []).length > 0 && (
+                        <p className="text-[10px] text-muted mt-1.5">另附 {form.prodDescriptionFiles.length} 個說明圖／PDF</p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-xs font-bold text-red-600">商品簡介目前是空的，請先在上方填寫商品簡介或上傳說明圖／PDF。</p>
+                  )}
+                </div>
+              ) : (
+                <>
+                <textarea
+                  value={form.promoCopy}
+                  onChange={set('promoCopy')}
+                  maxLength={5000}
+                  rows={7}
+                  placeholder={'例：\n☀️ 夏天出門最怕曬黑又黏膩？\n這瓶防曬我已經用了一整個月，清爽到幾乎感覺不到有擦！\n✔ SPF50+ PA++++\n✔ 敏感肌也能用\n👉 用我的專屬折扣碼下單再折 15%'}
+                  className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all resize-y placeholder:text-muted/50 whitespace-pre-wrap"
+                />
+                <p className="text-[10px] text-muted ml-1">
+                  選填。可直接貼上，或匯入純文字檔；換行與 emoji 都會保留。
+                </p>
+                </>
+              )}
             </div>
           </div>
         </>}
@@ -1456,6 +1490,7 @@ export default function AdminCampaigns() {
       name: campaign.name,
       description: campaign.description || '',
       promoCopy: campaign.promo_copy || '',
+      promoCopyFromDescription: Boolean(campaign.promo_copy_from_description),
       budget: Number(campaign.budget || 0),
 
       startDate: campaign.start_date || '',
