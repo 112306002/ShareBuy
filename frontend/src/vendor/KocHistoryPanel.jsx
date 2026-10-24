@@ -88,7 +88,7 @@ export default function KocHistoryPanel({ koc }) {
               <div>
                 <div className="text-xs font-bold text-ink mb-2.5">違規與履約</div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
-                  <Stat label="累計違規次數" value={`${summary.violation_count} 次`} hint="取消任務、逾期未完成都算" warn={summary.violation_count > 0} />
+                  <Stat label="累計違規次數" value={`${summary.violation_count} 次`} hint="任務逾期未完成；退貨終止不算" warn={summary.violation_count > 0} />
                   <Stat label="接案總數" value={`${summary.total_missions} 次`} hint={`進行中 ${summary.ongoing_count} 次`} />
                   <Stat label="正常完成" value={`${summary.completed_count} 次`} />
                   <Stat
