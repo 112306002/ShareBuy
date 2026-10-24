@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Loader2, Printer } from 'lucide-react';
 import api from '../api/index';
@@ -53,7 +53,43 @@ function SectionLabel({ children }) {
   );
 }
 
+// A4 直式、四周留 5mm 邊界時的可列印範圍（跟下方 @page 設定一致）
+const PRINTABLE_WIDTH_MM = 200;
+const PRINTABLE_HEIGHT_MM = 287;
+const PX_PER_MM = 96 / 25.4;
+
+// 列印前量出表單在列印寬度下的高度，超過一頁 A4 就整份等比例縮小（內容與排版不變），
+// 寫進 CSS 變數 --tax-print-zoom 給 @media print 使用。內容高度會變（例如未達門檻時多一行備註），
+// 所以每次列印都重新量；用瀏覽器選單或 Ctrl+P 列印也會觸發 beforeprint。
+function useFitToOnePage(sheetRef) {
+  useEffect(() => {
+    const handleBeforePrint = () => {
+      const sheet = sheetRef.current;
+      if (!sheet) return;
+      const previous = { width: sheet.style.width, maxWidth: sheet.style.maxWidth, padding: sheet.style.padding };
+      // 量的時候先套用列印時的寬度與內距（螢幕上的 md: 樣式跟列印的 print: 樣式相同）
+      sheet.style.width = `${PRINTABLE_WIDTH_MM}mm`;
+      sheet.style.maxWidth = 'none';
+      sheet.style.padding = '10mm';
+      const height = sheet.getBoundingClientRect().height;
+      Object.assign(sheet.style, previous);
+      // 留 3% 餘裕，避免列印時字型換行些微不同而多出一頁
+      const zoom = Math.min(1, (PRINTABLE_HEIGHT_MM * PX_PER_MM * 0.97) / height);
+      sheet.style.setProperty('--tax-print-zoom', zoom.toFixed(3));
+    };
+    const handleAfterPrint = () => sheetRef.current?.style.removeProperty('--tax-print-zoom');
+    window.addEventListener('beforeprint', handleBeforePrint);
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', handleBeforePrint);
+      window.removeEventListener('afterprint', handleAfterPrint);
+    };
+  }, [sheetRef]);
+}
+
 export default function TaxFormPrintView() {
+  const sheetRef = useRef(null);
+  useFitToOnePage(sheetRef);
   const { formId } = useParams();
   const navigate = useNavigate();
   const userId = localStorage.getItem('userId');
@@ -125,7 +161,7 @@ export default function TaxFormPrintView() {
   const { withholdingTax, nhiSupplement, netAmount } = computeTaxes(amount, residency);
 
   return (
-    <div className="min-h-screen bg-mist p-4 md:py-10 md:px-4">
+    <div className="min-h-screen bg-mist p-4 md:py-10 md:px-4 print:min-h-0 print:p-0 print:bg-white">
       {/* 工具列：畫面上看得到，列印時會被 @media print 隱藏 */}
       <div className="no-print max-w-[210mm] mx-auto mb-4 md:mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 sm:gap-0">
         <button
@@ -145,7 +181,7 @@ export default function TaxFormPrintView() {
       </div>
 
       {/* 表單本體 */}
-      <div className="tax-form-sheet max-w-[210mm] mx-auto bg-white shadow-sm border border-edge p-4 md:p-10 rounded-2xl md:rounded-none">
+      <div ref={sheetRef} className="tax-form-sheet max-w-[210mm] mx-auto bg-white shadow-sm border border-edge p-4 md:p-10 rounded-2xl md:rounded-none">
         
         <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between border-b-2 border-brand pb-3 md:pb-4 mb-4 md:mb-6 gap-2 sm:gap-0">
           <h1 className="text-xl md:text-2xl print:text-2xl font-display font-black text-ink tracking-[0.3em] md:tracking-[0.5em] print:tracking-[0.5em]">
@@ -308,14 +344,19 @@ export default function TaxFormPrintView() {
         @media print {
           .no-print { display: none !important; }
           body { background: white !important; }
+          html, body { margin: 0 !important; padding: 0 !important; }
           .tax-form-sheet {
             box-shadow: none !important;
             border: none !important;
             padding: 10mm !important;
-            width: 210mm !important;
-            max-width: 210mm !important;
+            /* 可列印寬度是 210mm 扣掉左右各 5mm 邊界 */
+            width: ${PRINTABLE_WIDTH_MM}mm !important;
+            max-width: ${PRINTABLE_WIDTH_MM}mm !important;
             margin: 0 auto;
             border-radius: 0 !important;
+            /* 整份等比例縮小到一頁（比例由 useFitToOnePage 在列印前算好） */
+            zoom: var(--tax-print-zoom, 1);
+            break-inside: avoid;
           }
           @page { size: A4 portrait; margin: 5mm; }
         }
