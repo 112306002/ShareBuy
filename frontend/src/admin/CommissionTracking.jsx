@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, Search, Ticket } from 'lucide-react';
+import { ChevronDown, Ticket } from 'lucide-react';
 
 const EARNINGS_STATUS_LABELS = {
   pending: '待結算',
@@ -143,8 +143,8 @@ function OrderRows({ items }) {
   );
 }
 
-export default function CommissionTracking({ tracking, loading, error }) {
-  const [search, setSearch] = useState('');
+// search：搜尋框在任務與活動追蹤頁的標題列（跟其他分頁同一個位置），這裡只負責篩選
+export default function CommissionTracking({ tracking, loading, error, search = '' }) {
   const [openKocs, setOpenKocs] = useState(() => new Set());
   const [openMissions, setOpenMissions] = useState(() => new Set());
 
@@ -176,16 +176,6 @@ export default function CommissionTracking({ tracking, loading, error }) {
           <p className="text-[11px] text-muted mt-1">
             依 KOC → 任務分組，點開可看逐筆訂單；已取消（退款）的分潤不算進小計。
           </p>
-        </div>
-        <div className="relative md:w-72">
-          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
-          <input
-            type="text"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder="搜尋 KOC、推薦碼、活動或廠商..."
-            className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-xl text-xs md:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all"
-          />
         </div>
       </div>
 

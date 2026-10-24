@@ -294,6 +294,7 @@ export default function AdminMissions() {
   const [error, setError] = useState(null);
   const [keyword, setKeyword] = useState('');
   const [disableKeyword, setDisableKeyword] = useState('');
+  const [trackingKeyword, setTrackingKeyword] = useState('');
 
   const fetchMissions = async () => {
     setLoading(true);
@@ -406,21 +407,25 @@ export default function AdminMissions() {
           <p className="text-muted mt-1.5 md:mt-2 text-xs md:text-sm font-medium">管理 KOC 的接案進度與推薦碼轉換成效。</p>
         </div>
 
-        {/* 搜尋框：位置同其他管理頁（標題列右側），成效分頁沒有清單所以不顯示 */}
-        {activeTab !== 'performance' && (
-          <div className="relative w-full md:w-64">
-            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
-            <input
-              type="text"
-              value={activeTab === 'missions' ? keyword : disableKeyword}
-              onChange={(e) =>
-                activeTab === 'missions' ? handleKeywordChange(e.target.value) : setDisableKeyword(e.target.value)
-              }
-              placeholder={activeTab === 'missions' ? '搜尋活動、廠商或 KOC...' : '搜尋優惠碼、廠商、活動或 KOC...'}
-              className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-xl text-xs md:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all shadow-sm"
-            />
-          </div>
-        )}
+        {/* 搜尋框：位置同其他管理頁（標題列右側），三個分頁共用位置、各自記住關鍵字 */}
+        <div className="relative w-full md:w-64">
+          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
+          <input
+            type="text"
+            value={{ missions: keyword, performance: trackingKeyword, coupon_disable: disableKeyword }[activeTab]}
+            onChange={(e) => {
+              if (activeTab === 'missions') handleKeywordChange(e.target.value);
+              else if (activeTab === 'performance') setTrackingKeyword(e.target.value);
+              else setDisableKeyword(e.target.value);
+            }}
+            placeholder={{
+              missions: '搜尋活動、廠商或 KOC...',
+              performance: '搜尋 KOC、推薦碼、活動或廠商...',
+              coupon_disable: '搜尋優惠碼、廠商、活動或 KOC...',
+            }[activeTab]}
+            className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-xl text-xs md:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all shadow-sm"
+          />
+        </div>
       </div>
 
       <div className="flex gap-1 sm:gap-4 border-b border-edge pb-px overflow-x-auto custom-scrollbar whitespace-nowrap">
@@ -540,6 +545,7 @@ export default function AdminMissions() {
           tracking={tracking}
           loading={trackingLoading}
           error={trackingError}
+          search={trackingKeyword}
         />
       )}
 
