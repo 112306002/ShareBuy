@@ -97,15 +97,16 @@ function getViewKeyFromPath(pathname) {
 function Sidebar({ currentView, onNavigate, userRole }) {
   const [expandedMenu, setExpandedMenu] = useState('home');
 
+  // group：KOC 工作（接案、收益）／購物／帳號設定，不同組之間畫分隔線（手機版選單 koc/Header.jsx 同樣分組）
   const allMenuItems = [
-    { icon: <Briefcase size={18} />, label: '我的接案', view: 'home', role: 'koc' },
-    { icon: <Sparkles size={18} />, label: '申請成為KOC', view: 'applyKoc', role: 'shopper' },
-    { icon: <FileText size={18} />, label: '我的訂單', view: 'orders' },
-    { icon: <MessageCircle size={18} />, label: '我的訊息', view: 'messages' },
-    { icon: <Heart size={18} />, label: '我的收藏', view: 'favorites' },
-    { icon: <TrendingUp size={18} />, label: '我的收益', view: 'earnings', role: 'koc' },
-    { icon: <User size={18} />, label: '個人資訊', view: 'profile' },
-    { icon: <Lock size={18} />, label: '登入與安全', view: 'security' },
+    { icon: <Briefcase size={18} />, label: '我的接案', view: 'home', role: 'koc', group: 'koc' },
+    { icon: <TrendingUp size={18} />, label: '我的收益', view: 'earnings', role: 'koc', group: 'koc' },
+    { icon: <Sparkles size={18} />, label: '申請成為KOC', view: 'applyKoc', role: 'shopper', group: 'shop' },
+    { icon: <FileText size={18} />, label: '我的訂單', view: 'orders', group: 'shop' },
+    { icon: <MessageCircle size={18} />, label: '我的訊息', view: 'messages', group: 'shop' },
+    { icon: <Heart size={18} />, label: '我的收藏', view: 'favorites', group: 'shop' },
+    { icon: <User size={18} />, label: '個人資訊', view: 'profile', group: 'account' },
+    { icon: <Lock size={18} />, label: '登入與安全', view: 'security', group: 'account' },
   ];
 
   const menuItems = allMenuItems.filter(item => {
@@ -120,9 +121,11 @@ function Sidebar({ currentView, onNavigate, userRole }) {
         {menuItems.map((item, index) => {
           const isActive = currentView === item.view || (item.subItems && item.subItems.some(sub => sub.view === currentView));
           const isExpanded = expandedMenu === item.view;
+          const startsNewGroup = index > 0 && menuItems[index - 1].group !== item.group;
 
           return (
             <div key={index} className="flex flex-col">
+              {startsNewGroup && <div className="mx-3 mb-2 border-t border-edge" />}
               <div
                 onClick={() => {
                   if (item.subItems) {

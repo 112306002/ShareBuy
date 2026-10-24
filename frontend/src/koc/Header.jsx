@@ -347,8 +347,9 @@ export default function Header({
             })}
           </div>
 
+          {/* 第二區：KOC 工作（接案、收益）；一般會員是申請成為 KOC，訪客沒有這區 */}
+          {(userRole === 'koc' || userRole === 'shopper') && (
           <div className="p-4 flex flex-col gap-2 border-b border-edge/30">
-
             {userRole === 'koc' && (
               <>
                 <button
@@ -385,6 +386,11 @@ export default function Header({
               </button>
             )}
 
+          </div>
+          )}
+
+          {/* 第三區：購物 (訂單、收藏、訊息、客服) */}
+          <div className="p-4 flex flex-col gap-2 border-b border-edge/30">
             <button
               onClick={() => handleNavigate('orders')}
               className={`flex items-center gap-3 p-3 rounded-xl font-bold transition-colors ${
@@ -394,10 +400,6 @@ export default function Header({
               <FileText size={20} strokeWidth={2.5} className={['orders', 'order_detail'].includes(activeTab) ? 'text-brand' : ''} />
               我的訂單
             </button>
-          </div>
-
-          {/* 第三區：輔助功能 (收藏、訊息、客服) */}
-          <div className="p-4 flex flex-col gap-2 border-b border-edge/30">
             <button
               onClick={() => handleNavigate('favorites')}
               className="flex items-center gap-3 p-3 rounded-xl font-bold text-muted hover:bg-cream transition-colors"
