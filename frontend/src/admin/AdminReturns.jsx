@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { AlertCircle, Loader2, RefreshCw, RotateCcw, Store, Truck } from 'lucide-react'
+import { AlertCircle, Loader2, RefreshCw, RotateCcw, Search, Store, Truck } from 'lucide-react'
 import { formatCurrency, cn } from '../vendor/lib/utils'
 import {
   getFailedInvoices,
@@ -195,6 +195,8 @@ export default function AdminReturns() {
   const [searchParams] = useSearchParams()
   const initialTab = searchParams.get('tab')
   const [tab, setTab] = useState(TABS.some(item => item.key === initialTab) ? initialTab : 'todo')
+  const [searchInput, setSearchInput] = useState('')
+  const [query, setQuery] = useState('')
   const [returns, setReturns] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -208,7 +210,7 @@ export default function AdminReturns() {
       setLoading(true)
       setError('')
       if (tab === 'invoices') {
-        const response = await getFailedInvoices()
+        const response = await getFailedInvoices(query ? { q: query } : {})
         setFailedInvoices(response.data.orders || [])
         return
       }
@@ -216,6 +218,7 @@ export default function AdminReturns() {
         ...(current.status ? { status: current.status } : {}),
         ...(current.condition ? { condition: current.condition } : {}),
         ...(current.method ? { method: current.method } : {}),
+        ...(query ? { q: query } : {}),
       })
       setReturns(response.data.returns || [])
     } catch (err) {
@@ -224,11 +227,16 @@ export default function AdminReturns() {
     } finally {
       setLoading(false)
     }
-  }, [tab])
+  }, [tab, query])
 
   useEffect(() => {
     load()
   }, [load])
+
+  const handleSearch = event => {
+    event.preventDefault()
+    setQuery(searchInput.trim())
+  }
 
   const handleRetryInvoice = async order => {
     try {
@@ -321,6 +329,28 @@ export default function AdminReturns() {
         </button>
       </div>
 
+      <form onSubmit={handleSearch} className="flex gap-2">
+        <div className="relative flex-1">
+          <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
+          <input
+            value={searchInput}
+            onChange={event => setSearchInput(event.target.value)}
+            placeholder="搜尋訂單編號、消費者姓名／Email／手機、收件人、退貨商品、退貨物流單號"
+            className="w-full bg-white border border-edge rounded-full pl-10 pr-4 py-2.5 text-sm outline-none focus:border-brand focus:ring-4 focus:ring-brand/10"
+          />
+        </div>
+        <button type="submit" className="px-5 py-2.5 rounded-full bg-brand hover:bg-brand-dark text-white text-xs font-bold whitespace-nowrap transition-colors">搜尋</button>
+        {query && (
+          <button
+            type="button"
+            onClick={() => { setSearchInput(''); setQuery('') }}
+            className="px-4 py-2.5 rounded-full border border-edge bg-white text-xs font-bold text-muted whitespace-nowrap"
+          >
+            清除
+          </button>
+        )}
+      </form>
+
       <div className="flex gap-2 overflow-x-auto pb-1">
         {TABS.map(item => (
           <button
@@ -345,7 +375,9 @@ export default function AdminReturns() {
         <div className="py-20 text-center text-sm font-bold text-red-600">{error}</div>
       ) : tab === 'invoices' ? (
         failedInvoices.length === 0 ? (
-          <div className="py-20 text-center text-sm font-bold text-muted">目前沒有開立失敗的銷售發票</div>
+          <div className="py-20 text-center text-sm font-bold text-muted">
+            {query ? `找不到符合「${query}」的開立失敗發票` : '目前沒有開立失敗的銷售發票'}
+          </div>
         ) : (
           <div className="space-y-3">
             {failedInvoices.map(order => (
@@ -365,7 +397,9 @@ export default function AdminReturns() {
           </div>
         )
       ) : returns.length === 0 ? (
-        <div className="py-20 text-center text-sm font-bold text-muted">目前沒有符合的退貨</div>
+        <div className="py-20 text-center text-sm font-bold text-muted">
+          {query ? `找不到符合「${query}」的退貨` : '目前沒有符合的退貨'}
+        </div>
       ) : (
         <div className="space-y-4">
           {returns.map(item => (

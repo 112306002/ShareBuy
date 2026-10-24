@@ -26,7 +26,6 @@ from .views.platform import (
     admin_revert_mission_stage,
     admin_vendor_list,      
     admin_vendor_detail,    
-    admin_vendor_audit,     
     admin_vendor_review,    
     admin_overview,
     admin_review_dashboard,
@@ -395,7 +394,6 @@ urlpatterns = [
     # Platform Admin 平台端 API
     path('platform/vendors', admin_vendor_list, name='admin-vendor-list'),
     path('platform/vendor/detail', admin_vendor_detail, name='admin-vendor-detail'),
-    path('platform/vendor/audit', admin_vendor_audit, name='admin-vendor-audit'),
     path('platform/vendor/review', admin_vendor_review, name='admin-vendor-review'),
     path('platform/admins/create', admin_create_account, name='admin-create-account'),
     path('platform/overview', admin_overview, name='admin-overview'),

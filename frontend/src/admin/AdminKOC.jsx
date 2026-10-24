@@ -4,6 +4,7 @@ import { Search, ClipboardCheck, ChevronRight, Users } from 'lucide-react';
 import { getKOCList, getKOCPendingList } from '../api/platform';
 import { formatApiError } from '../errorMessage';
 import AdminKOCPending from './AdminKOCPending';
+import KocSocialLinks from './KocSocialLinks';
 
 // KOC 帳號管理：「已通過的 KOC」與「待審核申請」用分頁切換（網址 ?tab=pending 直接打開待審核），
 // 待審核分頁旁標出還有幾筆沒審
@@ -180,19 +181,8 @@ export default function AdminKOC() {
 
               <div className="bg-mist rounded-xl p-3.5 mb-4 flex flex-col gap-2 border border-edge/50">
                 <span className="text-[10px] font-bold text-muted">綁定社群</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {koc.ig_account && (
-                    <span className="text-[11px] font-bold text-muted bg-white border border-edge px-2 py-1 rounded-md shadow-sm">IG @{koc.ig_account}</span>
-                  )}
-                  {koc.fb_account && (
-                    <span className="text-[11px] font-bold text-muted bg-white border border-edge px-2 py-1 rounded-md shadow-sm">FB {koc.fb_account}</span>
-                  )}
-                  {koc.threads_account && (
-                    <span className="text-[11px] font-bold text-muted bg-white border border-edge px-2 py-1 rounded-md shadow-sm">Threads @{koc.threads_account}</span>
-                  )}
-                  {!koc.ig_account && !koc.fb_account && !koc.threads_account && (
-                    <span className="text-[11px] font-medium text-muted">未綁定</span>
-                  )}
+                <div>
+                  <KocSocialLinks koc={koc} emptyText="未綁定" />
                 </div>
               </div>
 
@@ -250,19 +240,8 @@ export default function AdminKOC() {
                     </div>
                   </td>
                   <td className="px-6 py-4">
-                    <div className="flex flex-wrap gap-1.5 max-w-[300px]">
-                      {koc.ig_account && (
-                        <span className="inline-block whitespace-nowrap text-xs font-bold text-muted bg-mist border border-edge px-2 py-0.5 rounded-md">IG @{koc.ig_account}</span>
-                      )}
-                      {koc.fb_account && (
-                        <span className="inline-block whitespace-nowrap text-xs font-bold text-muted bg-mist border border-edge px-2 py-0.5 rounded-md">FB {koc.fb_account}</span>
-                      )}
-                      {koc.threads_account && (
-                        <span className="inline-block whitespace-nowrap text-xs font-bold text-muted bg-mist border border-edge px-2 py-0.5 rounded-md">Threads @{koc.threads_account}</span>
-                      )}
-                      {!koc.ig_account && !koc.fb_account && !koc.threads_account && (
-                        <span className="text-xs font-medium text-muted">未綁定</span>
-                      )}
+                    <div>
+                      <KocSocialLinks koc={koc} emptyText="未綁定" />
                     </div>
                   </td>
                   <td className="px-6 py-4">

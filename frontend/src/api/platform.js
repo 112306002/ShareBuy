@@ -87,11 +87,6 @@ export const reviewAdminVendor = (data) => {
   return api.patch('/platform/vendor/review', data)
 }
 
-// 手動新增廠商操作紀錄
-export const createVendorAuditLog = (data) => {
-  return api.post('/platform/vendor/audit', data)
-}
-
 // ======================================================
 // 商品管理（admin 代操任一廠商的商品／組合商品）
 // ======================================================
@@ -219,8 +214,8 @@ export const getPlatformOrders = (params) => {
 }
 
 // 銷售發票開立失敗的訂單
-export const getFailedInvoices = () => {
-  return api.get('/platform/orders/invoice/failed')
+export const getFailedInvoices = (params = {}) => {
+  return api.get('/platform/orders/invoice/failed', { params })
 }
 
 // 重開銷售發票 { order_id }
