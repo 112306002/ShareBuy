@@ -4,7 +4,8 @@
 以前所有 API 都只看參數裡的 vendor_id／Admin_id／User_id 認人，知道別人的編號
 就能冒用對方（例如拿客服的 Admin_id 呼叫退款、拿別人的 User_id 看訂單）。現在：
 
-1. 登入成功時發一組簽章過的 token（JWT，有效期 TOKEN_LIFETIME），裡面記著身分
+1. 登入成功時發一組簽章過的 token（JWT，有效期 TOKEN_LIFETIME；平台管理員較短，見
+   ADMIN_TOKEN_LIFETIME，前端另外有閒置 30 分鐘自動登出），裡面記著身分
    （role）、編號，以及目前密碼雜湊的指紋：改密碼、重設密碼後舊 token 全部失效。
    前端每個請求放在 Authorization: Bearer <token>。
 2. AuthTokenMiddleware 依網址統一檢查（規則見 RULES）：
@@ -24,6 +25,8 @@ from datetime import timedelta
 from django.http import JsonResponse
 
 TOKEN_LIFETIME = timedelta(days=7)
+# 平台管理員能撥款、退款、改權限，登入最多維持一個工作天，時間到就要重新登入
+ADMIN_TOKEN_LIFETIME = timedelta(hours=8)
 
 VENDOR, ADMIN, USER = 'vendor', 'admin', 'user'
 
@@ -90,11 +93,11 @@ def _load_subject(role, subject_id):
     return None
 
 
-def issue_token(role, subject_id, password_hash):
+def issue_token(role, subject_id, password_hash, lifetime=TOKEN_LIFETIME):
     from rest_framework_simplejwt.tokens import AccessToken
 
     token = AccessToken()
-    token.set_exp(lifetime=TOKEN_LIFETIME)
+    token.set_exp(lifetime=lifetime)
     token['role'] = role
     token['sub_id'] = str(subject_id)
     token['pwd'] = _fingerprint(password_hash)
@@ -106,7 +109,7 @@ def issue_vendor_token(vendor):
 
 
 def issue_admin_token(admin):
-    return issue_token(ADMIN, admin.admin_id, admin.password)
+    return issue_token(ADMIN, admin.admin_id, admin.password, lifetime=ADMIN_TOKEN_LIFETIME)
 
 
 def issue_user_token(user):
