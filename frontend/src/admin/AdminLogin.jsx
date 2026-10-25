@@ -5,6 +5,7 @@ import { ShieldCheck, Mail, Lock, ArrowRight, KeyRound, ArrowLeft } from 'lucide
 import LogoIcon from '../assets/logo.jpg';
 import LogoText from '../assets/ShareBuy.png';
 import { formatApiError } from '../errorMessage';
+import { ADMIN_LOGOUT_REASON_KEY } from './useAdminSessionTimeout';
 
 function InputField({ label, hint, icon: Icon, ...props }) {
   return (
@@ -34,7 +35,16 @@ export default function AdminLogin() {
   const [password, setPassword] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [loginError, setLoginError] = useState("");
-  const [loginNotice, setLoginNotice] = useState("");
+  // 閒置或登入時間到被自動登出時，顯示原因（AdminApp 登出前寫進 sessionStorage）
+  const [loginNotice, setLoginNotice] = useState(() => {
+    try {
+      const reason = sessionStorage.getItem(ADMIN_LOGOUT_REASON_KEY) || "";
+      sessionStorage.removeItem(ADMIN_LOGOUT_REASON_KEY);
+      return reason;
+    } catch {
+      return "";
+    }
+  });
 
   // 'login' | 'forgot'（輸入信箱） | 'reset'（輸入驗證碼與新密碼）
   const [mode, setMode] = useState("login");

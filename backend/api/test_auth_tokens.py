@@ -266,3 +266,32 @@ class AdminAndUserTokenTest(TestCase):
         self.assertEqual(res.status_code, 403)
         res = self.client.get('/api/platform/returns', **self._auth(self.admin))
         self.assertEqual(res.status_code, 200, res.content)
+
+
+class AdminTokenLifetimeTest(TestCase):
+    """平台管理員的登入最多 8 小時，廠商與消費者維持 7 天。"""
+
+    def test_admin_token_expires_after_eight_hours(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+
+        from django.utils import timezone
+        from rest_framework_simplejwt.tokens import AccessToken
+
+        from api.auth_tokens import issue_admin_token, issue_user_token, verify_token
+        from api.models import Admins, User
+
+        admin = Admins.objects.create(name='財務', email='lifetime@t.test', password='x', role='finance', status='active')
+        user = User.objects.create(role='koc', name='K', email='lifetime-u@t.test', password='x', phone='0900')
+        admin_token, user_token = issue_admin_token(admin), issue_user_token(user)
+
+        admin_life = AccessToken(admin_token)['exp'] - AccessToken(admin_token)['iat']
+        user_life = AccessToken(user_token)['exp'] - AccessToken(user_token)['iat']
+        self.assertEqual(admin_life, 8 * 3600)
+        self.assertEqual(user_life, 7 * 24 * 3600)
+
+        self.assertIsNotNone(verify_token(admin_token))
+        later = timezone.now() + timedelta(hours=8, minutes=1)
+        with patch('rest_framework_simplejwt.tokens.aware_utcnow', return_value=later):
+            self.assertIsNone(verify_token(admin_token))
+            self.assertIsNotNone(verify_token(user_token))
