@@ -1,16 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowDownToLine,
-  Banknote,
   CheckCircle2,
   Clock3,
-  Download,
   Loader2,
   RefreshCw,
   ReceiptText,
   ShieldCheck,
-  TrendingUp,
   XCircle,
   X
 } from 'lucide-react'
@@ -24,96 +22,27 @@ import {
   getProductCosts,
   updateProductCost,
   retryFeeInvoice,
-  getKocPerformance,
+  getPendingVendorAdjustments,
+  getFinanceVendorList,
 
-  getAdminKocPayouts,
-  getKocPayoutSummary,
-  generateKocPayouts,
-  confirmAdminKocPayout,
-  exportKocPayoutTransfers,
   getPayoutSignatures,
   getPayoutSignatureDetail,
 } from '../api/platform'
 import { getErrorMessage } from '../errorMessage'
 import PayoutSignatureModal from './PayoutSignatureModal'
 import { buildStatement } from './payoutSignatureStatement'
-
-
-// ======================================================
-// 共用工具
-// ======================================================
-
-const money = (value) =>
-  `NT$ ${Number(value || 0).toLocaleString('zh-TW', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`
-
-
-const dateText = (value) => {
-  if (!value) return '—'
-
-  const date = new Date(value)
-
-  if (Number.isNaN(date.getTime())) {
-    return String(value)
-  }
-
-  return date.toLocaleDateString('zh-TW', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  })
-}
-
-
-// 把 User-Agent 縮成「Chrome / macOS」這種看得懂的寫法；完整字串仍保存在後端
-const deviceText = (userAgent) => {
-  if (!userAgent) return '—'
-
-  const browser =
-    /Edg\//.test(userAgent) ? 'Edge'
-      : /OPR\//.test(userAgent) ? 'Opera'
-        : /(Chrome|CriOS)\//.test(userAgent) ? 'Chrome'
-          : /(Firefox|FxiOS)\//.test(userAgent) ? 'Firefox'
-            : /Safari\//.test(userAgent) ? 'Safari'
-              : '其他瀏覽器'
-
-  const os =
-    /iPhone|iPad|iPod/.test(userAgent) ? 'iOS'
-      : /Android/.test(userAgent) ? 'Android'
-        : /Mac OS X|Macintosh/.test(userAgent) ? 'macOS'
-          : /Windows/.test(userAgent) ? 'Windows'
-            : /Linux/.test(userAgent) ? 'Linux'
-              : '其他系統'
-
-  return `${browser} / ${os}`
-}
-
-
-const dateTimeText = (value) => {
-  if (!value) return '—'
-
-  const date = new Date(value)
-
-  if (Number.isNaN(date.getTime())) {
-    return String(value)
-  }
-
-  return date.toLocaleString('zh-TW', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
-
-
-const roasText = (roas) =>
-  roas === null || roas === undefined
-    ? '—'
-    : `${Number(roas).toFixed(2)}x`
+import {
+  money,
+  dateText,
+  deviceText,
+  dateTimeText,
+} from './financeUtils'
+import {
+  StatusBadge,
+  SummaryCard,
+  EmptyState,
+  ActionButton,
+} from './financeShared'
 
 
 const previousMonthValue = () => {
@@ -141,190 +70,11 @@ const monthLabel = (value) => {
 }
 
 
-const normalizeKocList = (data) => {
-  if (Array.isArray(data)) return data
-  if (Array.isArray(data?.payouts)) return data.payouts
-  return []
-}
-
-
-// ======================================================
-// 狀態
-// ======================================================
-
-const PAYOUT_BATCH_STATUS = {
-  draft: [
-    '月結建立中',
-    'bg-mist text-muted',
-  ],
-  ready: [
-    '待撥款',
-    'bg-cream text-gold-ink',
-  ],
-  paid: [
-    '已撥款',
-    'bg-[#EEF7F0] text-[#2F6F45]',
-  ],
-  failed: [
-    '撥款失敗',
-    'bg-[#FFF0F0] text-[#D93025]',
-  ],
-  cancelled: [
-    '已取消',
-    'bg-mist text-muted',
-  ],
-  adjusted: [
-    '已調整',
-    'bg-mist text-muted',
-  ],
-}
-
-
-const KOC_STATUS = {
-  pending: [
-    '待撥款',
-    'bg-cream text-gold-ink',
-  ],
-  completed: [
-    '已撥款',
-    'bg-[#EEF7F0] text-[#2F6F45]',
-  ],
-  paid: [
-    '已撥款',
-    'bg-[#EEF7F0] text-[#2F6F45]',
-  ],
-  failed: [
-    '撥款失敗',
-    'bg-[#FFF0F0] text-[#D93025]',
-  ],
-}
-
-
-function StatusBadge({
-  status,
-  type = 'batch',
-}) {
-  let map = PAYOUT_BATCH_STATUS
-
-  if (type === 'koc') {
-    map = KOC_STATUS
-  }
-
-  const [label, style] =
-    map[status] || [
-      status || '未知',
-      'bg-mist text-muted',
-    ]
-
-  return (
-    <span
-      className={`inline-flex items-center rounded-full px-2.5 py-1 text-[10px] font-bold whitespace-nowrap ${style}`}
-    >
-      {label}
-    </span>
-  )
-}
-
-
-// ======================================================
-// 小元件
-// ======================================================
-
-function SummaryCard({
-  title,
-  value,
-  displayValue,
-  hint,
-  icon: Icon,
-  emphasis = false,
-}) {
-  return (
-    <div
-      className={`rounded-[1.5rem] border p-5 ${
-        emphasis
-          ? 'border-edge bg-cream'
-          : 'border-edge bg-white'
-      }`}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-[10px] font-bold tracking-wider text-muted">
-            {title}
-          </p>
-
-          <p className="mt-2 text-xl font-black text-ink">
-            {displayValue ?? money(value)}
-          </p>
-        </div>
-
-        <div
-          className={`flex h-10 w-10 items-center justify-center rounded-xl ${
-            emphasis
-              ? 'bg-white text-brand'
-              : 'bg-cream text-gold'
-          }`}
-        >
-          <Icon size={18} />
-        </div>
-      </div>
-
-      {hint && (
-        <p className="mt-3 text-[10px] leading-relaxed text-muted">
-          {hint}
-        </p>
-      )}
-    </div>
-  )
-}
-
-
-function EmptyState({ children }) {
-  return (
-    <div className="py-14 text-center text-xs font-bold text-muted">
-      {children}
-    </div>
-  )
-}
-
-
-function ActionButton({
-  children,
-  onClick,
-  disabled,
-  danger = false,
-  primary = false,
-}) {
-  let style =
-    'border border-edge bg-white text-ink hover:bg-cream'
-
-  if (danger) {
-    style =
-      'border border-[#FFD7D2] bg-[#FFF0F0] text-[#D93025] hover:bg-[#FFE7E7]'
-  }
-
-  if (primary) {
-    style =
-      'border border-brand bg-brand text-white hover:bg-brand-dark'
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className={`rounded-xl px-3 py-2 text-[10px] font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${style}`}
-    >
-      {children}
-    </button>
-  )
-}
-
-
 // ======================================================
 // 主頁
 // ======================================================
 
-export default function AdminFinance() {
+export default function AdminVendorFinance() {
   const adminId =
     localStorage.getItem('admin_id')
 
@@ -367,11 +117,19 @@ export default function AdminFinance() {
   const [payoutBatches, setPayoutBatches] =
     useState([])
 
-  // KOC 合作成效
-  const [kocPerformance, setKocPerformance] =
-    useState(null)
+  const [goodsVendorFilter, setGoodsVendorFilter] =
+    useState('')
 
-  const [kocPerformanceError, setKocPerformanceError] =
+  // 「指定廠商」篩選用的完整廠商清單（平台上所有廠商，不限於已有貨款資料的）
+  const [allVendors, setAllVendors] =
+    useState([])
+
+  // 廠商待扣欠款：退貨扣回貨款等還沒被扣的項目，等廠商下一次月結單才會扣除；
+  // 若廠商之後沒有符合資格的訂單，這筆欠款會一直卡著
+  const [pendingAdjustments, setPendingAdjustments] =
+    useState([])
+
+  const [pendingAdjustmentsError, setPendingAdjustmentsError] =
     useState('')
 
   // 商品成本價
@@ -393,14 +151,7 @@ export default function AdminFinance() {
   const [costKeyword, setCostKeyword] =
     useState('')
 
-  // KOC
-  const [kocPayouts, setKocPayouts] =
-    useState([])
-
   // --- 網頁內建彈窗狀態 (Modal & Toast) ---
-  // KOC 分潤摘要（可產生撥款、勞報單審核中…）與上一次產生撥款時被略過的 KOC
-  const [kocSummary, setKocSummary] = useState(null)
-  const [kocSkipped, setKocSkipped] = useState([])
   const [toast, setToast] = useState({ show: false, msg: '', type: 'success' })
   const [modal, setModal] = useState({
     show: false,
@@ -456,11 +207,10 @@ export default function AdminFinance() {
         const [
           readyRes,
           batchRes,
-          kocRes,
           signatureRes,
           costRes,
-          performanceRes,
-          kocSummaryRes,
+          pendingAdjustmentsRes,
+          vendorListRes,
         ] = await Promise.all([
           getMonthlyPayoutReadyVendors({
             Admin_id: adminId,
@@ -471,14 +221,10 @@ export default function AdminFinance() {
             Admin_id: adminId,
           }),
 
-          getAdminKocPayouts({
-            Admin_id: adminId,
-            status: 'pending',
-          }),
-
           // 簽核紀錄載入失敗只影響「撥款簽核紀錄」分頁，不拖垮整個財務頁
           getPayoutSignatures({
             Admin_id: adminId,
+            payout_type: 'vendor_payout_batch',
           }).catch((err) => {
             console.error('撥款簽核紀錄載入失敗', err)
             return { failed: true, err }
@@ -492,17 +238,19 @@ export default function AdminFinance() {
             return { failed: true, err }
           }),
 
-          getKocPerformance({
+          // 待扣欠款列表同樣獨立，失敗只影響該區塊
+          getPendingVendorAdjustments({
             Admin_id: adminId,
           }).catch((err) => {
-            console.error('KOC 合作成效載入失敗', err)
+            console.error('廠商待扣欠款載入失敗', err)
             return { failed: true, err }
           }),
 
-          getKocPayoutSummary({
+          // 廠商清單只影響「指定廠商」篩選選單，失敗不拖垮整頁
+          getFinanceVendorList({
             Admin_id: adminId,
           }).catch((err) => {
-            console.error('KOC 分潤摘要載入失敗', err)
+            console.error('廠商清單載入失敗', err)
             return { failed: true, err }
           }),
         ])
@@ -515,12 +263,8 @@ export default function AdminFinance() {
           batchRes.data?.batches || []
         )
 
-        setKocPayouts(
-          normalizeKocList(kocRes.data)
-        )
-
-        setKocSummary(
-          kocSummaryRes.failed ? null : kocSummaryRes.data
+        setAllVendors(
+          vendorListRes.data?.vendors || []
         )
 
         setSignatures(
@@ -543,18 +287,18 @@ export default function AdminFinance() {
             : ''
         )
 
-        setKocPerformance(
-          performanceRes.failed ? null : performanceRes.data
+        setPendingAdjustments(
+          pendingAdjustmentsRes.data?.adjustments || []
         )
 
-        setKocPerformanceError(
-          performanceRes.failed
-            ? getErrorMessage(performanceRes.err, 'KOC 合作成效載入失敗，請稍後再試。')
+        setPendingAdjustmentsError(
+          pendingAdjustmentsRes.failed
+            ? getErrorMessage(pendingAdjustmentsRes.err, '廠商待扣欠款載入失敗，請稍後再試。')
             : ''
         )
       } catch (err) {
         console.error(
-          'AdminFinance 載入失敗',
+          'AdminVendorFinance 載入失敗',
           err
         )
 
@@ -580,19 +324,19 @@ export default function AdminFinance() {
   // 統計
   // ======================================================
 
-  const goodsSummary = useMemo(() => {
+  const summarizeGoods = (vendors, batches) => {
     let readyAmount = 0
     let pendingAmount = 0
     let paidAmount = 0
     let failedAmount = 0
 
-    readyVendors.forEach((item) => {
+    vendors.forEach((item) => {
       readyAmount += Number(
         item.Amount_due || 0
       )
     })
 
-    payoutBatches.forEach((batch) => {
+    batches.forEach((batch) => {
       const amount = Number(
         batch.Amount_due || 0
       )
@@ -620,7 +364,61 @@ export default function AdminFinance() {
       paidAmount,
       failedAmount,
     }
-  }, [readyVendors, payoutBatches])
+  }
+
+  const goodsSummary = useMemo(
+    () => summarizeGoods(readyVendors, payoutBatches),
+    [readyVendors, payoutBatches]
+  )
+
+  // 廠商下拉選單：從待產生與已產生的貨款紀錄裡收集出現過的廠商
+  // 「指定廠商」選單列出平台上所有廠商，不只限於已經有貨款資料的
+  const goodsVendorOptions = useMemo(
+    () =>
+      allVendors.map((vendor) => ({
+        id: vendor.Vendor_id,
+        name: vendor.Vendor_name || vendor.Vendor_id,
+      })),
+    [allVendors]
+  )
+
+  const filteredReadyVendors = useMemo(
+    () =>
+      goodsVendorFilter
+        ? readyVendors.filter((item) => item.Vendor_id === goodsVendorFilter)
+        : readyVendors,
+    [readyVendors, goodsVendorFilter]
+  )
+
+  const filteredPayoutBatches = useMemo(
+    () =>
+      goodsVendorFilter
+        ? payoutBatches.filter((item) => item.Vendor_id === goodsVendorFilter)
+        : payoutBatches,
+    [payoutBatches, goodsVendorFilter]
+  )
+
+  // 選了特定廠商時，貨款分頁裡的統計與列表都只看這個廠商
+  const filteredGoodsSummary = useMemo(
+    () => summarizeGoods(filteredReadyVendors, filteredPayoutBatches),
+    [filteredReadyVendors, filteredPayoutBatches]
+  )
+
+  const filteredPendingAdjustments = useMemo(
+    () =>
+      goodsVendorFilter
+        ? pendingAdjustments.filter((item) => item.Vendor_id === goodsVendorFilter)
+        : pendingAdjustments,
+    [pendingAdjustments, goodsVendorFilter]
+  )
+
+  const stuckAdjustmentsSummary = useMemo(() => {
+    const stuckItems = pendingAdjustments.filter((item) => item.Stuck)
+    return {
+      count: stuckItems.length,
+      amount: stuckItems.reduce((sum, item) => sum + Number(item.amount || 0), 0),
+    }
+  }, [pendingAdjustments])
 
 
   const costVendors = useMemo(() => {
@@ -648,23 +446,6 @@ export default function AdminFinance() {
       (!keyword || (item.Product_name || '').toLowerCase().includes(keyword))
     )
   }, [productCosts, costVendorFilter, costMissingOnly, costKeyword])
-
-
-  const pendingKocAmount =
-    useMemo(
-      () =>
-        kocPayouts.reduce(
-          (sum, item) =>
-            sum +
-            Number(
-              item.Amount ??
-                item.amount ??
-                0
-            ),
-          0
-        ),
-      [kocPayouts]
-    )
 
 
   // ======================================================
@@ -737,38 +518,6 @@ export default function AdminFinance() {
           await loadAll(false)
         } catch (err) {
           showToast(getErrorMessage(err, '批次產生貨款月結單失敗'), 'error')
-        } finally {
-          setProcessingKey('')
-        }
-      }
-    })
-  }
-
-
-  // 產生本期 KOC 撥款：勞報單都核准、金額達最低撥款金額的 KOC，各產生一筆待撥款，
-  // 出現在下方「KOC 待撥款」；沒產生的會列出原因
-  const handleGenerateKocPayouts = () => {
-    const ready = kocSummary?.ready
-    openModal({
-      type: 'confirm',
-      title: '產生本期 KOC 撥款',
-      msg: ready
-        ? `目前有 ${ready.count} 位 KOC、共 ${money(ready.amount)} 可以產生撥款，確定要產生嗎？`
-        : '確定要為勞報單已審核通過的 KOC 產生撥款嗎？',
-      onConfirm: async () => {
-        closeModal()
-        const key = 'koc-generate'
-        setProcessingKey(key)
-        try {
-          const res = await generateKocPayouts({ Admin_id: adminId })
-          if (res.data?.success === false) {
-            throw new Error(res.data.err || '產生 KOC 撥款失敗')
-          }
-          setKocSkipped(res.data?.skipped || [])
-          showToast(`已產生 ${res.data?.generated_count || 0} 筆 KOC 撥款。`, 'success')
-          await loadAll(false)
-        } catch (err) {
-          showToast(getErrorMessage(err, '產生 KOC 撥款失敗'), 'error')
         } finally {
           setProcessingKey('')
         }
@@ -892,62 +641,8 @@ export default function AdminFinance() {
 
 
   // ======================================================
-  // KOC
+  // 簽核紀錄
   // ======================================================
-
-  const handleConfirmKocPayout =
-    (payout, newStatus) => {
-      const payoutId =
-        payout.Payout_id ??
-        payout.payout_id
-
-      const amount =
-        payout.Amount ??
-        payout.amount ??
-        0
-
-      const payeeName =
-        payout.Koc_name ?? ''
-
-      setSignRequest({
-        title:
-          newStatus === 'completed'
-            ? '簽核：確認 KOC 撥款已匯出'
-            : '簽核：KOC 撥款匯款失敗',
-        action: newStatus,
-        successMsg: 'KOC 撥款簽核完成！',
-        summary: [
-          { label: '撥款單號', value: `#${payoutId}` },
-          { label: '收款 KOC', value: payeeName },
-          { label: '收款帳戶', value: payout.Bank_display },
-          { label: '金額', value: money(amount) },
-          { label: '申請日期', value: dateText(payout.Payout_date) },
-        ],
-        statement: buildStatement({
-          typeLabel: 'KOC 分潤撥款',
-          refId: payoutId,
-          payeeName,
-          amount,
-          action: newStatus,
-        }),
-        submit: async (signature) => {
-          const res =
-            await confirmAdminKocPayout({
-              Admin_id: adminId,
-              payout_id: payoutId,
-              status: newStatus,
-              Password: signature.Password,
-              Agree: signature.Agree,
-              Signature_image: signature.Signature_image,
-            })
-
-          if (res.data?.success === false) {
-            throw new Error(res.data.err || 'KOC 撥款處理失敗')
-          }
-        },
-      })
-    }
-
 
   const handleRetryFeeInvoice = async (batch) => {
     const key = `fee-invoice-${batch.Batch_id}`
@@ -995,43 +690,6 @@ export default function AdminFinance() {
   }
 
 
-  const handleExportKoc = async () => {
-    try {
-      const res =
-        await exportKocPayoutTransfers({
-          Admin_id: adminId,
-          status: 'pending',
-        })
-
-      const blob =
-        new Blob([res.data], {
-          type: 'text/csv;charset=utf-8;',
-        })
-
-      const url =
-        window.URL.createObjectURL(blob)
-
-      const link =
-        document.createElement('a')
-
-      link.href = url
-
-      link.download =
-        `koc_payouts_${new Date()
-          .toISOString()
-          .slice(0, 10)}.csv`
-
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-
-      window.URL.revokeObjectURL(url)
-    } catch (err) {
-      showToast(err.response?.data?.err || '匯出 KOC 撥款 CSV 失敗', 'error')
-    }
-  }
-
-
   // ======================================================
   // Tabs
   // ======================================================
@@ -1048,14 +706,9 @@ export default function AdminFinance() {
       icon: ReceiptText,
     },
     {
-      key: 'koc',
-      label: 'KOC 分潤',
-      icon: Banknote,
-    },
-    {
-      key: 'performance',
-      label: 'KOC 合作成效',
-      icon: TrendingUp,
+      key: 'adjustments',
+      label: '廠商待扣欠款',
+      icon: AlertTriangle,
     },
     {
       key: 'signatures',
@@ -1094,15 +747,14 @@ export default function AdminFinance() {
       {/* Header */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <p className="font-mono text-brand font-medium text-[10px] md:text-xs tracking-[0.25em] mb-2 md:mb-2.5 uppercase">FINANCE</p>
+          <p className="font-mono text-brand font-medium text-[10px] md:text-xs tracking-[0.25em] mb-2 md:mb-2.5 uppercase">VENDOR FINANCE</p>
           <h1 className="text-2xl md:text-[28px] font-display font-bold text-ink">
-            平台財務管理
+            廠商財務管理
           </h1>
 
           <p className="mt-2 max-w-3xl text-[11px] leading-relaxed text-muted sm:text-xs">
             消費者付款由 ShareBuy 代收，平台依跟廠商談好的收貨成本價，
-            每月結算撥款給廠商；售價與成本價的差額是平台收入，KOC
-            分潤也由平台負擔。
+            每月結算撥款給廠商；售價與成本價的差額是平台收入。
           </p>
         </div>
 
@@ -1141,8 +793,8 @@ export default function AdminFinance() {
       )}
 
 
-      {/* 全站財務摘要 */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* 廠商財務摘要 */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <SummaryCard
           title="待撥廠商貨款"
           value={
@@ -1158,13 +810,6 @@ export default function AdminFinance() {
           displayValue={`${missingCostCount} 項`}
           hint="未設定成本價的商品賣出後，貨款會暫停月結"
           icon={ReceiptText}
-        />
-
-        <SummaryCard
-          title="待撥 KOC 分潤"
-          value={pendingKocAmount}
-          hint={`${kocPayouts.length} 筆待處理`}
-          icon={Banknote}
         />
 
         <SummaryCard
@@ -1209,23 +854,46 @@ export default function AdminFinance() {
       ================================================== */}
       {activeTab === 'goods' && (
         <section className="space-y-5">
-          {/* 月份工具列 */}
+          {/* 月份與廠商工具列 */}
           <div className="flex flex-col gap-3 rounded-[1.5rem] border border-edge bg-white p-5 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="text-[10px] font-bold tracking-wider text-muted">
-                月結月份
-              </p>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div>
+                <p className="text-[10px] font-bold tracking-wider text-muted">
+                  月結月份
+                </p>
 
-              <input
-                type="month"
-                value={selectedMonth}
-                onChange={(event) =>
-                  setSelectedMonth(
-                    event.target.value
-                  )
-                }
-                className="mt-2 rounded-xl border border-edge bg-white px-3 py-2 text-sm font-bold text-ink outline-none focus:border-gold"
-              />
+                <input
+                  type="month"
+                  value={selectedMonth}
+                  onChange={(event) =>
+                    setSelectedMonth(
+                      event.target.value
+                    )
+                  }
+                  className="mt-2 rounded-xl border border-edge bg-white px-3 py-2 text-sm font-bold text-ink outline-none focus:border-gold"
+                />
+              </div>
+
+              <div>
+                <p className="text-[10px] font-bold tracking-wider text-muted">
+                  指定廠商
+                </p>
+
+                <select
+                  value={goodsVendorFilter}
+                  onChange={(event) =>
+                    setGoodsVendorFilter(event.target.value)
+                  }
+                  className="mt-2 rounded-xl border border-edge bg-white px-3 py-2 text-sm font-bold text-ink outline-none focus:border-gold"
+                >
+                  <option value="">全部廠商</option>
+                  {goodsVendorOptions.map((vendor) => (
+                    <option key={vendor.id} value={vendor.id}>
+                      {vendor.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="text-[10px] leading-relaxed text-muted sm:text-right">
@@ -1251,16 +919,16 @@ export default function AdminFinance() {
                 selectedMonth
               )}待產生月結`}
               value={
-                goodsSummary.readyAmount
+                filteredGoodsSummary.readyAmount
               }
-              hint={`${readyVendors.length} 個廠商`}
+              hint={`${filteredReadyVendors.length} 個廠商`}
               icon={Clock3}
             />
 
             <SummaryCard
               title="已產生待撥貨款"
               value={
-                goodsSummary.pendingAmount
+                filteredGoodsSummary.pendingAmount
               }
               hint="已建立貨款月結單"
               icon={ArrowDownToLine}
@@ -1270,7 +938,7 @@ export default function AdminFinance() {
             <SummaryCard
               title="累計已撥貨款"
               value={
-                goodsSummary.paidAmount
+                filteredGoodsSummary.paidAmount
               }
               hint="所有月份累計"
               icon={CheckCircle2}
@@ -1279,7 +947,7 @@ export default function AdminFinance() {
             <SummaryCard
               title="撥款異常"
               value={
-                goodsSummary.failedAmount
+                filteredGoodsSummary.failedAmount
               }
               hint="需要重新確認銀行撥款"
               icon={XCircle}
@@ -1302,7 +970,7 @@ export default function AdminFinance() {
                 </p>
               </div>
 
-              {readyVendors.length >
+              {!goodsVendorFilter && readyVendors.length >
                 0 && (
                 <ActionButton
                   primary
@@ -1322,9 +990,11 @@ export default function AdminFinance() {
               )}
             </div>
 
-            {readyVendors.length === 0 ? (
+            {filteredReadyVendors.length === 0 ? (
               <EmptyState>
-                目前沒有符合此月份貨款月結資格的廠商
+                {goodsVendorFilter
+                  ? '這個廠商這個月份沒有符合資格的貨款'
+                  : '目前沒有符合此月份貨款月結資格的廠商'}
               </EmptyState>
             ) : (
               <div className="overflow-x-auto">
@@ -1354,7 +1024,7 @@ export default function AdminFinance() {
                   </thead>
 
                   <tbody className="divide-y divide-edge">
-                    {readyVendors.map(
+                    {filteredReadyVendors.map(
                       (vendor) => (
                         <tr
                           key={
@@ -1454,10 +1124,10 @@ export default function AdminFinance() {
               </p>
             </div>
 
-            {payoutBatches.length ===
+            {filteredPayoutBatches.length ===
             0 ? (
               <EmptyState>
-                尚無貨款月結紀錄
+                {goodsVendorFilter ? '這個廠商尚無貨款月結紀錄' : '尚無貨款月結紀錄'}
               </EmptyState>
             ) : (
               <div className="overflow-x-auto">
@@ -1499,7 +1169,7 @@ export default function AdminFinance() {
                   </thead>
 
                   <tbody className="divide-y divide-edge">
-                    {payoutBatches.map(
+                    {filteredPayoutBatches.map(
                       (batch) => (
                         <tr
                           key={
@@ -1864,380 +1534,105 @@ export default function AdminFinance() {
 
 
       {/* ==================================================
-          KOC 合作成效
+          廠商待扣欠款
       ================================================== */}
-      {activeTab === 'performance' && (
+      {activeTab === 'adjustments' && (
         <section className="space-y-5">
-          {kocPerformanceError ? (
-            <div className="rounded-[1.5rem] border border-edge bg-white">
-              <EmptyState>
-                {kocPerformanceError}
-              </EmptyState>
-            </div>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <SummaryCard
-                  title="KOC 帶來淨營業額"
-                  value={kocPerformance?.total?.net_sales || 0}
-                  hint={`${kocPerformance?.total?.net_order_count || 0} 張有效訂單（已扣除取消與退款）`}
-                  icon={TrendingUp}
-                  emphasis
-                />
+          <div className="flex flex-col gap-3 rounded-[1.5rem] border border-edge bg-white p-5 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="text-[10px] font-bold tracking-wider text-muted">
+                指定廠商
+              </p>
 
-                <SummaryCard
-                  title="平台付出 KOC 分潤"
-                  value={kocPerformance?.total?.commission || 0}
-                  hint="KOC 分潤全部由平台負擔，已排除退貨收回的部分"
-                  icon={Banknote}
-                />
-
-                <SummaryCard
-                  title="平台毛利"
-                  value={kocPerformance?.total?.gross_profit || 0}
-                  hint={
-                    kocPerformance?.total?.cost_complete === false
-                      ? '有商品尚未設定成本價，毛利偏高、僅供參考'
-                      : '淨營業額 − 商品成本價 − KOC 分潤'
-                  }
-                  icon={ReceiptText}
-                />
-
-                <SummaryCard
-                  title="ROAS"
-                  displayValue={roasText(kocPerformance?.total?.roas)}
-                  hint="淨營業額 ÷ KOC 分潤；大於 1 代表帶來的營業額高於付出的分潤"
-                  icon={CheckCircle2}
-                />
-              </div>
-
-
-              <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
-                <div className="border-b border-edge bg-mist px-5 py-4">
-                  <h2 className="text-sm font-black text-ink">
-                    各活動合作成效
-                  </h2>
-
-                  <p className="mt-1 text-[10px] text-muted">
-                    透過 KOC 優惠碼帶出的銷售。商品成本優先用訂單完成時的成本價，還沒完成的訂單用商品目前的成本價。
-                  </p>
-                </div>
-
-                {!kocPerformance?.campaigns?.length ? (
-                  <EmptyState>
-                    目前還沒有 KOC 優惠碼帶出的訂單
-                  </EmptyState>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full min-w-[900px]">
-                      <thead className="border-b border-edge">
-                        <tr className="text-left text-[10px] font-bold text-muted">
-                          <th className="px-5 py-3">活動</th>
-                          <th className="px-5 py-3 text-right">GMV</th>
-                          <th className="px-5 py-3 text-right">淨營業額</th>
-                          <th className="px-5 py-3 text-right">商品成本</th>
-                          <th className="px-5 py-3 text-right">KOC 分潤</th>
-                          <th className="px-5 py-3 text-right">平台毛利</th>
-                          <th className="px-5 py-3 text-right">ROAS</th>
-                        </tr>
-                      </thead>
-
-                      <tbody className="divide-y divide-edge">
-                        {kocPerformance.campaigns.map((row) => (
-                          <tr key={row.campaign_id} className="text-xs text-ink">
-                            <td className="px-5 py-4">
-                              <p className="font-bold">{row.campaign_name || '（未命名活動）'}</p>
-                              <p className="text-[10px] text-muted">
-                                {row.vendor_name || row.vendor_id}・{row.order_count} 單，淨 {row.net_order_count} 單
-                              </p>
-                            </td>
-                            <td className="px-5 py-4 text-right">{money(row.gmv)}</td>
-                            <td className="px-5 py-4 text-right font-bold">{money(row.net_sales)}</td>
-                            <td className="px-5 py-4 text-right text-muted">
-                              {money(row.cost)}
-                              {!row.cost_complete && (
-                                <p className="text-[9px] font-bold text-brand">成本不完整</p>
-                              )}
-                            </td>
-                            <td className="px-5 py-4 text-right text-muted">{money(row.commission)}</td>
-                            <td className={`px-5 py-4 text-right font-bold ${row.gross_profit < 0 ? 'text-[#D93025]' : 'text-[#2F6F45]'}`}>
-                              {money(row.gross_profit)}
-                            </td>
-                            <td className={`px-5 py-4 text-right font-black ${
-                              row.roas === null
-                                ? 'text-muted'
-                                : row.roas >= 1
-                                  ? 'text-brand'
-                                  : 'text-[#D93025]'
-                            }`}>
-                              {roasText(row.roas)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-        </section>
-      )}
-
-
-      {/* ==================================================
-          KOC 分潤
-      ================================================== */}
-      {activeTab === 'koc' && (
-        <section className="space-y-5">
-          {/* KOC 分潤流程：訂單完成 → 分潤可提領 → KOC 交勞報單 → 財務審核 → 產生撥款 → 匯款確認 */}
-          <div className="rounded-[1.5rem] border border-edge bg-mist px-5 py-4 text-[11px] leading-relaxed text-muted">
-            <span className="font-black text-ink">撥款流程：</span>
-            訂單完成後分潤進到 KOC 錢包 → KOC 交勞報單申報 → 在「勞報單審核」核准 →
-            按下方「產生本期 KOC 撥款」→ 匯款後在「KOC 待撥款」確認並完成電子簽核。
-            KOC 所有分潤都申報並核准、且金額達 {money(kocSummary?.min_payout_amount ?? 16)} 以上才會產生撥款。
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <SummaryCard
-              title="KOC 待撥款"
-              value={pendingKocAmount}
-              hint={`已產生、等待匯款確認的撥款，共 ${kocPayouts.length} 筆`}
-              icon={Banknote}
-              emphasis
-            />
-
-            <SummaryCard
-              title="可產生撥款"
-              value={kocSummary?.ready?.amount ?? 0}
-              hint={`勞報單都已核准、還沒產生撥款，共 ${kocSummary?.ready?.count ?? 0} 位 KOC`}
-              icon={CheckCircle2}
-            />
-
-            <SummaryCard
-              title="勞報單審核中"
-              value={kocSummary?.reviewing?.amount ?? 0}
-              hint={`已交勞報單、等待審核，共 ${kocSummary?.reviewing?.count ?? 0} 張（到「勞報單審核」處理）`}
-              icon={ReceiptText}
-            />
-
-            <SummaryCard
-              title="尚未申報／被退回"
-              value={(kocSummary?.undeclared?.amount ?? 0) + (kocSummary?.rejected?.amount ?? 0)}
-              hint={`還沒交勞報單 ${money(kocSummary?.undeclared?.amount ?? 0)}・勞報單被退回 ${money(kocSummary?.rejected?.amount ?? 0)}，要等 KOC 申報或重新上傳`}
-              icon={ReceiptText}
-            />
-          </div>
-
-          {kocSkipped.length > 0 && (
-            <div className="rounded-[1.5rem] border border-edge bg-white px-5 py-4">
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="text-xs font-black text-ink">上次產生撥款時略過的 KOC（{kocSkipped.length} 位）</h3>
-                <button type="button" onClick={() => setKocSkipped([])} className="text-[10px] font-bold text-muted hover:text-ink">
-                  收起
-                </button>
-              </div>
-              <ul className="mt-2 divide-y divide-cream text-[11px]">
-                {kocSkipped.map((item) => (
-                  <li key={item.koc_id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-                    <span className="font-bold text-ink">{item.koc_name || item.koc_id}</span>
-                    <span className="text-muted">
-                      {item.reason}
-                      {item.undeclared_amount ? `・未申報 ${money(item.undeclared_amount)}` : ''}
-                      {item.unapproved_amount ? `・未核准 ${money(item.unapproved_amount)}` : ''}
-                      {item.amount ? `・${money(item.amount)}` : ''}
-                    </span>
-                  </li>
+              <select
+                value={goodsVendorFilter}
+                onChange={(event) =>
+                  setGoodsVendorFilter(event.target.value)
+                }
+                className="mt-2 rounded-xl border border-edge bg-white px-3 py-2 text-sm font-bold text-ink outline-none focus:border-gold"
+              >
+                <option value="">全部廠商</option>
+                {goodsVendorOptions.map((vendor) => (
+                  <option key={vendor.id} value={vendor.id}>
+                    {vendor.name}
+                  </option>
                 ))}
-              </ul>
+              </select>
             </div>
-          )}
 
+            {stuckAdjustmentsSummary.count > 0 && (
+              <div className="text-[10px] leading-relaxed text-[#D93025] sm:text-right">
+                <p className="font-black">
+                  {stuckAdjustmentsSummary.count} 筆（共 {money(stuckAdjustmentsSummary.amount)}）卡住、可能永遠扣不到
+                </p>
+                <p>目前沒有排隊等撥款的訂單，需要另外跟廠商對帳。</p>
+              </div>
+            )}
+          </div>
 
           <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
-            <div className="flex flex-col gap-3 border-b border-edge bg-mist px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 className="text-sm font-black text-ink">
-                  KOC 待撥款
-                </h2>
+            <div className="border-b border-edge bg-mist px-5 py-4">
+              <h2 className="text-sm font-black text-ink">
+                廠商待扣欠款
+              </h2>
 
-                <p className="mt-1 text-[10px] text-muted">
-                  勞報單審核通過後按「產生本期 KOC 撥款」產生，財務匯款後在這裡確認並完成電子簽核。
-                </p>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <ActionButton
-                  primary
-                  onClick={handleGenerateKocPayouts}
-                  disabled={processingKey === 'koc-generate'}
-                >
-                  {processingKey === 'koc-generate' ? '產生中...' : '產生本期 KOC 撥款'}
-                </ActionButton>
-
-                <ActionButton
-                  onClick={handleExportKoc}
-                  disabled={
-                    kocPayouts.length === 0
-                  }
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Download size={13} />
-                    匯出 CSV
-                  </span>
-                </ActionButton>
-              </div>
+              <p className="mt-1 text-[10px] text-muted">
+                撥款後才發生的退貨扣回貨款、退貨運費、金流手續費，會在廠商下一次產生貨款月結單時自動扣除。
+              </p>
             </div>
 
-            {kocPayouts.length === 0 ? (
+            {pendingAdjustmentsError ? (
               <EmptyState>
-                目前沒有待撥款。勞報單審核通過後，按右上角「產生本期 KOC 撥款」就會出現在這裡
+                {pendingAdjustmentsError}
+              </EmptyState>
+            ) : filteredPendingAdjustments.length === 0 ? (
+              <EmptyState>
+                {goodsVendorFilter ? '這個廠商目前沒有待扣的款項' : '目前沒有待扣的款項'}
               </EmptyState>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[820px]">
+                <table className="w-full min-w-[780px]">
                   <thead className="border-b border-edge">
                     <tr className="text-left text-[10px] font-bold text-muted">
-                      <th className="px-5 py-3">
-                        KOC
-                      </th>
-
-                      <th className="px-5 py-3">
-                        銀行帳戶
-                      </th>
-
-                      <th className="px-5 py-3">
-                        撥款金額
-                      </th>
-
-                      <th className="px-5 py-3">
-                        申請日期
-                      </th>
-
-                      <th className="px-5 py-3">
-                        狀態
-                      </th>
-
-                      <th className="px-5 py-3">
-                        操作
-                      </th>
+                      <th className="px-5 py-3">廠商</th>
+                      <th className="px-5 py-3">類型</th>
+                      <th className="px-5 py-3">金額</th>
+                      <th className="px-5 py-3">關聯訂單</th>
+                      <th className="px-5 py-3">建立時間</th>
+                      <th className="px-5 py-3">狀態</th>
                     </tr>
                   </thead>
 
                   <tbody className="divide-y divide-edge">
-                    {kocPayouts.map(
-                      (payout) => {
-                        const payoutId =
-                          payout.Payout_id ??
-                          payout.payout_id
-
-                        const name =
-                          payout.Koc_name ??
-                          payout.koc_name ??
-                          '—'
-
-                        const userId =
-                          payout.Koc_user_id ??
-                          payout.koc_user_id ??
-                          ''
-
-                        const bank =
-                          payout.Bank_display ??
-                          payout.bank_display ??
-                          '—'
-
-                        const amount =
-                          payout.Amount ??
-                          payout.amount ??
-                          0
-
-                        const date =
-                          payout.Payout_date ??
-                          payout.payout_date
-
-                        const status =
-                          payout.Status ??
-                          payout.status ??
-                          'pending'
-
-                        return (
-                          <tr
-                            key={payoutId}
-                          >
-                            <td className="px-5 py-4">
-                              <p className="text-xs font-black text-ink">
-                                {name}
-                              </p>
-
-                              <p className="mt-1 text-[10px] text-muted">
-                                {userId}
-                              </p>
-                            </td>
-
-                            <td className="px-5 py-4 text-[10px] text-muted">
-                              {bank}
-                            </td>
-
-                            <td className="px-5 py-4 text-xs font-black text-ink">
-                              {money(
-                                amount
-                              )}
-                            </td>
-
-                            <td className="px-5 py-4 text-[10px] text-muted">
-                              {dateText(
-                                date
-                              )}
-                            </td>
-
-                            <td className="px-5 py-4">
-                              <StatusBadge
-                                status={
-                                  status
-                                }
-                                type="koc"
-                              />
-                            </td>
-
-                            <td className="px-5 py-4">
-                              <div className="flex flex-wrap gap-2">
-                                <ActionButton
-                                  primary
-                                  disabled={
-                                    processingKey ===
-                                    `koc-${payoutId}`
-                                  }
-                                  onClick={() =>
-                                    handleConfirmKocPayout(
-                                      payout,
-                                      'completed'
-                                    )
-                                  }
-                                >
-                                  確認已匯款
-                                </ActionButton>
-
-                                <ActionButton
-                                  danger
-                                  disabled={
-                                    processingKey ===
-                                    `koc-${payoutId}`
-                                  }
-                                  onClick={() =>
-                                    handleConfirmKocPayout(
-                                      payout,
-                                      'failed'
-                                    )
-                                  }
-                                >
-                                  匯款失敗
-                                </ActionButton>
-                              </div>
-                            </td>
-                          </tr>
-                        )
-                      }
-                    )}
+                    {filteredPendingAdjustments.map((item) => (
+                      <tr key={item.adjustment_id} className="text-xs text-ink">
+                        <td className="px-5 py-4">
+                          <p className="font-black">{item.Vendor_name}</p>
+                          <p className="mt-1 text-[10px] text-muted">{item.Vendor_id}</p>
+                        </td>
+                        <td className="px-5 py-4">{item.type_label}</td>
+                        <td className="px-5 py-4 font-black text-[#D93025]">
+                          − {money(item.amount)}
+                        </td>
+                        <td className="px-5 py-4 text-[10px] text-muted">
+                          {item.order_id ? `#${item.order_id}` : '—'}
+                        </td>
+                        <td className="px-5 py-4 text-[10px] text-muted">
+                          {dateText(item.created_at)}
+                        </td>
+                        <td className="px-5 py-4">
+                          {item.Stuck ? (
+                            <span className="rounded-full bg-[#FFF0F0] px-2 py-1 text-[10px] font-bold text-[#D93025]">
+                              卡住，無法自動扣回
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-cream px-2 py-1 text-[10px] font-bold text-gold-ink">
+                              等待下期月結扣除
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
@@ -2255,7 +1650,7 @@ export default function AdminFinance() {
           <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
             <div className="border-b border-edge bg-mist px-5 py-4">
               <h2 className="text-sm font-black text-ink">
-                撥款電子簽核紀錄
+                廠商貨款電子簽核紀錄
               </h2>
 
               <p className="mt-1 text-[10px] text-muted">
@@ -2410,7 +1805,7 @@ export default function AdminFinance() {
       {/* ==================================================
           網頁內建彈出視窗 (Modal) & 提示 (Toast)
       ================================================== */}
-      
+
       {/* 對話框 Modal (Confirm / Prompt) */}
       {modal.show && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-ink/50 p-4 backdrop-blur-sm animate-in fade-in duration-200">
@@ -2423,7 +1818,7 @@ export default function AdminFinance() {
                 <X size={20} />
               </button>
             </div>
-            
+
             <div className="mb-6 space-y-2 text-sm leading-relaxed text-muted">
               {modal.msg.split('\n').map((line, idx) => (
                 <p key={idx}>{line}</p>
@@ -2452,8 +1847,8 @@ export default function AdminFinance() {
                 disabled={modal.requireInput && !promptValue.trim()}
                 onClick={() => modal.onConfirm?.(modal.type === 'prompt' ? promptValue.trim() : undefined)}
                 className={`flex-1 rounded-xl py-3 text-sm font-bold text-white transition-all disabled:opacity-50 ${
-                  modal.danger 
-                    ? 'bg-[#D93025] hover:bg-[#B3261D]' 
+                  modal.danger
+                    ? 'bg-[#D93025] hover:bg-[#B3261D]'
                     : 'bg-brand hover:bg-brand-dark'
                 }`}
               >
@@ -2468,12 +1863,12 @@ export default function AdminFinance() {
       {toast.show && (
         <div className="fixed left-1/2 top-10 z-[200] -translate-x-1/2 animate-in fade-in slide-in-from-top-5 duration-300">
           <div className={`flex items-center gap-2 rounded-2xl border px-5 py-3 text-sm font-bold shadow-xl transition-all ${
-            toast.type === 'success' 
-              ? 'border-green-200 bg-white text-green-700' 
+            toast.type === 'success'
+              ? 'border-green-200 bg-white text-green-700'
               : 'border-red-200 bg-white text-red-700'
           }`}>
-            {toast.type === 'success' 
-              ? <CheckCircle2 size={18} className="text-green-500" /> 
+            {toast.type === 'success'
+              ? <CheckCircle2 size={18} className="text-green-500" />
               : <AlertCircle size={18} className="text-red-500" />
             }
             {toast.msg}

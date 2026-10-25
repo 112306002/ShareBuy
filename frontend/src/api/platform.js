@@ -278,6 +278,17 @@ export const getAdminVendorReceivables = (params = {}) => {
   return api.get('/platform/vendor/receivables', { params })
 }
 
+// 還沒被扣的廠商扣款項（退貨扣回貨款等），會在廠商下一次產生月結單時扣除；
+// Stuck 標示該廠商目前沒有排隊等撥款的訂單，這筆扣款可能永遠扣不到
+export const getPendingVendorAdjustments = (params = {}) => {
+  return api.get('/platform/vendor/payout-adjustments/pending', { params })
+}
+
+// 財務頁「指定廠商」篩選用的精簡廠商清單（平台上所有廠商，不限於已有貨款資料的）
+export const getFinanceVendorList = (params = {}) => {
+  return api.get('/platform/vendor/finance-list', { params })
+}
+
 // 指定月份可產生貨款月結的 Vendor
 // params: { Admin_id, month?: 'YYYY-MM' }
 export const getMonthlyPayoutReadyVendors = (params = {}) => {

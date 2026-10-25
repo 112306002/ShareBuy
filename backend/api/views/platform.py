@@ -1480,6 +1480,104 @@ def admin_list_vendor_receivables(request):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+def admin_list_pending_vendor_adjustments(request):
+    """
+    列出還沒被扣的廠商扣款項（退貨扣回貨款、退貨運費、金流手續費）。
+
+    這些項目會在廠商「下一次」產生貨款月結單時被自動扣除；如果廠商之後
+    沒有任何符合資格的訂單（例如唯一一筆訂單就被退貨），這筆扣款會永遠
+    停在待扣狀態，廠商等於實質上欠平台這筆錢。這支 API 讓財務可以看到
+    這些卡住的扣款，`Stuck` 標示該廠商目前沒有排隊等撥款的訂單。
+
+    GET:
+      /platform/vendor/payout-adjustments/pending
+        ?Admin_id=1
+        &vendor_id=<可選>
+    """
+    _admin_obj, err = require_admin_role(
+        request,
+        FINANCE_ADMIN_ROLES,
+        source='query'
+    )
+    if err:
+        return err
+
+    vendor_id = request.query_params.get('vendor_id')
+
+    qs = (
+        VendorPayoutAdjustment.objects
+        .filter(applied_batch__isnull=True)
+        .select_related('vendor', 'return_request')
+        .order_by('vendor_id', 'created_at')
+    )
+
+    if vendor_id:
+        qs = qs.filter(vendor_id=vendor_id)
+
+    adjustments = list(qs[:500])
+
+    vendor_ids = {item.vendor_id for item in adjustments}
+
+    vendors_with_eligible_receivable = set(
+        VendorReceivable.objects
+        .filter(
+            vendor_id__in=vendor_ids,
+            payout_batch__isnull=True,
+            status='eligible',
+        )
+        .values_list('vendor_id', flat=True)
+        .distinct()
+    )
+
+    rows = []
+
+    for adjustment in adjustments:
+        row = serialize_adjustment(adjustment)
+        row['Vendor_id'] = adjustment.vendor_id
+        row['Vendor_name'] = adjustment.vendor.company_name
+        row['Stuck'] = adjustment.vendor_id not in vendors_with_eligible_receivable
+        rows.append(row)
+
+    return Response({
+        'success': True,
+        'err': '',
+        'adjustments': rows,
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def admin_list_finance_vendors(request):
+    """
+    財務頁「指定廠商」篩選用的精簡廠商清單：列出平台上所有廠商（不限於已經有
+    貨款資料的），只回傳挑選用的最少欄位。完整廠商資料請用 /platform/vendors
+    （那支只開放 super_admin/reviewer/catalog，財務角色沒有權限）。
+    """
+    _admin_obj, err = require_admin_role(
+        request,
+        FINANCE_ADMIN_ROLES,
+        source='query'
+    )
+    if err:
+        return err
+
+    vendors = [
+        {
+            'Vendor_id': vendor.vendor_id,
+            'Vendor_name': vendor.company_name,
+        }
+        for vendor in Vendor.objects.all().order_by('company_name')
+    ]
+
+    return Response({
+        'success': True,
+        'err': '',
+        'vendors': vendors,
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
 def admin_list_monthly_payout_ready_vendors(request):
     """
     列出指定月份可產生「貨款月結單」的 Vendor。
