@@ -1,5 +1,7 @@
 import re
 from rest_framework import serializers
+
+from api.product_description_files import DescriptionFilesField
 from .models import Vendor, Product, Campaigns, CampaignProduct, Application, KOCMissionNew, Submissions
 from .views.constants import PRODUCT_CATEGORY_CODES
 
@@ -53,10 +55,30 @@ class VendorProfileUpdateSerializer(serializers.ModelSerializer):
             "sender_district",
             "sender_address",
 
+            # 7-ELEVEN 退貨收件門市與取件人
+            "return_store_id",
+            "return_store_name",
+            "return_store_address",
+            "return_receiver_name",
+            "return_receiver_phone",
+
             "bank_code",
             "bank_account",
             "bank_account_name",
         ]
+
+    def validate_return_receiver_name(self, value):
+        from .views.shipping import is_valid_ecpay_cvs_receiver_name
+        value = (value or "").strip()
+        if value and not is_valid_ecpay_cvs_receiver_name(value):
+            raise serializers.ValidationError("退貨取件人姓名：中文需 2～5 個字，英文需 4～10 個半形英文字母")
+        return value
+
+    def validate_return_receiver_phone(self, value):
+        value = (value or "").strip()
+        if value and not (len(value) == 10 and value.startswith("09") and value.isdigit()):
+            raise serializers.ValidationError("退貨取件人手機必須為 09 開頭的 10 碼手機號碼")
+        return value
 
     def update(self, instance, validated_data):
         validated_data.pop("vendor_id", None)
@@ -100,6 +122,9 @@ class VendorProductCreateSerializer(serializers.ModelSerializer):
     def validate_product_name(self, value):
         return validate_ecpay_goods_name(value)
 
+    def validate_vendor_sku(self, value):
+        return (value or "").strip() or None
+
     def validate_category(self, value):
         if value and value not in PRODUCT_CATEGORY_CODES:
             raise serializers.ValidationError("不是有效的商品分類")
@@ -133,6 +158,7 @@ class VendorProductCreateSerializer(serializers.ModelSerializer):
             "status",
             "is_returnable",
             "non_returnable_reason",
+            "vendor_sku",
         ]
         read_only_fields = ["product_id"]
 
@@ -140,6 +166,9 @@ class VendorProductCreateSerializer(serializers.ModelSerializer):
 class VendorProductUpdateSerializer(serializers.ModelSerializer):
     def validate_product_name(self, value):
         return validate_ecpay_goods_name(value)
+
+    def validate_vendor_sku(self, value):
+        return (value or "").strip() or None
 
     def validate_category(self, value):
         if value and value not in PRODUCT_CATEGORY_CODES:
@@ -174,6 +203,7 @@ class VendorProductUpdateSerializer(serializers.ModelSerializer):
             "status",
             "is_returnable",
             "non_returnable_reason",
+            "vendor_sku",
         ]
         read_only_fields = ["product_id", "vendor_id"]
 
@@ -288,6 +318,11 @@ class VendorCampaignCreateSerializer(serializers.Serializer):
         max_length=5000
     )
 
+    # 勾選「直接使用商品簡介」當推廣文案
+    promo_copy_from_description = serializers.BooleanField(required=False, default=False)
+    # 推廣文案的附件（素材圖、PDF）
+    promo_copy_files = DescriptionFilesField()
+
     # 選既有商品 / 組合時，順便更新該商品的商品簡介（Product.description）
     product_description = serializers.CharField(
         required=False,
@@ -295,6 +330,9 @@ class VendorCampaignCreateSerializer(serializers.Serializer):
         allow_null=True,
         max_length=5000
     )
+
+    # 商品簡介附件（說明圖、型錄 PDF），寫回活動綁定的商品（Product.description_files）
+    product_description_files = DescriptionFilesField()
 
     budget = serializers.DecimalField(
         max_digits=10,
@@ -432,6 +470,11 @@ class VendorCampaignUpdateSerializer(serializers.Serializer):
         max_length=5000
     )
 
+    # 勾選「直接使用商品簡介」當推廣文案
+    promo_copy_from_description = serializers.BooleanField(required=False, default=False)
+    # 推廣文案的附件（素材圖、PDF）
+    promo_copy_files = DescriptionFilesField()
+
     # 選既有商品 / 組合時，順便更新該商品的商品簡介（Product.description）
     product_description = serializers.CharField(
         required=False,
@@ -439,6 +482,9 @@ class VendorCampaignUpdateSerializer(serializers.Serializer):
         allow_null=True,
         max_length=5000
     )
+
+    # 商品簡介附件（說明圖、型錄 PDF），寫回活動綁定的商品（Product.description_files）
+    product_description_files = DescriptionFilesField()
 
     budget = serializers.DecimalField(
         max_digits=10,

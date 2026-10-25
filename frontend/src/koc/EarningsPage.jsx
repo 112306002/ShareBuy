@@ -166,7 +166,7 @@ export default function EarningsPage({ onDetail, onTaxFormRecords, onPayoutRecor
             fetchRevenue();
             setSubmitNotice(
               data?.amount_changed
-                ? `申報金額因為併入新累積的分潤而變成 NT$ ${(data.amount || 0).toLocaleString()}，請重新列印、簽署勞務報酬單後再上傳連結。`
+                ? `申報金額因為併入新累積的分潤而變成 NT$ ${(data.amount || 0).toLocaleString()}。請確認上傳的勞務報酬單是這個金額，不一致的話財務會退回，需要重新列印、簽署後再上傳。`
                 : '已成功送出，請等候審核。'
             );
           }}

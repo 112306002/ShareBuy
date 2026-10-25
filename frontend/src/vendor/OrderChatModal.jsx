@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { X, MessageCircle, Loader2, Send, Package } from 'lucide-react'
 
 import { getVendorOrderChatMessages, sendVendorOrderChatMessage } from '../api/vendor'
-import { OrderTag, showsOrderTag } from '../chatTags'
 import { cn, formatCurrency } from './lib/utils'
 import { getErrorMessage } from '../errorMessage'
 import usePolling, { CHAT_POLL_INTERVAL_MS, hasNewMessages } from '../usePolling'
@@ -24,6 +23,8 @@ export default function OrderChatModal({ open, orderId, vendorId, items = [], to
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState('')
+  // 訂單結束（取消、或完成且過了退貨期）後對話就關閉，不能再傳
+  const [closed, setClosed] = useState(false)
 
   const bottomRef = useRef(null)
 
@@ -58,6 +59,7 @@ export default function OrderChatModal({ open, orderId, vendorId, items = [], to
         throw new Error(response.data.err || '訊息載入失敗')
       }
 
+      setClosed(Boolean(response.data?.closed))
       const nextMessages = response.data?.messages || []
       if (!silent || hasNewMessages(messagesRef.current, nextMessages)) {
         setMessages(nextMessages)
@@ -150,7 +152,7 @@ export default function OrderChatModal({ open, orderId, vendorId, items = [], to
                   </span>
                   <span className="font-mono font-bold text-muted">x{item.quantity}</span>
                   <span className="font-mono font-bold text-brand w-16 text-right">
-                    {formatCurrency(item.subtotal)}
+                    {item.costAmount == null ? "—" : formatCurrency(item.costAmount)}
                   </span>
                 </div>
               ))}
@@ -158,7 +160,7 @@ export default function OrderChatModal({ open, orderId, vendorId, items = [], to
 
             {totalAmount != null && (
               <div className="mt-3 flex items-center justify-between border-t border-edge pt-3">
-                <span className="text-xs font-bold text-muted">訂單總金額</span>
+                <span className="text-xs font-bold text-muted">本單貨款</span>
                 <span className="text-sm font-black text-brand">{formatCurrency(totalAmount)}</span>
               </div>
             )}
@@ -195,7 +197,6 @@ export default function OrderChatModal({ open, orderId, vendorId, items = [], to
                     )}
                   >
                     {/* 這裡是跟這位買家的完整對話，標出每段是在講哪張訂單、哪個商品 */}
-                    {showsOrderTag(messages, index) && <OrderTag order={message.order} inverted={isMine} />}
                     {message.product && (
                       <div className={cn('mb-1 text-[11px] font-bold', isMine ? 'text-white/60' : 'text-muted')}>
                         詢問商品：{message.product.product_name}
@@ -217,8 +218,10 @@ export default function OrderChatModal({ open, orderId, vendorId, items = [], to
           ) : (
             <div className="flex flex-col items-center justify-center h-full py-20 text-muted">
               <MessageCircle size={28} className="mb-3 text-edge" />
-              <p className="text-sm font-bold">尚無對話紀錄</p>
-              <p className="text-xs mt-2">買家針對這筆訂單的訊息會顯示在這裡</p>
+              <p className="text-sm font-bold">{closed ? '這筆訂單的對話已關閉' : '尚無對話紀錄'}</p>
+              <p className="text-xs mt-2">
+                {closed ? '訂單已經結束，對話已自動關閉' : '買家針對這筆訂單的訊息會顯示在這裡，訂單結束後對話會自動關閉'}
+              </p>
             </div>
           )}
 
@@ -230,6 +233,9 @@ export default function OrderChatModal({ open, orderId, vendorId, items = [], to
             <div className="mb-3 text-xs font-bold text-brand">{sendError}</div>
           )}
 
+          {closed ? (
+            <div className="py-2 text-center text-xs font-bold text-muted">這筆訂單已經結束，對話已關閉</div>
+          ) : (
           <div className="flex items-center gap-3">
             <textarea
               rows={1}
@@ -250,6 +256,7 @@ export default function OrderChatModal({ open, orderId, vendorId, items = [], to
               {sending ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}
             </button>
           </div>
+          )}
         </div>
       </div>
     </div>

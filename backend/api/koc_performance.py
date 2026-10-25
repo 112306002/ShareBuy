@@ -174,6 +174,78 @@ def _summarize(stats):
 
 
 def vendor_view(row):
-    """廠商端只看銷售成效：拿掉平台的成本、毛利與 ROAS。"""
-    hidden = {"cost", "cost_complete", "gross_profit", "roas", "vendor_id", "vendor_name"}
+    """廠商端只看銷售成效：拿掉 KOC 分潤與平台的成本、毛利、ROAS。"""
+    hidden = {"commission", "cost", "cost_complete", "gross_profit", "roas", "vendor_id", "vendor_name"}
     return {key: value for key, value in row.items() if key not in hidden}
+
+
+def koc_mission_results(missions):
+    """
+    每個任務的帶貨成效，給廠商審核接案申請時看 KOC 的過往紀錄用（見 vendor._vendor_koc_history_impl）。
+
+    回傳 {kocmission_id: {"orders": 有效訂單數, "units": 售出件數, "cost_amount": 貨款, "cost_complete": bool}}。
+    有效訂單的規則跟上面的「淨營業額」一致：曾經付款成功、只算該活動商品裡屬於活動廠商的品項，
+    排除已取消、已退款的訂單。不回傳售價金額：消費者付的售價是平台的銷售資訊，廠商只看成本價算的貨款，
+    而且貨款只該給活動自己的廠商看（由呼叫端決定要不要顯示）。
+    missions 需要 select_related("application__campaign")。
+    """
+    results = {
+        m.kocmission_id: {"orders": 0, "units": 0, "cost_amount": Decimal("0"), "cost_complete": True}
+        for m in missions
+    }
+    if not missions:
+        return results
+
+    mission_by_code = {}
+    for kocmission_id, promotion_code in (
+        CouponNew.objects
+        .filter(kocmission_id__in=list(results))
+        .order_by("coupon_id")
+        .values_list("kocmission_id", "promotion_code")
+    ):
+        mission_by_code.setdefault(promotion_code, kocmission_id)
+    if not mission_by_code:
+        return results
+
+    campaign_by_mission = {m.kocmission_id: m.application.campaign for m in missions}
+    campaign_products = {}
+    for cid, pid in CampaignProduct.objects.filter(
+        campaign_id__in={c.campaign_id for c in campaign_by_mission.values()}
+    ).values_list("campaign_id", "product_id"):
+        campaign_products.setdefault(cid, set()).add(pid)
+
+    orders = {
+        row["order_id"]: row
+        for row in Order.objects.filter(
+            promotion_code__in=list(mission_by_code),
+            payment_status__in=KOC_GMV_PAYMENT_STATUSES,
+        ).exclude(order_status="cancelled").exclude(payment_status="refunded")
+        .values("order_id", "promotion_code")
+    }
+    refunded_order_ids = set(
+        ReturnRequest.objects.filter(order_id__in=list(orders), status="refunded").values_list("order_id", flat=True)
+    ) if orders else set()
+
+    counted_orders = {}
+    for it in OrderItem.objects.filter(
+        order_id__in=[oid for oid in orders if oid not in refunded_order_ids],
+    ).values("order_id", "product_id", "product__vendor_id", "quantity", "unit_cost", "product__cost_price"):
+        kocmission_id = mission_by_code[orders[it["order_id"]]["promotion_code"]]
+        campaign = campaign_by_mission[kocmission_id]
+        if (
+            it["product_id"] not in campaign_products.get(campaign.campaign_id, ())
+            or it["product__vendor_id"] != campaign.vendor_id
+        ):
+            continue
+        row = results[kocmission_id]
+        row["units"] += it["quantity"] or 0
+        counted_orders.setdefault(kocmission_id, set()).add(it["order_id"])
+        unit_cost = it["unit_cost"] if it["unit_cost"] is not None else it["product__cost_price"]
+        if unit_cost is None:
+            row["cost_complete"] = False
+        else:
+            row["cost_amount"] += Decimal(str(unit_cost)) * (it["quantity"] or 0)
+
+    for kocmission_id, order_ids in counted_orders.items():
+        results[kocmission_id]["orders"] = len(order_ids)
+    return results

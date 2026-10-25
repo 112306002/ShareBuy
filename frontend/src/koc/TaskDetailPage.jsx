@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Edit3, AlertCircle, Info, Calendar, Ticket, Loader2, X, Copy, Check, MessageCircle, Upload } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Edit3, AlertCircle, Info, Calendar, Ticket, Loader2, X, Copy, Check, MessageCircle, Upload, ChevronDown, ChevronUp } from 'lucide-react';
 import api from '../api/index';
 import { buildPromoLink } from '../config';
 import { formatApiError } from '../errorMessage';
 import TierProgressCard from './TierProgressCard';
 import AiCheckPanel from './AiCheckPanel';
+import ProductBriefFiles from '../ProductBriefFiles';
+import CollapsibleContent from '../CollapsibleContent';
 
 function InfoTooltip({ text }) {
   return (
@@ -63,9 +65,49 @@ function AnalyticsBarChart({ data, gradientClass }) {
 }
 
 // 廠商提供的制式文案＋發文注意事項，放在「文案撰寫區」入口上方，讓 KOC 不用點進去就能先看到
-function PromoCopyBlock({ promoCopy }) {
+// 只有文字的推廣文案：先顯示前 6 行，超過才出現「展開全部」
+function ClampedText({ text }) {
+  const textRef = useRef(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el || expanded) return undefined;
+    const check = () => setOverflowing(el.scrollHeight > el.clientHeight + 1);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text, expanded]);
+
+  return (
+    <>
+      <p
+        ref={textRef}
+        className={`text-[11px] xl:text-xs text-ink leading-relaxed whitespace-pre-wrap ${expanded ? '' : 'line-clamp-6'}`}
+      >
+        {text}
+      </p>
+      {(overflowing || expanded) && (
+        <div className="mt-3 flex justify-center">
+          <button
+            type="button"
+            onClick={() => setExpanded((value) => !value)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-edge bg-white px-5 py-2 text-xs font-bold text-ink hover:bg-cream transition-colors"
+          >
+            {expanded ? (<>收起 <ChevronUp size={14} /></>) : (<>展開全部 <ChevronDown size={14} /></>)}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+// files：廠商勾選「直接使用商品簡介」時，商品簡介的說明圖／PDF 也一起當作推廣素材
+function PromoCopyBlock({ promoCopy, files = [] }) {
   const [copied, setCopied] = useState(false);
-  if (!promoCopy) return null;
+  if (!promoCopy && !files.length) return null;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(promoCopy);
@@ -78,18 +120,30 @@ function PromoCopyBlock({ promoCopy }) {
       <div className="bg-mist border border-dashed border-edge rounded-xl xl:rounded-2xl p-4 xl:p-5 mb-3">
         <div className="flex items-center justify-between gap-2 mb-2">
           <span className="text-sm xl:text-base font-black text-ink">請使用廠商提供的制式文案</span>
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="shrink-0 flex items-center gap-1 text-[10px] xl:text-xs font-bold text-brand bg-white border border-brand/30 hover:border-brand px-2.5 py-1 rounded-full transition-all"
-          >
-            {copied ? <Check size={11} /> : <Copy size={11} />}
-            {copied ? '已複製' : '複製這份文案'}
-          </button>
+          {promoCopy && (
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="shrink-0 flex items-center gap-1 text-[10px] xl:text-xs font-bold text-brand bg-white border border-brand/30 hover:border-brand px-2.5 py-1 rounded-full transition-all"
+            >
+              {copied ? <Check size={11} /> : <Copy size={11} />}
+              {copied ? '已複製' : '複製這份文案'}
+            </button>
+          )}
         </div>
-        <p className="text-[11px] xl:text-xs text-ink leading-relaxed whitespace-pre-wrap line-clamp-6">
-          {promoCopy}
-        </p>
+        {/* 只有文字：先顯示前 6 行；有圖片／PDF：先顯示一段高度；其餘都按「展開全部」 */}
+        {files.length > 0 ? (
+          <CollapsibleContent maxHeight={480} fadeClass="from-mist">
+            {promoCopy && (
+              <p className="text-[11px] xl:text-xs text-ink leading-relaxed whitespace-pre-wrap">{promoCopy}</p>
+            )}
+            <div className={promoCopy ? 'mt-3' : ''}>
+              <ProductBriefFiles files={files} />
+            </div>
+          </CollapsibleContent>
+        ) : (
+          <ClampedText text={promoCopy} />
+        )}
       </div>
       <div className="bg-amber-50 border border-amber-200 rounded-xl xl:rounded-2xl p-3.5 xl:p-4 flex gap-2.5">
         <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5" />
@@ -338,6 +392,9 @@ export default function TaskDetailPage({ task, onBack }) {
   const isWaitUpload = stage === 'publishing';
   const isPromoting = stage === 'promoting';
   const isCompleted = stage === 'completed';
+  // KOC 退掉申請任務時買的商品 → 任務終止、分潤不發（見後端 close_missions_for_koc_return），
+  // 所以不顯示「任務已完成」和填勞報單的提醒
+  const isReturnClosed = (detail?.end_reason ?? task?.endReason) === 'koc_returned';
 
   const handleSaveDraft = async () => {
     setIsSaving(true);
@@ -452,11 +509,12 @@ export default function TaskDetailPage({ task, onBack }) {
 
           <div className="flex justify-end mt-3">
             <button
-              onClick={() => navigate(`/chat?mission=${task.id}`)}
+              // 任務有疑問找平台客服（不再有跟廠商的任務聊天室），客服聊天會預先選好這個任務
+              onClick={() => navigate(`/support?topic_type=mission&topic_id=${task.id}`)}
               className="flex items-center gap-1.5 text-xs xl:text-sm font-bold text-muted hover:text-brand transition-colors bg-white border border-edge px-4 py-2 rounded-full"
             >
               <MessageCircle size={14} />
-              發送訊息給廠商
+              發送訊息給客服
             </button>
           </div>
         </div>
@@ -482,7 +540,7 @@ export default function TaskDetailPage({ task, onBack }) {
                 </div>
               )}
 
-              <PromoCopyBlock promoCopy={detail?.promo_copy} />
+              <PromoCopyBlock promoCopy={detail?.promo_copy} files={detail?.promo_copy_files || []} />
 
               <CopyDraftCard
                 draftContent={detail?.draft_content}
@@ -543,12 +601,17 @@ export default function TaskDetailPage({ task, onBack }) {
                 <div className="w-16 h-16 xl:w-24 xl:h-24 bg-cream rounded-full flex items-center justify-center mb-4 xl:mb-6 shadow-inner border border-edge">
                   <CheckCircle2 size={32} className="text-muted xl:w-12 xl:h-12" />
                 </div>
-                <h3 className="text-xl xl:text-2xl font-bold text-ink mb-2 xl:mb-3">任務已完成</h3>
+                <h3 className="text-xl xl:text-2xl font-bold text-ink mb-2 xl:mb-3">
+                  {isReturnClosed ? '任務已因退貨終止' : '任務已完成'}
+                </h3>
                 <p className="text-xs xl:text-sm text-muted font-medium leading-relaxed">
-                  感謝您的合作！這個任務已經順利結案，分潤將依實際轉換計算，完成後會出現在您的收益明細中。
+                  {isReturnClosed
+                    ? '您已將申請這個任務時購買的商品退貨，依平台條款，此任務已終止，任務分潤不予發放。'
+                    : '感謝您的合作！這個任務已經順利結案，分潤將依實際轉換計算，完成後會出現在您的收益明細中。'}
                 </p>
               </div>
 
+              {!isReturnClosed && (
               <div className="mt-4 xl:mt-6 bg-brand-soft border border-brand/20 rounded-xl xl:rounded-2xl p-4 xl:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 xl:gap-4">
                 <p className="text-ink font-bold text-xs xl:text-sm flex items-start gap-1.5 xl:gap-2 leading-relaxed">
                   <Info size={16} className="text-brand shrink-0 mt-0.5" />
@@ -561,6 +624,7 @@ export default function TaskDetailPage({ task, onBack }) {
                   前往填寫勞報單
                 </button>
               </div>
+              )}
 
               <div ref={analyticsRef} className="scroll-mt-4" />
               <AnalyticsSection

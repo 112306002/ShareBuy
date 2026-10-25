@@ -11,6 +11,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock3,
+  Download,
   Landmark,
   Loader2,
   WalletCards,
@@ -22,7 +23,125 @@ import { useToast } from './components/ui/Toast'
 import {
   getVendorReceivableOverview,
   getVendorReceivables,
+  downloadVendorReportCsv,
+  toDateInputValue,
 } from '../api/vendor'
+import { getErrorMessage } from '../errorMessage'
+
+
+// 匯出貨款明細 CSV：日期依「訂單完成、開始計算貨款」的時間，後端單次最多 366 天
+const EXPORT_MAX_DAYS = 366
+
+const SETTLEMENT_EXPORT_GROUPS = [
+  { key: 'all', label: '全部貨款' },
+  { key: 'unpaid', label: '尚未撥款' },
+  { key: 'paid', label: '已撥款' },
+  { key: 'refunded', label: '已退款／取消' },
+]
+
+const defaultExportRange = () => {
+  const today = new Date()
+  const start = new Date(today.getFullYear(), today.getMonth(), 1)
+  return { start: toDateInputValue(start), end: toDateInputValue(today) }
+}
+
+
+// 金流頁的匯出列：選日期區間與貨款狀態，匯出每張訂單一列的貨款明細
+function SettlementExport({ vendorId }) {
+  const { toast } = useToast()
+  const initial = useMemo(defaultExportRange, [])
+  const [startDate, setStartDate] = useState(initial.start)
+  const [endDate, setEndDate] = useState(initial.end)
+  const [group, setGroup] = useState('all')
+  const [exporting, setExporting] = useState(false)
+
+  const spanDays =
+    startDate && endDate
+      ? Math.round(
+          (new Date(`${endDate}T00:00:00`) - new Date(`${startDate}T00:00:00`)) / 86400000
+        ) + 1
+      : 0
+  const invalid = !startDate || !endDate || startDate > endDate
+  const tooLong = spanDays > EXPORT_MAX_DAYS
+
+  const handleExport = async () => {
+    if (invalid || tooLong) return
+    try {
+      setExporting(true)
+      await downloadVendorReportCsv(vendorId, 'settlement', {
+        startDate,
+        endDate,
+        statusGroup: group === 'all' ? '' : group,
+      })
+      toast.success('貨款明細 CSV 已下載')
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'CSV 匯出失敗'))
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  return (
+    <div className="rounded-[1.5rem] border border-edge bg-white p-4 sm:p-5">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
+        <div className="lg:mr-auto">
+          <p className="text-sm font-black text-ink">匯出貨款明細</p>
+          <p className="mt-1 text-[10px] text-muted sm:text-[11px]">
+            依訂單完成（開始計算貨款）的日期篩選，每張訂單一列，含月結月份與撥款時間
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            type="date"
+            value={startDate}
+            max={endDate || undefined}
+            onChange={event => setStartDate(event.target.value)}
+            className="flex-1 rounded-xl border border-edge bg-mist px-3 py-2 text-xs font-bold text-ink outline-none focus:border-brand sm:flex-none sm:text-sm"
+          />
+          <span className="text-xs text-muted">～</span>
+          <input
+            type="date"
+            value={endDate}
+            min={startDate || undefined}
+            onChange={event => setEndDate(event.target.value)}
+            className="flex-1 rounded-xl border border-edge bg-mist px-3 py-2 text-xs font-bold text-ink outline-none focus:border-brand sm:flex-none sm:text-sm"
+          />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <select
+            value={group}
+            onChange={event => setGroup(event.target.value)}
+            className="flex-1 rounded-xl border border-edge bg-mist px-3 py-2 text-xs font-bold text-ink outline-none focus:border-brand sm:flex-none sm:text-sm"
+          >
+            {SETTLEMENT_EXPORT_GROUPS.map(item => (
+              <option key={item.key} value={item.key}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            disabled={exporting || invalid || tooLong}
+            onClick={handleExport}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full border border-edge bg-white px-4 py-2 text-xs font-bold text-ink hover:bg-cream disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+          >
+            {exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+            匯出 CSV
+          </button>
+        </div>
+      </div>
+
+      {(invalid || tooLong) && (
+        <p className="mt-2 text-[10px] font-bold text-brand sm:text-[11px]">
+          {tooLong ? `日期區間最長 ${EXPORT_MAX_DAYS} 天` : '請選擇正確的日期區間（開始日期不能晚於結束日期）'}
+        </p>
+      )}
+    </div>
+  )
+}
 
 
 const money = value =>
@@ -172,6 +291,58 @@ const RECEIVABLE_STATUS = {
     style:
       'bg-mist text-muted',
   },
+}
+
+
+// 一筆貨款怎麼算出來的：每個品項 件數 × 成本價（訂單完成當下的成本價）
+function ReceivableItems({ items }) {
+  if (!items?.length) return null
+
+  return (
+    <div className="mt-2 space-y-1">
+      {items.map((line, index) => {
+        const billedQty = Math.max(0, line.quantity - (line.refunded_quantity || 0))
+        return (
+          <div
+            key={`${line.product_name}-${index}`}
+            className="flex flex-wrap items-baseline gap-x-2 text-[10px] text-muted"
+          >
+            <span className="font-bold text-ink">{line.product_name}</span>
+            {line.unit_cost === null ? (
+              <span className="font-bold text-brand">成本價待平台設定</span>
+            ) : (
+              <span>
+                {billedQty} 件 × {money(line.unit_cost)} = {money(line.line_amount)}
+              </span>
+            )}
+            {line.refunded_quantity > 0 && (
+              <span className="text-[#D93025]">（已退 {line.refunded_quantity} 件）</span>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+
+// 貨款扣除項目：退貨扣回貨款、退貨運費、金流手續費
+function DeductionList({ items }) {
+  return (
+    <div className="divide-y divide-edge">
+      {items.map(item => (
+        <div key={item.adjustment_id} className="flex items-center justify-between gap-4 px-5 py-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold text-ink">{item.type_label}</p>
+            <p className="truncate text-[10px] text-muted">{item.note}</p>
+          </div>
+          <p className="shrink-0 text-xs font-black text-[#D93025]">
+            − {money(item.amount)}
+          </p>
+        </div>
+      ))}
+    </div>
+  )
 }
 
 
@@ -333,6 +504,12 @@ export default function Finance() {
     setSelectedBatch,
   ] = useState(null)
 
+  // 還沒扣的調整項（退貨扣回貨款、退貨運費、金流手續費），會在下一張月結單扣除
+  const [
+    pendingAdjustments,
+    setPendingAdjustments,
+  ] = useState([])
+
   const loadData =
     useCallback(async () => {
       if (!vendorId) return
@@ -374,6 +551,11 @@ export default function Finance() {
           setUnbatchedReceivables(
             receivableListRes.data
               .receivables || []
+          )
+
+          setPendingAdjustments(
+            receivableListRes.data
+              .pending_adjustments || []
           )
         }
 
@@ -464,6 +646,8 @@ export default function Finance() {
           每月將賣出商品的貨款（件數 × 成本價）匯入您的收款帳戶，不另外收取平台服務費。
         </p>
       </div>
+
+      <SettlementExport vendorId={vendorId} />
 
 
       {/* ==================================================
@@ -671,6 +855,22 @@ export default function Finance() {
         </div>
 
 
+        {/* 下期將扣除 */}
+        {pendingAdjustments.length > 0 && (
+          <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
+            <div className="border-b border-edge bg-mist px-5 py-4">
+              <h3 className="text-sm font-black text-ink">
+                下期月結將扣除
+              </h3>
+              <p className="mt-1 text-[10px] text-muted">
+                退貨商品的成本、退貨運費與金流手續費，會在下一張貨款月結單扣除；手續費部分平台會開立發票給您。
+              </p>
+            </div>
+            <DeductionList items={pendingAdjustments} />
+          </div>
+        )}
+
+
         {/* 尚未納入月結 */}
         <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
           <div className="border-b border-edge bg-mist px-5 py-4">
@@ -694,7 +894,7 @@ export default function Finance() {
                 <thead className="border-b border-edge">
                   <tr className="text-left text-[10px] font-bold text-muted">
                     <th className="px-5 py-3">
-                      訂單
+                      訂單／品項（件數 × 成本價）
                     </th>
 
                     <th className="px-5 py-3">
@@ -723,6 +923,7 @@ export default function Finance() {
                           {String(
                             item.order_id
                           )}
+                          <ReceivableItems items={item.items} />
                         </td>
 
                         <td className="px-5 py-4 text-xs font-black text-ink">
@@ -897,6 +1098,25 @@ export default function Finance() {
                 </p>
               </div>
 
+              {selectedBatch.deductions?.length > 0 && (
+                <div>
+                  <p className="text-xs font-black text-ink">
+                    本期扣除
+                  </p>
+                  <div className="mt-3 rounded-xl border border-edge">
+                    <DeductionList items={selectedBatch.deductions} />
+                  </div>
+                  {selectedBatch.fee_invoice && (
+                    <p className="mt-2 text-[10px] text-muted">
+                      手續費發票：
+                      {selectedBatch.fee_invoice.status === 'issued'
+                        ? `${selectedBatch.fee_invoice.invoice_number}（${money(selectedBatch.fee_invoice.total_amount)}）`
+                        : '平台開立中'}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div>
                 <p className="text-xs font-black text-ink">
                   本期訂單明細
@@ -927,6 +1147,8 @@ export default function Finance() {
                                 item.eligible_at
                               )}
                             </p>
+
+                            <ReceivableItems items={item.items} />
                           </div>
 
                           <p className="text-xs font-black text-ink">

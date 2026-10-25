@@ -231,20 +231,10 @@ export const getVendorReturns = (
   })
 }
 
-export const reviewVendorReturn = (data) => {
-  return api.post('/vendor/return/review', data)
-}
-
+// 退貨由平台處理：廠商只要確認收到退貨（宅配寄回倉庫／7-ELEVEN 退貨門市取件）並回報商品狀況
+// data: { vendor_id, return_id, condition: 'ok' | 'problem', note, photo_urls?: string[]（最多 5 張） }
 export const confirmVendorReturnReceived = (data) => {
   return api.post('/vendor/return/confirmReceived', data)
-}
-
-export const processVendorReturnRefund = (data) => {
-  return api.post('/vendor/return/processRefund', data)
-}
-
-export const raiseVendorReturnDispute = (data) => {
-  return api.post('/vendor/return/raiseDispute', data)
 }
 
 export const uploadVendorImage = (formData) => {
@@ -256,12 +246,8 @@ export const uploadVendorImage = (formData) => {
 }
 
 // ======================================================
-// 發票 / 優惠碼
+// 優惠碼
 // ======================================================
-
-export const uploadVendorInvoice = (data) => {
-  return api.post('/vendor/order/uploadInvoice', data)
-}
 
 export const getVendorCouponUsage = (
   vendorId,
@@ -277,45 +263,17 @@ export const getVendorCouponUsage = (
   })
 }
 
-export const updateVendorCouponStatus = (data) => {
-  return api.post('/vendor/coupon/updateStatus', data)
+// 廠商不能直接停用／啟用 KOC 優惠碼：停用要填理由送平台審核，核准後才停用
+// data: { vendor_id, coupon_id, reason }（reason 至少 10 字）
+export const requestVendorCouponDisable = (data) => {
+  return api.post('/vendor/coupon/disableRequest', data)
 }
 
 // ======================================================
 // 聊天室
 // ======================================================
 
-export const createVendorChatroom = (data) => {
-  return api.post('/vendor/chatroom/create', data)
-}
-
-export const getVendorChatrooms = (vendorId) => {
-  return api.get('/vendor/chatroom/getlist', {
-    params: {
-      vendor_id: vendorId,
-    },
-  })
-}
-
-export const getVendorChatMessages = (
-  vendorId,
-  roomId
-) => {
-  return api.get('/vendor/chatroom/getMessages', {
-    params: {
-      vendor_id: vendorId,
-      room_id: roomId,
-    },
-  })
-}
-
-export const sendVendorChatMessage = (data) => {
-  return api.post('/vendor/chatroom/sendMessage', data)
-}
-
-export const markVendorChatroomRead = (data) => {
-  return api.post('/vendor/chatroom/markRead', data)
-}
+// 廠商-KOC 任務聊天室已停用：任務、活動有疑問改透過客服聊天（可以標記主題）
 
 // ======================================================
 // 客服
@@ -329,16 +287,23 @@ export const getOrCreateVendorSupportRoom = (
   })
 }
 
-export const getVendorSupportMessages = (vendorId) => {
+// thread：目前打開的對話分頁（general、order:<id>…），後端只把那個分頁的客服訊息標已讀
+export const getVendorSupportMessages = (vendorId, thread) => {
   return api.get('/vendor/support/getMessages', {
     params: {
       vendor_id: vendorId,
+      ...(thread !== undefined ? { thread } : {}),
     },
   })
 }
 
 export const sendVendorSupportMessage = (data) => {
   return api.post('/vendor/support/sendMessage', data)
+}
+
+// 客服聊天可以選的問題主題：自己的活動、KOC 任務、訂單
+export const getVendorSupportTopics = (vendorId) => {
+  return api.get('/vendor/support/topics', { params: { vendor_id: vendorId } })
 }
 
 export const getVendorSupportUnreadCount = (
@@ -384,9 +349,10 @@ export const getVendorInquiryList = (vendorId) => {
   return api.get('/vendor/inquiry/list', { params: { vendor_id: vendorId } })
 }
 
-export const getVendorInquiryMessages = (vendorId, roomId) => {
+// thread：目前打開的對話分頁（general 或 order:<訂單編號>），後端只把那個分頁標已讀
+export const getVendorInquiryMessages = (vendorId, roomId, thread) => {
   return api.get('/vendor/inquiry/getMessages', {
-    params: { vendor_id: vendorId, room_id: roomId }
+    params: { vendor_id: vendorId, room_id: roomId, ...(thread !== undefined ? { thread } : {}) }
   })
 }
 
@@ -475,4 +441,104 @@ export const requestVendorPayout = (data) => {
 // 審核接案申請時查看 KOC 的過往接案紀錄（違規次數、成效、每次任務結果）
 export const getVendorKocHistory = (vendorId, kocId) => {
   return api.get('/vendor/koc/history', { params: { vendor_id: vendorId, koc_id: kocId } })
+}
+
+// ======================================================
+// CSV 匯出（分散在訂單管理／金流管理／成效分析頁）、出貨回填
+// ======================================================
+
+// 出貨回填：shippingStatus 可省略（只存單號、不改狀態）
+export const fillVendorShipment = ({
+  vendorId,
+  orderId,
+  shippingStatus,
+  shippingCarrier,
+  trackingNumber,
+}) => {
+  const data = { vendor_id: vendorId, order_id: orderId }
+  if (shippingStatus) data.shipping_status = shippingStatus
+  if (shippingCarrier !== undefined) data.shipping_carrier = shippingCarrier
+  if (trackingNumber !== undefined) data.tracking_number = trackingNumber
+  return api.post('/vendor/order/updateShipping', data)
+}
+
+// CSV 匯出並直接觸發下載。
+// type：sales_daily / sales_products / product_performance / orders / settlement
+// - shippingStatus：訂單，單一出貨狀態（依目前頁籤）
+// - shippingGroup：訂單，unshipped（待出貨＋備貨中，只含已付款）/ shipped（已出貨＋已送達）
+// - statusGroup：結算，unpaid / paid / refunded
+// - campaignId：成效分析的活動篩選
+export const downloadVendorReportCsv = async (
+  vendorId,
+  type,
+  { startDate, endDate, shippingStatus, shippingGroup, statusGroup, campaignId } = {}
+) => {
+  let response
+  try {
+    response = await api.get('/vendor/report/export', {
+      params: {
+        vendor_id: vendorId,
+        type,
+        start_date: startDate || undefined,
+        end_date: endDate || undefined,
+        shipping_status: shippingStatus || undefined,
+        shipping_group: shippingGroup || undefined,
+        status_group: statusGroup || undefined,
+        campaign_id: campaignId || undefined,
+      },
+      responseType: 'blob',
+    })
+  } catch (error) {
+    // responseType 是 blob 時，後端回的 {success, err} 也會變成 Blob，
+    // 轉回 JSON，getErrorMessage 才讀得到 err
+    const blob = error?.response?.data
+    if (blob instanceof Blob) {
+      try {
+        error.response.data = JSON.parse(await blob.text())
+      } catch {
+        // 不是 JSON（例如 500 的 HTML 頁），交給 getErrorMessage 用預設訊息
+      }
+    }
+    throw error
+  }
+
+  const disposition = response.headers?.['content-disposition'] || ''
+  const match = disposition.match(/filename="?([^";]+)"?/)
+  const dateSuffix = [startDate, endDate].filter(Boolean).join('_').replaceAll('-', '')
+  const filename = match
+    ? match[1]
+    : `${type}${dateSuffix ? `_${dateSuffix}` : ''}.csv`
+
+  const url = URL.createObjectURL(response.data)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  return filename
+}
+
+// 給日期輸入框用：本地日期 YYYY-MM-DD
+export const toDateInputValue = (date) => {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+// ======================================================
+// ERP 串接：API 金鑰（完整金鑰只在建立時回傳一次）
+// ======================================================
+
+export const getVendorApiKeys = (vendorId) => {
+  return api.get('/vendor/apiKey/list', { params: { vendor_id: vendorId } })
+}
+
+export const createVendorApiKey = (data) => {
+  return api.post('/vendor/apiKey/create', data)
+}
+
+export const revokeVendorApiKey = (data) => {
+  return api.post('/vendor/apiKey/revoke', data)
 }

@@ -18,18 +18,21 @@ import {
   ShoppingBag,
   Package,
   Ticket,
-  Wallet,
   Search,
   Loader2,
   RefreshCw,
   AlertCircle,
-  FilterX
+  FilterX,
+  Download
 } from 'lucide-react'
 
 import {
   getVendorCampaigns,
-  getVendorProductPerformance
+  getVendorProductPerformance,
+  downloadVendorReportCsv,
+  toDateInputValue
 } from '../api/vendor'
+import { useToast } from './components/ui/Toast'
 import CouponFunnel from './CouponFunnel'
 
 import {
@@ -132,6 +135,31 @@ function StatCard({
 }
 
 
+// 每日銷售 CSV 一天一列，後端單次最多 366 天；沒選開始日期時匯出結束日（或今天）往前 30 天
+const DAILY_EXPORT_MAX_DAYS = 366
+const DAILY_EXPORT_DEFAULT_DAYS = 30
+
+function shiftDays(day, offset) {
+  const date = new Date(`${day}T00:00:00`)
+  date.setDate(date.getDate() + offset)
+  return toDateInputValue(date)
+}
+
+function ExportButton({ label, busy, disabled, onClick }) {
+  return (
+    <button
+      type="button"
+      disabled={busy || disabled}
+      onClick={onClick}
+      className="inline-flex items-center justify-center gap-2 px-3 sm:px-4 py-2 rounded-full border border-edge bg-white text-[11px] sm:text-xs font-bold text-ink hover:bg-mist disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+    >
+      {busy ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+      {label}
+    </button>
+  )
+}
+
+
 function CouponRateBadge({
   value
 }) {
@@ -164,7 +192,15 @@ function CouponRateBadge({
 
 
 export default function ProductAnalytics() {
+  const { toast } = useToast()
   const [funnelOpen, setFunnelOpen] = useState(false)
+  // 最近一次查詢成功時用的篩選條件；匯出 CSV 用這組，才會跟畫面上的數字一致
+  const [appliedFilters, setAppliedFilters] = useState({
+    campaignId: '',
+    startDate: '',
+    endDate: ''
+  })
+  const [exportingType, setExportingType] = useState('')
 
   const vendorId =
     localStorage.getItem('vendor_id')
@@ -256,7 +292,13 @@ export default function ProductAnalytics() {
   }, [vendorId])
 
 
-  async function loadPerformance() {
+  // overrides：清除篩選時直接帶空條件查詢（state 還沒更新，不能讀 state）
+  async function loadPerformance(overrides) {
+    const filters =
+      overrides && typeof overrides === 'object' && 'campaignId' in overrides
+        ? overrides
+        : { campaignId: selectedCampaign, startDate, endDate }
+
     if (!vendorId) {
       setError('尚未登入廠商帳號')
       setLoading(false)
@@ -264,9 +306,9 @@ export default function ProductAnalytics() {
     }
 
     if (
-      startDate &&
-      endDate &&
-      startDate > endDate
+      filters.startDate &&
+      filters.endDate &&
+      filters.startDate > filters.endDate
     ) {
       setError(
         '開始日期不可晚於結束日期'
@@ -281,9 +323,9 @@ export default function ProductAnalytics() {
       const response =
         await getVendorProductPerformance(
           vendorId,
-          selectedCampaign,
-          startDate,
-          endDate
+          filters.campaignId,
+          filters.startDate,
+          filters.endDate
         )
 
       if (
@@ -298,6 +340,8 @@ export default function ProductAnalytics() {
 
       const productData =
         response.data?.products || []
+
+      setAppliedFilters(filters)
 
       setProducts(
         productData.map(product => {
@@ -343,13 +387,7 @@ export default function ProductAnalytics() {
 
             couponOrders,
 
-            couponRate,
-
-            totalCommission:
-              Number(
-                product.total_commission ||
-                0
-              )
+            couponRate
           }
         })
       )
@@ -409,17 +447,12 @@ export default function ProductAnalytics() {
 
           couponOrders:
             result.couponOrders +
-            product.couponOrders,
-
-          totalCommission:
-            result.totalCommission +
-            product.totalCommission
+            product.couponOrders
         }),
         {
           totalSales: 0,
           quantitySold: 0,
-          couponOrders: 0,
-          totalCommission: 0
+          couponOrders: 0
         }
       )
     }, [filteredProducts])
@@ -456,15 +489,49 @@ export default function ProductAnalytics() {
     }, [filteredProducts])
 
 
+  async function handleExport(type) {
+    const { campaignId, startDate: from, endDate: to } = appliedFilters
+    let range = { startDate: from, endDate: to }
+    let note = ''
+
+    if (type === 'sales_daily') {
+      const end = to || toDateInputValue(new Date())
+      let start = from || shiftDays(end, -(DAILY_EXPORT_DEFAULT_DAYS - 1))
+      if (!from) note = `（未選開始日期，匯出 ${start} ～ ${end}）`
+
+      const span =
+        Math.round(
+          (new Date(`${end}T00:00:00`) - new Date(`${start}T00:00:00`)) / 86400000
+        ) + 1
+      if (span > DAILY_EXPORT_MAX_DAYS) {
+        start = shiftDays(end, -(DAILY_EXPORT_MAX_DAYS - 1))
+        note = `（每日銷售單次最多 ${DAILY_EXPORT_MAX_DAYS} 天，匯出 ${start} ～ ${end}）`
+      }
+      range = { startDate: start, endDate: end }
+    }
+
+    try {
+      setExportingType(type)
+      await downloadVendorReportCsv(vendorId, type, {
+        ...range,
+        campaignId
+      })
+      toast.success(`CSV 已下載${note}`)
+    } catch (exportError) {
+      toast.error(getErrorMessage(exportError, 'CSV 匯出失敗'))
+    } finally {
+      setExportingType('')
+    }
+  }
+
+
   function clearFilters() {
     setSelectedCampaign('')
     setStartDate('')
     setEndDate('')
     setSearch('')
 
-    setTimeout(() => {
-      loadPerformance()
-    }, 0)
+    loadPerformance({ campaignId: '', startDate: '', endDate: '' })
   }
 
 
@@ -611,7 +678,7 @@ export default function ProductAnalytics() {
 
             <button
               type="button"
-              onClick={loadPerformance}
+              onClick={() => loadPerformance()}
               disabled={loading}
               className="
                 flex-[2] lg:flex-none
@@ -651,13 +718,13 @@ export default function ProductAnalytics() {
 
 
       {/* KPI */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
         <StatCard
-          label="商品銷售額"
+          label="淨銷售額"
           value={formatCurrency(
             totals.totalSales
           )}
-          sub="目前篩選條件累計"
+          sub="已扣除退款，不含已取消訂單"
           icon={TrendingUp}
           accent
         />
@@ -676,15 +743,6 @@ export default function ProductAnalytics() {
           icon={Ticket}
           onDetail={() => setFunnelOpen(true)}
         />
-
-        <StatCard
-          label="累積分潤"
-          value={formatCurrency(
-            totals.totalCommission
-          )}
-          sub="優惠碼相關分潤"
-          icon={Wallet}
-        />
       </div>
 
 
@@ -692,7 +750,7 @@ export default function ProductAnalytics() {
       <Card className="p-4 sm:p-6 overflow-hidden">
         <div className="mb-4 sm:mb-6">
           <h2 className="text-base sm:text-lg font-display font-bold text-ink">
-            商品銷售額排行
+            商品淨銷售額排行
           </h2>
 
           <p className="text-[10px] sm:text-xs text-muted mt-1">
@@ -757,7 +815,7 @@ export default function ProductAnalytics() {
                 <Tooltip
                   formatter={value => [
                     formatCurrency(value),
-                    '銷售額'
+                    '淨銷售額'
                   ]}
                   labelFormatter={(
                     label,
@@ -802,8 +860,23 @@ export default function ProductAnalytics() {
             </h2>
 
             <p className="text-[10px] sm:text-xs text-muted mt-1">
-              共 {filteredProducts.length} 項商品
+              共 {filteredProducts.length} 項商品・匯出依最近一次「查詢成效」的活動與日期
             </p>
+
+            <div className="flex flex-wrap gap-2 mt-3">
+              <ExportButton
+                label="匯出商品成效"
+                busy={exportingType === 'product_performance'}
+                disabled={loading || Boolean(exportingType)}
+                onClick={() => handleExport('product_performance')}
+              />
+              <ExportButton
+                label="匯出每日銷售"
+                busy={exportingType === 'sales_daily'}
+                disabled={loading || Boolean(exportingType)}
+                onClick={() => handleExport('sales_daily')}
+              />
+            </div>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 bg-mist border border-edge rounded-full px-3 sm:px-4 py-2 sm:py-2.5 w-full sm:w-72">
@@ -834,10 +907,9 @@ export default function ProductAnalytics() {
                   '商品',
                   '銷售量',
                   '訂單數',
-                  '銷售額',
+                  '淨銷售額',
                   '優惠碼訂單',
-                  '優惠碼占比',
-                  '累積分潤'
+                  '優惠碼占比'
                 ].map(header => (
                   <th
                     key={header}
@@ -854,7 +926,7 @@ export default function ProductAnalytics() {
               {loading ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={6}
                     className="py-20 text-center"
                   >
                     <Loader2
@@ -871,7 +943,7 @@ export default function ProductAnalytics() {
                 0 ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={6}
                     className="py-20 text-center text-[11px] sm:text-sm font-bold text-muted"
                   >
                     目前沒有符合條件的商品成效資料
@@ -938,12 +1010,6 @@ export default function ProductAnalytics() {
                             product.couponRate
                           }
                         />
-                      </td>
-
-                      <td className="p-4 sm:p-5 text-xs sm:text-sm font-black text-ink whitespace-nowrap">
-                        {formatCurrency(
-                          product.totalCommission
-                        )}
                       </td>
                     </tr>
                   ))

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Briefcase, MessageCircle, Users } from 'lucide-react';
-import { getVendorChatrooms, getVendorInquiryList } from '../api/vendor';
+import { MessageCircle, Users } from 'lucide-react';
+import { getVendorInquiryList } from '../api/vendor';
 import usePolling from '../usePolling';
 import { ICON_BADGE } from '../badgeStyle';
 
@@ -21,21 +21,18 @@ function CountBadge({ count, max = 99, className = '' }) {
 }
 
 // 廠商後台右上角的聊天圖示：有未讀時顯示數字，滑鼠移上去展開下拉選單，
-// 分別進統一聊天室的「KOC 任務」／「顧客訊息」分頁（構造比照前台的 koc/HeaderMessages）。
+// 進聊天室的「顧客訊息」（以前還有 KOC 任務聊天，已停用，任務問題改找客服）。
 export default function VendorHeaderMessages({ onNavigate }) {
   const navigate = useNavigate();
   const vendorId = localStorage.getItem('vendor_id');
   const [open, setOpen] = useState(false);
-  const [unread, setUnread] = useState({ koc: 0, inquiry: 0 });
+  const [unread, setUnread] = useState({ inquiry: 0 });
 
   const refresh = async () => {
     if (!vendorId) return;
-    const [koc, inquiry] = await Promise.all([
-      getVendorChatrooms(vendorId).then((r) => sumUnread(r.data?.chatrooms)).catch(() => null),
-      getVendorInquiryList(vendorId).then((r) => sumUnread(r.data?.rooms)).catch(() => null),
-    ]);
+    const inquiry = await getVendorInquiryList(vendorId).then((r) => sumUnread(r.data?.rooms)).catch(() => null);
     // 這次沒抓到（null）就沿用上一次的數字，不要讓數字閃一下消失
-    setUnread((prev) => ({ koc: koc ?? prev.koc, inquiry: inquiry ?? prev.inquiry }));
+    setUnread((prev) => ({ inquiry: inquiry ?? prev.inquiry }));
   };
 
   useEffect(() => {
@@ -50,10 +47,9 @@ export default function VendorHeaderMessages({ onNavigate }) {
   };
 
   const items = [
-    { key: 'koc', label: 'KOC 任務', icon: Briefcase, count: unread.koc, path: '/vendor/chat' },
-    { key: 'inquiry', label: '顧客訊息', icon: Users, count: unread.inquiry, path: '/vendor/chat?tab=inquiry' },
+    { key: 'inquiry', label: '顧客訊息', icon: Users, count: unread.inquiry, path: '/vendor/chat' },
   ];
-  const total = unread.koc + unread.inquiry;
+  const total = unread.inquiry;
 
   return (
     <div

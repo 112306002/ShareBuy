@@ -1,3 +1,4 @@
+import logging
 from datetime import timedelta
 from urllib.parse import urlencode
 
@@ -7,7 +8,7 @@ from django.core.validators import URLValidator
 from django.http import HttpResponseRedirect
 from django.utils import timezone
 from django.db import transaction
-from django.db.models import Count, F, Sum
+from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import TruncDate, TruncWeek, TruncMonth
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
@@ -26,9 +27,9 @@ from ..serializers import (
     SaveDraftSerializer,  
     KOCApplySerializer,
 )
-from api.koc_commission import campaign_commission_summary, format_commission_rate, get_mission_tier_progress
+from api.koc_commission import campaign_commission_summary, earnings_rate_breakdown, format_commission_rate, get_mission_tier_progress
 from api.error_messages import internal_error_message, serializer_error_message
-from api.models import User, Order, OrderItem, Campaigns, CampaignProduct, Product, Application, KOC, KOCMissionNew, Submissions, CouponNew, KocLinkClickDaily, KocWallet, Earnings, ChatRoom, Message, Payouts, RemunerationForm
+from api.models import User, Order, OrderItem, Campaigns, CampaignProduct, Product, Application, KOC, KOCMissionNew, Submissions, CouponNew, KocLinkClickDaily, KocWallet, Earnings, ChatRoom, Message, Payouts, RemunerationForm, RemunerationFormFile, MissionApplyTermsConsent
 from .constants import (
     APPLICATION_STATUS_REVERSE_MAP,
     APPLICATION_STATUS_CODE_MAP,
@@ -48,7 +49,39 @@ from .constants import (
     record_koc_violation,
     exclude_hidden_missions,
     is_mission_hidden,
+    MISSION_APPLY_TERMS,
+    MISSION_APPLY_TERMS_ACKS,
+    MISSION_APPLY_TERMS_HASH,
+    MISSION_APPLY_TERMS_PREAMBLE,
+    MISSION_APPLY_TERMS_SUMMARY,
+    MISSION_APPLY_TERMS_TITLE,
+    MISSION_APPLY_TERMS_VERSION,
 )
+from api.auth_tokens import current_user_id
+from api.tax_form_files import (
+    TaxFormFileError,
+    file_response,
+    read_tax_form_upload,
+    serialize_tax_form_file,
+    store_tax_form_file,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _own_mission_q(request, prefix=''):
+    """
+    登入的 KOC（AuthTokenMiddleware 設的 current_user_id(request)）自己的任務。
+    任務的 koc 欄位可能是空的（舊資料），這時看報名紀錄上的 KOC。
+    只帶 KOCMission_id／room_id 的 API 一律加上這個條件，避免拿別人的任務編號看或改別人的任務。
+    """
+    user_id = current_user_id(request)
+    return (
+        Q(**{f'{prefix}koc__user_id': user_id})
+        | Q(**{f'{prefix}koc__isnull': True, f'{prefix}application__koc__user_id': user_id})
+    )
+
+
 # 獲取koc個人資料
 @api_view(['GET'])
 @permission_classes([AllowAny])
@@ -182,17 +215,20 @@ def get_available_campaign_list(request):
             .values_list('campaign_id', flat=True)
         )
 
-        # 2. 撈出已完成的訂單項目
+        # 2. 撈出已完成的訂單項目，最新下單的排前面
         completed_orders = OrderItem.objects.filter(
             order__user_id=user_id,
             order__order_status='completed'
-        )
+        ).order_by('-order__created_at')
 
-        # 收集所有的 product_id 並建立 product_id 到 order_id 的對照表
+        # 收集所有的 product_id 並建立 product_id 到 order_id 的對照表；
+        # 同一個商品買過好幾次時用最新那筆訂單，product_rank 記商品在下單時間上的先後
         product_order_map = {}
+        product_rank = {}
         for item in completed_orders:
             if item.product_id not in product_order_map:
                 product_order_map[item.product_id] = str(item.order_id)
+                product_rank[item.product_id] = len(product_rank)
 
         product_ids = list(product_order_map.keys())
 
@@ -218,7 +254,8 @@ def get_available_campaign_list(request):
         seen_campaign_ids = set()
 
         # 🔥 優化 3：在記憶體中進行篩選與組裝，迴圈內 0 次 SQL 查詢！
-        for cp in campaign_products:
+        # 依商品最新下單時間排序，最近買的商品對應的活動排最前面
+        for cp in sorted(campaign_products, key=lambda cp: product_rank[cp.product_id]):
             campaign = cp.campaign
 
             if not campaign:
@@ -269,10 +306,21 @@ def get_available_campaign_list(request):
 
 
 # 顯示已申請代言
+def _auto_approve_overdue_for_user(user_id):
+    """KOC 看自己的申請時，順便把超過 72 小時廠商沒處理的申請自動通過（見 vendor.auto_approve_overdue_applications）。"""
+    if not user_id:
+        return
+    from api.views.vendor import auto_approve_overdue_applications
+    koc = KOC.objects.filter(user_id=user_id).only('koc_id').first()
+    if koc:
+        auto_approve_overdue_applications(koc_id=koc.koc_id)
+
+
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def get_applied_campaign_list(request):
     user_id = request.query_params.get('user_id')
+    _auto_approve_overdue_for_user(user_id)
 
     if not user_id:
         return Response({
@@ -284,9 +332,10 @@ def get_applied_campaign_list(request):
     try:
         # 🔥 優化 1：直接透過 koc__user__user_id 跨表查詢！
         # 省去先查 KOC 再查 Application 的來回 1 次 SQL 時間
+        # 最新下單的商品排最前面
         applications = Application.objects.filter(
             koc__user__user_id=user_id
-        ).select_related('campaign')
+        ).select_related('campaign').order_by('-order__created_at', '-application_id')
 
         if not applications.exists():
             return Response({
@@ -333,6 +382,34 @@ def get_applied_campaign_list(request):
         }, status=500)
 
 # 代言申請 
+def _client_ip(request):
+    # Render 等反向代理會把真實來源放在 X-Forwarded-For 的第一個
+    forwarded = request.META.get('HTTP_X_FORWARDED_FOR', '')
+    if forwarded:
+        return forwarded.split(',')[0].strip() or None
+    return request.META.get('REMOTE_ADDR') or None
+
+
+def _is_true(value):
+    return value is True or str(value).strip().lower() in ('true', '1')
+
+
+# 申請任務前要勾選同意的條款（內容與版本在 constants.MISSION_APPLY_TERMS）
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def mission_apply_terms(request):
+    return Response({
+        'success': True,
+        'err': '',
+        'terms_version': MISSION_APPLY_TERMS_VERSION,
+        'title': MISSION_APPLY_TERMS_TITLE,
+        'summary': MISSION_APPLY_TERMS_SUMMARY,
+        'acks': MISSION_APPLY_TERMS_ACKS,
+        'preamble': MISSION_APPLY_TERMS_PREAMBLE,
+        'sections': MISSION_APPLY_TERMS,
+    }, status=http_status.HTTP_200_OK)
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def apply_mission(request):
@@ -424,23 +501,66 @@ def apply_mission(request):
                     "status": "pending"
                 }, status=400)
 
-        # 確保 create 後面也加上 _id
-        new_application = Application.objects.create(
-            koc_id=koc_id,          
-            order_id=order_id,      
-            campaign_id=campaign_id,
-            status="pending"             
-        )
+        # 每次申請都要勾選同意《分享夥伴推廣任務申請暨內容責任確認條款》目前版本。
+        # 前端拿的是舊版（條款剛改版）回 409，前端會重新讀條款請 KOC 再確認一次。
+        terms_version = request.data.get('terms_version')
+        if not terms_version or not _is_true(request.data.get('terms_agreed')):
+            return Response({
+                "success": False,
+                "err": "請先閱讀並同意分享任務申請條款",
+                "need_terms": True,
+                "application_id": "",
+                "status": "pending"
+            }, status=400)
+        if terms_version != MISSION_APPLY_TERMS_VERSION:
+            return Response({
+                "success": False,
+                "err": "分享任務申請條款已更新，請重新閱讀後再申請",
+                "need_terms": True,
+                "terms_version": MISSION_APPLY_TERMS_VERSION,
+                "application_id": "",
+                "status": "pending"
+            }, status=409)
 
-        # 通知廠商有新的 KOC 申請等待審核；通知寫入失敗不影響申請本身成功與否。
+        # 申請與條款同意紀錄要一起成功或一起失敗
+        with transaction.atomic():
+            # 確保 create 後面也加上 _id
+            new_application = Application.objects.create(
+                koc_id=koc_id,
+                order_id=order_id,
+                campaign_id=campaign_id,
+                status="pending"
+            )
+            MissionApplyTermsConsent.objects.create(
+                user_id=koc_profile.user_id,
+                application=new_application,
+                campaign_id_snapshot=str(campaign_id),
+                order_id_snapshot=str(order_id),
+                terms_version=MISSION_APPLY_TERMS_VERSION,
+                content_hash=MISSION_APPLY_TERMS_HASH,
+                ip_address=_client_ip(request),
+                user_agent=(request.META.get('HTTP_USER_AGENT') or '')[:500],
+            )
+
+        # 活動交給平台審核：一申請就自動通過（名額滿了或建立任務失敗就維持待審，留給平台處理）
+        auto_approved = False
+        if campaign_obj and campaign_obj.review_mode == 'platform':
+            from api.views.vendor import auto_approve_application
+            auto_approved = auto_approve_application(new_application)
+
+        # 通知廠商有新的 KOC 申請（或已自動加入）；通知寫入失敗不影響申請本身成功與否。
         if campaign_obj and campaign_obj.vendor_id:
             from api.notifications import create_notification
             koc_name = koc_profile.user.display_name or koc_profile.user.name if koc_profile.user else ''
             create_notification(
                 vendor=campaign_obj.vendor,
                 category='koc',
-                title='有新的 KOC 申請案件',
-                body=f'{koc_name} 申請了案件「{campaign_obj.name}」，請盡快審核。',
+                title='有新的 KOC 加入案件' if auto_approved else '有新的 KOC 申請案件',
+                body=(
+                    f'{koc_name} 加入了案件「{campaign_obj.name}」（此活動由平台處理，已自動加入）。'
+                    if auto_approved else
+                    f'{koc_name} 申請了案件「{campaign_obj.name}」，請盡快確認。'
+                ),
                 reference_type='vendor_review',
                 reference_id=str(new_application.application_id),
             )
@@ -449,7 +569,7 @@ def apply_mission(request):
             "success": True,
             "err": "",
             "application_id": str(new_application.application_id),
-            "status": "pending"           
+            "status": new_application.status
         })
         
     except Exception:
@@ -474,7 +594,7 @@ def mission_submit(request):
     data = serializer.validated_data
 
     try:
-        mission = KOCMissionNew.objects.get(pk=data['KOCMission_id'])
+        mission = KOCMissionNew.objects.filter(_own_mission_q(request)).get(pk=data['KOCMission_id'])
     except KOCMissionNew.DoesNotExist:
         return Response({
             "success": False,
@@ -485,7 +605,7 @@ def mission_submit(request):
     if submission_type_db == 'text':
         return Response({
             "success": False,
-            "err": "已不需要提交文案給廠商審核，請直接發佈貼文並上傳作品連結"
+            "err": "已不需要提交文案給廠商確認，請直接發佈貼文並上傳作品連結"
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     # 驗證目前 stage 是否允許這種提交類型
@@ -564,7 +684,7 @@ def save_draft(request):
     data = serializer.validated_data
 
     try:
-        mission = KOCMissionNew.objects.get(pk=data['KOCMission_id'])
+        mission = KOCMissionNew.objects.filter(_own_mission_q(request)).get(pk=data['KOCMission_id'])
     except KOCMissionNew.DoesNotExist:
         return Response({
             "success": False,
@@ -626,6 +746,7 @@ def save_draft(request):
 @permission_classes([AllowAny])
 def get_application_list(request):
     user_id = request.query_params.get('User_id')
+    _auto_approve_overdue_for_user(user_id)
     status_param = request.query_params.get('status', '0')
 
     if not user_id:
@@ -651,9 +772,10 @@ def get_application_list(request):
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     # applications = Application.objects.filter(koc=koc, status=db_status).select_related('campaign')
+    # 最新下單的商品排最前面
     applications = list(Application.objects.filter(
         koc=koc, status=db_status
-    ).select_related('campaign__vendor'))  # 加上 __vendor
+    ).select_related('campaign__vendor').order_by('-order__created_at', '-application_id'))  # 加上 __vendor
 
     # 🔥 批次查出所有活動的商品圖片，避免迴圈內逐一查詢
     campaign_ids = [app.campaign_id for app in applications]
@@ -715,7 +837,7 @@ def mission_get_detail(request):
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     try:
-        mission = KOCMissionNew.objects.select_related('application__campaign').get(pk=mission_id)
+        mission = KOCMissionNew.objects.filter(_own_mission_q(request)).select_related('application__campaign').get(pk=mission_id)
     except KOCMissionNew.DoesNotExist:
         return Response({
             "success": False,
@@ -758,8 +880,10 @@ def mission_get_detail(request):
         "KOCMission_id": str(mission.kocmission_id),
         "campaign_name": mission.application.campaign.name,
         "campaign_description": mission.application.campaign.description,
-        "promo_copy": mission.application.campaign.promo_copy,
+        # 推廣文案：廠商勾選「直接使用商品簡介」時，改給活動商品的簡介文字與說明圖／PDF
+        **_mission_promo_copy(mission.application.campaign),
         "stage": STAGE_CODE_MAP[mission.stage],
+        "end_reason": mission.end_reason,
         "text_content": latest_submission.text_content if latest_submission else None,
         "file_url": latest_submission.content_url if latest_submission else None,
         "vendor_feedback": latest_submission.vendor_feedback if latest_submission else None,
@@ -768,6 +892,31 @@ def mission_get_detail(request):
         "coupon_status": coupon.status if coupon else None,
         "earnings_total": earnings_total,
     }, status=http_status.HTTP_200_OK)
+
+def _mission_promo_copy(campaign):
+    """
+    KOC 任務頁的推廣文案（文字與廠商另外附的素材圖／PDF）。廠商沒另外寫、勾選「直接使用商品簡介」時，用活動商品當下的
+    商品簡介（Product.description 與 description_files），商品簡介改了這裡會跟著變。
+    回傳 promo_copy（文字）、promo_copy_files（附件）、promo_copy_source（campaign / product_description）。
+    """
+    if not campaign.promo_copy_from_description:
+        return {
+            "promo_copy": campaign.promo_copy,
+            "promo_copy_files": campaign.promo_copy_files or [],
+            "promo_copy_source": "campaign",
+        }
+
+    products = [
+        cp.product
+        for cp in CampaignProduct.objects.filter(campaign=campaign).select_related("product").order_by("pk")
+    ]
+    texts = [(product.description or "").strip() for product in products]
+    return {
+        "promo_copy": "\n\n".join(text for text in texts if text),
+        "promo_copy_files": [file for product in products for file in (product.description_files or [])],
+        "promo_copy_source": "product_description",
+    }
+
 
 #獲取任務完整狀態
 @api_view(['GET'])
@@ -919,7 +1068,7 @@ def _get_unapproved_declared_amount(koc):
 def _get_open_form(koc):
     """
     這個 KOC 目前「進行中」的勞報單：審核中、或被退回還沒重新送出的那一張。
-    正常情況下同時間只會有一張（送出後要等審核完才能再開下一張，見 submit_tax_form_link），
+    正常情況下同時間只會有一張（送出後要等審核完才能再開下一張，見 submit_tax_form_file），
     所以直接抓最新一筆即可。
     """
     return (
@@ -942,7 +1091,7 @@ def get_tax_form_data(request):
     帶 form_id：查看某一張「已經送出過」的勞報單當時申報的金額與時間。
     不帶 form_id：預覽「現在馬上申報／重新提交的話」會是多少錢——目前所有還沒申報過的
     分潤加總，若剛好有一張被退回、待重新提交的單，會一併加上那張單的金額（跟
-    submit_tax_form_link 重新提交時的合併邏輯一致），給 KOC 在正式送出連結前
+    submit_tax_form_file 重新提交時的合併邏輯一致），給 KOC 在正式送出檔案前
     先把單子印出來看金額用。
 
     只回傳系統裡目前有的資料；身分證字號、代扣稅額、二代健保費、執行業務代號
@@ -994,44 +1143,63 @@ def get_tax_form_data(request):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
-def submit_tax_form_link(request):
+def submit_tax_form_file(request):
     """
-    KOC 申報勞務報酬單：把「目前所有還沒申報過的分潤」加總成一筆金額，開一張新的單。
-    URL: /koc/mission/submitTaxFormLink
+    KOC 申報勞務報酬單：上傳簽好的勞報單檔案（multipart：User_id、file），
+    把「目前所有還沒申報過的分潤」加總成一筆金額，開一張新的單。
+    URL: /koc/mission/submitTaxFormFile
 
+    檔案存在 R2 私有空間，每次提交都新增一筆 RemunerationFormFile（舊的保留）。
     同時間只能有一張進行中的單：如果上一張還在審核中，不能再開新的；如果上一張被
-    退回，只能在同一張單上重新提交（換連結、重新送審）——這時候會順便把退回期間
+    退回，只能在同一張單上重新提交（換檔案、重新送審）——這時候會順便把退回期間
     新累積的未申報分潤一起併進這張單，金額可能因此變大。回傳的 amount_changed
     會標示金額是否因此變動，前端要提醒 KOC 金額變了的話記得重新列印、簽名。
     """
     user_id = request.data.get('User_id')
-    url = (request.data.get('url') or '').strip()
-
     if not user_id:
         return Response({'success': False, 'err': 'User_id 為必填'}, status=http_status.HTTP_400_BAD_REQUEST)
-    if not url:
-        return Response({'success': False, 'err': '請貼上雲端分享連結'}, status=http_status.HTTP_400_BAD_REQUEST)
-
-    validator = URLValidator(schemes=['http', 'https'])
-    try:
-        validator(url)
-    except ValidationError:
-        return Response({'success': False, 'err': '連結格式不正確，請確認是完整的網址'}, status=http_status.HTTP_400_BAD_REQUEST)
 
     try:
         koc = KOC.objects.get(user_id=user_id)
     except KOC.DoesNotExist:
         return Response({'success': False, 'err': '找不到對應的 KOC'}, status=http_status.HTTP_404_NOT_FOUND)
 
+    try:
+        data, ext, content_type, file_name = read_tax_form_upload(request.FILES.get('file'))
+    except TaxFormFileError as error:
+        return Response({'success': False, 'err': str(error)}, status=http_status.HTTP_400_BAD_REQUEST)
+
     open_form = _get_open_form(koc)
     if open_form and open_form.status == 'pending_review':
         return Response({'success': False, 'err': '您已有一張審核中的勞務報酬單，請等候審核結果'}, status=http_status.HTTP_400_BAD_REQUEST)
+    # 先擋掉一定會失敗的申報，避免白白把檔案傳上 R2
+    if not open_form and not Earnings.objects.filter(
+        user=koc.user, remuneration_form__isnull=True, status='withdrawable'
+    ).exists():
+        return Response({'success': False, 'err': '目前沒有可申報的分潤'}, status=http_status.HTTP_400_BAD_REQUEST)
+
+    try:
+        stored = store_tax_form_file(data, ext, koc.koc_id)
+    except Exception:
+        logger.exception('勞報單檔案上傳 R2 失敗（koc_id=%s）', koc.koc_id)
+        return Response({'success': False, 'err': '檔案上傳失敗，請稍後再試'}, status=http_status.HTTP_502_BAD_GATEWAY)
+
+    def record_file(form):
+        return RemunerationFormFile.objects.create(
+            form=form,
+            file_key=stored['key'],
+            file_name=file_name,
+            content_type=content_type,
+            size=stored['size'],
+            sha256=stored['sha256'],
+            amount=form.amount,
+        )
 
     now = timezone.now()
     amount_changed = False
 
     if open_form:
-        # 重新提交被退回的單：換連結、重置審核狀態，並把退回期間新累積的未申報
+        # 重新提交被退回的單：換檔案、重置審核狀態，並把退回期間新累積的未申報
         # 分潤一起併進這張單（同一張單、同一個 form_id，不是開新單）。
         with transaction.atomic():
             form = RemunerationForm.objects.select_for_update().get(pk=open_form.pk)
@@ -1046,16 +1214,16 @@ def submit_tax_form_link(request):
                 newly_undeclared.update(remuneration_form=form)
                 form.amount = previous_amount + additional
 
-            form.cloud_link_url = url
             form.status = 'pending_review'
             form.submitted_at = now
             form.reject_reason = None
             form.reviewed_at = None
             form.reviewed_by_admin_id = None
             form.save(update_fields=[
-                'amount', 'cloud_link_url', 'status', 'submitted_at',
+                'amount', 'status', 'submitted_at',
                 'reject_reason', 'reviewed_at', 'reviewed_by_admin_id',
             ])
+            file_record = record_file(form)
             amount_changed = form.amount != previous_amount
     else:
         with transaction.atomic():
@@ -1072,11 +1240,11 @@ def submit_tax_form_link(request):
             form = RemunerationForm.objects.create(
                 koc=koc,
                 amount=total,
-                cloud_link_url=url,
                 status='pending_review',
                 submitted_at=now,
             )
             undeclared_earnings.update(remuneration_form=form)
+            file_record = record_file(form)
 
     return Response({
         'success': True,
@@ -1085,8 +1253,35 @@ def submit_tax_form_link(request):
         'amount': form.amount,
         'amount_changed': amount_changed,
         'tax_form_status': form.status,
-        'tax_form_url': form.cloud_link_url,
+        'tax_form_file': serialize_tax_form_file(file_record),
     }, status=http_status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def koc_tax_form_file(request):
+    """
+    KOC 查看自己上傳過的勞報單檔案（只能看自己的）。
+    URL: /koc/mission/taxFormFile?User_id=&file_id=
+    """
+    user_id = request.query_params.get('User_id')
+    file_id = request.query_params.get('file_id')
+    if not user_id or not file_id:
+        return Response({'success': False, 'err': 'User_id、file_id 為必填'}, status=http_status.HTTP_400_BAD_REQUEST)
+
+    file_record = (
+        RemunerationFormFile.objects.select_related('form__koc')
+        .filter(file_id=file_id).first()
+    )
+    if not file_record:
+        return Response({'success': False, 'err': '找不到這個檔案'}, status=http_status.HTTP_404_NOT_FOUND)
+    if str(file_record.form.koc.user_id) != str(user_id):
+        return Response({'success': False, 'err': '無權查看這個檔案'}, status=http_status.HTTP_403_FORBIDDEN)
+
+    response = file_response(file_record)
+    if response is None:
+        return Response({'success': False, 'err': '檔案讀取失敗，請稍後再試'}, status=http_status.HTTP_502_BAD_GATEWAY)
+    return response
 
 
 @api_view(['GET'])
@@ -1106,7 +1301,7 @@ def get_remuneration_forms(request):
     except KOC.DoesNotExist:
         return Response({'success': False, 'err': '找不到對應的 KOC'}, status=http_status.HTTP_404_NOT_FOUND)
 
-    forms = RemunerationForm.objects.filter(koc=koc).order_by('-created_at')
+    forms = RemunerationForm.objects.filter(koc=koc).prefetch_related('files').order_by('-created_at')
 
     return Response({
         'success': True,
@@ -1117,7 +1312,11 @@ def get_remuneration_forms(request):
                 'form_id': form.form_id,
                 'amount': form.amount,
                 'status': form.status,
+                # 舊流程的雲端連結（新的單是空字串），新的單看 latest_file
                 'cloud_link_url': form.cloud_link_url,
+                'latest_file': (
+                    serialize_tax_form_file(form.files.all()[0]) if form.files.all() else None
+                ),
                 'submitted_at': form.submitted_at,
                 'reviewed_at': form.reviewed_at,
                 'reject_reason': form.reject_reason,
@@ -1311,16 +1510,22 @@ def get_revenue_history(request):
         status__in=['withdrawable', 'transferred']
     ).select_related('kocmission__application__campaign').order_by('-earnings_id')
 
+    earnings = list(earnings)
+    breakdowns = earnings_rate_breakdown(earnings)
+
     result = []
     for earning in earnings:
         result.append({
             "amount": earning.amount,
-            # 分潤比例：顯示這筆分潤實際套用的級距分潤率（階梯式月結）；
+            # 分潤比例：金額 ÷ 基礎換算的實際比例（累進制跨層時是兩層中間的數字）；
+            # 前端優先顯示 commission_breakdown，拿不到級距時才顯示這個。
             # 舊資料沒有記錄分潤率，是固定 5% 時期建立的
             "commission_rate": (
                 format_commission_rate(earning.commission_rate)
                 if earning.commission_rate is not None else "5"
             ),
+            # 這筆實際套用的級距：[{rate, quantity}]，以及佔當月第幾件到第幾件
+            "commission_breakdown": breakdowns.get(earning.earnings_id),
             "KOCMission_id": str(earning.kocmission.kocmission_id) if earning.kocmission else None,
             "campaign_name": earning.kocmission.application.campaign.name if earning.kocmission else None,
             "status": EARNINGS_STATUS_CODE_MAP[earning.status],
@@ -1495,7 +1700,7 @@ def get_analytics_detail(request):
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     try:
-        mission = KOCMissionNew.objects.select_related(
+        mission = KOCMissionNew.objects.filter(_own_mission_q(request)).select_related(
             'application__campaign'
         ).get(pk=mission_id)
     except KOCMissionNew.DoesNotExist:
@@ -1715,7 +1920,7 @@ def koc_apply(request):
 
     if existing_koc:
         if existing_koc.approval_status in ['pending', 'approved']:
-            status_display = '審核中' if existing_koc.approval_status == 'pending' else '已通過'
+            status_display = '確認中' if existing_koc.approval_status == 'pending' else '已通過'
             return Response({
                 "success": False,
                 "err": f"您的申請目前狀態為「{status_display}」，無法重複申請"
@@ -1737,7 +1942,7 @@ def koc_apply(request):
                 "success": True,
                 "err": "",
                 "koc_id": existing_koc.koc_id,
-                "message": "已重新提交申請，請等待審核"
+                "message": "已重新提交申請，請等待確認"
             }, status=http_status.HTTP_200_OK)
 
     # 第一次申請
@@ -1759,283 +1964,10 @@ def koc_apply(request):
         "success": True,
         "err": "",
         "koc_id": koc.koc_id,
-        "message": "申請已送出，請等待審核"
+        "message": "申請已送出，請等待確認"
     }, status=http_status.HTTP_200_OK)
 
 
 # ==============================================================================
 # 聊天室
 # ==============================================================================
-
-# 取得或建立任務對應的聊天室
-@api_view(['POST'])
-@permission_classes([AllowAny])
-def get_or_create_chat_room(request):
-    kocmission_id = request.data.get('kocmission_id')
-
-    if not kocmission_id:
-        return Response({
-            "success": False,
-            "err": "kocmission_id 為必填"
-        }, status=http_status.HTTP_400_BAD_REQUEST)
-
-    try:
-        mission = KOCMissionNew.objects.select_related('application__campaign').get(pk=kocmission_id)
-    except KOCMissionNew.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "找不到對應的任務"
-        }, status=http_status.HTTP_404_NOT_FOUND)
-
-    if is_mission_hidden(mission):
-        return Response({
-            "success": False,
-            "err": "此任務已超過顯示期限"
-        }, status=http_status.HTTP_404_NOT_FOUND)
-
-    room, _ = ChatRoom.objects.get_or_create(kocmission=mission)
-
-    return Response({
-        "success": True,
-        "err": "",
-        "room_id": room.room_id,
-    }, status=http_status.HTTP_200_OK)
-
-
-# 取得聊天室歷史訊息
-@api_view(['GET'])
-@permission_classes([AllowAny])
-def get_chat_history(request):
-    room_id = request.query_params.get('room_id')
-
-    if not room_id:
-        return Response({
-            "success": False,
-            "err": "room_id 為必填",
-            "messages": []
-        }, status=http_status.HTTP_400_BAD_REQUEST)
-
-    try:
-        room = ChatRoom.objects.select_related('kocmission__application__campaign').get(pk=room_id)
-    except ChatRoom.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "找不到對應的聊天室",
-            "messages": []
-        }, status=http_status.HTTP_404_NOT_FOUND)
-
-    if is_mission_hidden(room.kocmission):
-        return Response({
-            "success": False,
-            "err": "此任務已超過顯示期限",
-            "messages": []
-        }, status=http_status.HTTP_404_NOT_FOUND)
-
-    messages = Message.objects.filter(room=room).order_by('created_at')
-
-    result = [{
-        "message_id": m.message_id,
-        "sender_role": m.sender_role,
-        "sender_id": m.sender_id,
-        "content": m.content,
-        "created_at": m.created_at,
-        "is_read": m.is_read,
-    } for m in messages]
-
-    return Response({
-        "success": True,
-        "err": "",
-        "messages": result
-    }, status=http_status.HTTP_200_OK)
-
-
-# 發送聊天室訊息
-@api_view(['POST'])
-@permission_classes([AllowAny])
-def send_chat_message(request):
-    room_id = request.data.get('room_id')
-    sender_role = request.data.get('sender_role')
-    sender_id = request.data.get('sender_id')
-    content = request.data.get('content')
-
-    if not all([room_id, sender_role, sender_id, content]):
-        return Response({
-            "success": False,
-            "err": "room_id, sender_role, sender_id, content 為必填"
-        }, status=http_status.HTTP_400_BAD_REQUEST)
-
-    if sender_role not in dict(Message.SENDER_ROLE_CHOICES):
-        return Response({
-            "success": False,
-            "err": "sender_role 只能是 koc 或 vendor"
-        }, status=http_status.HTTP_400_BAD_REQUEST)
-
-    try:
-        room = ChatRoom.objects.select_related('kocmission__application__campaign').get(pk=room_id)
-    except ChatRoom.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "找不到對應的聊天室"
-        }, status=http_status.HTTP_404_NOT_FOUND)
-
-    if is_mission_hidden(room.kocmission):
-        return Response({
-            "success": False,
-            "err": "此任務已超過顯示期限"
-        }, status=http_status.HTTP_404_NOT_FOUND)
-
-    message = Message.objects.create(
-        room=room,
-        sender_role=sender_role,
-        sender_id=sender_id,
-        content=content,
-    )
-
-    # 傳訊息當下不發通知；對方超過 24 小時沒讀才補通知（見 notifications.sync_stale_chat_notifications）
-
-    return Response({
-        "success": True,
-        "err": "",
-        "message": {
-            "message_id": message.message_id,
-            "sender_role": message.sender_role,
-            "sender_id": message.sender_id,
-            "content": message.content,
-            "created_at": message.created_at,
-            "is_read": message.is_read,
-        }
-    }, status=http_status.HTTP_200_OK)
-
-
-# 取得 KOC 的聊天室清單（依廠商分組，畫面用法比照廠商端 vendor_chatroom_getlist）
-@api_view(['GET'])
-@permission_classes([AllowAny])
-def koc_chatroom_getlist(request):
-    sync_expired_promoting_missions()
-
-    user_id = request.query_params.get('user_id')
-
-    if not user_id:
-        return Response({
-            "success": False,
-            "err": "user_id 為必填"
-        }, status=http_status.HTTP_400_BAD_REQUEST)
-
-    chatrooms = (
-        ChatRoom.objects
-        .filter(kocmission__koc__user_id=user_id)
-        .select_related(
-            "kocmission",
-            "kocmission__application__campaign",
-            "kocmission__application__campaign__vendor",
-        )
-        .prefetch_related("messages")
-        .order_by("-created_at")
-    )
-
-    chatroom_list = []
-
-    for chatroom in chatrooms:
-        mission = chatroom.kocmission
-        campaign = mission.application.campaign
-        vendor = campaign.vendor
-
-        # 用 prefetch 好的訊息在記憶體裡算，不要每個聊天室再各查兩次資料庫
-        room_messages = list(chatroom.messages.all())
-        last_message = max(
-            room_messages,
-            key=lambda m: (m.created_at, m.pk),
-            default=None,
-        )
-        unread_count = sum(
-            1 for m in room_messages
-            if m.sender_role == "vendor" and not m.is_read
-        )
-
-        chatroom_list.append({
-            "room_id": chatroom.room_id,
-            "kocmission_id": mission.kocmission_id,
-            "vendor_id": vendor.vendor_id if vendor else None,
-            "vendor_name": vendor.company_name if vendor else "",
-            "campaign_id": str(campaign.campaign_id),
-            "campaign_name": campaign.name,
-            "mission_stage": mission.stage,
-            "last_message": (
-                last_message.content
-                if last_message
-                else ""
-            ),
-            "last_message_time": (
-                last_message.created_at
-                if last_message
-                else chatroom.created_at
-            ),
-            "last_sender_role": (
-                last_message.sender_role
-                if last_message
-                else None
-            ),
-            "unread_count": unread_count,
-            "created_at": chatroom.created_at,
-        })
-
-    chatroom_list.sort(
-        key=lambda room: room["last_message_time"],
-        reverse=True
-    )
-
-    return Response({
-        "success": True,
-        "err": "",
-        "chatrooms": chatroom_list
-    }, status=http_status.HTTP_200_OK)
-
-
-# KOC 開啟聊天室後，將廠商訊息標記為已讀
-@api_view(['POST'])
-@permission_classes([AllowAny])
-def koc_chatroom_mark_read(request):
-    user_id = request.data.get('user_id')
-    room_id = request.data.get('room_id')
-
-    if not user_id:
-        return Response({
-            "success": False,
-            "err": "user_id 為必填"
-        }, status=http_status.HTTP_400_BAD_REQUEST)
-
-    if not room_id:
-        return Response({
-            "success": False,
-            "err": "room_id 為必填"
-        }, status=http_status.HTTP_400_BAD_REQUEST)
-
-    try:
-        chatroom = (
-            ChatRoom.objects
-            .select_related("kocmission__koc")
-            .get(room_id=room_id)
-        )
-    except ChatRoom.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "找不到對應的聊天室"
-        }, status=http_status.HTTP_404_NOT_FOUND)
-
-    if str(chatroom.kocmission.koc.user_id) != str(user_id):
-        return Response({
-            "success": False,
-            "err": "此聊天室不屬於這位 KOC"
-        }, status=http_status.HTTP_403_FORBIDDEN)
-
-    updated_count = chatroom.messages.filter(
-        sender_role="vendor",
-        is_read=False
-    ).update(is_read=True)
-
-    return Response({
-        "success": True,
-        "err": "",
-        "room_id": chatroom.room_id,
-        "updated_count": updated_count
-    }, status=http_status.HTTP_200_OK)

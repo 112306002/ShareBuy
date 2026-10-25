@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Headset, Loader2, Send } from 'lucide-react'
 
-import { getVendorSupportMessages, sendVendorSupportMessage } from '../api/vendor'
+import { getVendorSupportMessages, getVendorSupportTopics, sendVendorSupportMessage } from '../api/vendor'
+import { ThreadTabs, threadLabel, topicFromSearch, topicPayload, useSupportThreads } from '../supportTopics'
 import { cn } from './lib/utils'
 import { getErrorMessage } from '../errorMessage'
-import usePolling, { CHAT_POLL_INTERVAL_MS, hasNewMessages } from '../usePolling'
+import usePolling, { CHAT_POLL_INTERVAL_MS } from '../usePolling'
 
 function formatTime(value) {
   if (!value) return ''
@@ -16,65 +18,46 @@ function formatTime(value) {
   })
 }
 
+const dataOrThrow = (response, fallback) => {
+  if (response.data?.success === false) throw new Error(response.data.err || fallback)
+  return response.data
+}
+
 export default function Support() {
-  const [messages, setMessages] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState('')
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState('')
 
   const bottomRef = useRef(null)
   const vendorId = localStorage.getItem('vendor_id')
+  // 網址 ?topic_type=&topic_id= 帶進來的任務／活動／訂單，直接打開那個分頁
+  const [searchParams] = useSearchParams()
 
-  useEffect(() => {
-    loadMessages()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  const chat = useSupportThreads({
+    enabled: Boolean(vendorId),
+    initialTopic: topicFromSearch(searchParams),
+    loadPage: async thread => dataOrThrow(await getVendorSupportMessages(vendorId, thread), '客服訊息載入失敗'),
+    send: async (content, topic) => {
+      const data = dataOrThrow(
+        await sendVendorSupportMessage({ vendor_id: vendorId, content, ...topicPayload(topic) }),
+        '訊息送出失敗'
+      )
+      return data.message
+    },
+    loadTopics: async () => {
+      const data = (await getVendorSupportTopics(vendorId)).data || {}
+      return { campaigns: data.campaigns || [], missions: data.missions || [], orders: data.orders || [] }
+    },
+  })
+  const { activeThread, activeMessages: messages, loading } = chat
+  const loadError = vendorId ? chat.loadError : '尚未登入廠商帳號'
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
-
-  // 背景輪詢比對新舊訊息時要讀最新的 state
-  const messagesRef = useRef(messages)
-  messagesRef.current = messages
+  }, [messages.length, activeThread.key])
 
   // 準即時同步：定時抓新訊息，分頁在背景時暫停
-  usePolling(() => loadMessages({ silent: true }), CHAT_POLL_INTERVAL_MS, true)
-
-  async function loadMessages({ silent = false } = {}) {
-    if (!vendorId) {
-      setLoadError('尚未登入廠商帳號')
-      setLoading(false)
-      return
-    }
-
-    try {
-      if (!silent) {
-        setLoading(true)
-        setLoadError('')
-      }
-
-      const response = await getVendorSupportMessages(vendorId)
-
-      if (response.data?.success === false) {
-        throw new Error(response.data.err || '客服訊息載入失敗')
-      }
-
-      const nextMessages = response.data?.messages || []
-      if (!silent || hasNewMessages(messagesRef.current, nextMessages)) {
-        setMessages(nextMessages)
-      }
-    } catch (error) {
-      if (silent) return
-      setLoadError(
-        getErrorMessage(error, '客服訊息載入失敗')
-      )
-    } finally {
-      if (!silent) setLoading(false)
-    }
-  }
+  usePolling(() => chat.reload({ silent: true }), CHAT_POLL_INTERVAL_MS, Boolean(vendorId))
 
   async function handleSend() {
     const content = input.trim()
@@ -83,17 +66,7 @@ export default function Support() {
     try {
       setSending(true)
       setSendError('')
-
-      const response = await sendVendorSupportMessage({
-        vendor_id: vendorId,
-        content,
-      })
-
-      if (response.data?.success === false) {
-        throw new Error(response.data.err || '訊息送出失敗')
-      }
-
-      setMessages(previous => [...previous, response.data.message])
+      await chat.sendMessage(content)
       setInput('')
     } catch (error) {
       setSendError(
@@ -116,6 +89,20 @@ export default function Support() {
       {/* 針對手機版拉高對話框高度，電腦版維持 65vh */}
       <div className="flex flex-col h-[75vh] sm:h-[65vh] rounded-[1.5rem] border border-edge bg-white shadow-sm overflow-hidden">
         
+        <ThreadTabs
+          threads={chat.threads}
+          activeKey={activeThread.key}
+          onSelect={chat.selectThread}
+          groups={chat.groups}
+          onStartThread={chat.startThread}
+        />
+
+        {chat.notice && (
+          <div className="mx-4 sm:mx-6 mt-4 bg-mist border border-edge rounded-xl px-4 py-3 text-xs font-bold text-muted">
+            {chat.notice}
+          </div>
+        )}
+
         {loadError && (
           <div className="mx-4 sm:mx-6 mt-4 bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-xs font-bold text-red-600">
             {loadError}
@@ -161,8 +148,12 @@ export default function Support() {
           ) : (
             <div className="flex flex-col items-center justify-center h-full py-20 text-muted">
               <Headset size={28} className="mb-2 sm:mb-3 text-edge" />
-              <p className="text-[13px] sm:text-sm font-bold">尚無對話紀錄</p>
-              <p className="text-[11px] sm:text-xs mt-1 sm:mt-2">有任何問題都可以在這裡詢問客服</p>
+              <p className="text-[13px] sm:text-sm font-bold">{activeThread.topic ? threadLabel(activeThread) : '尚無對話紀錄'}</p>
+              <p className="text-[11px] sm:text-xs mt-1 sm:mt-2 text-center px-4">
+                {activeThread.topic
+                  ? '在下方輸入這筆的問題，客服會在這個分頁回覆您；結束後這個對話會自動關閉'
+                  : '有任何問題都可以在這裡詢問客服；要問某個活動、KOC 任務或訂單，可以點右上「新的問題」開一個分頁'}
+              </p>
             </div>
           )}
 

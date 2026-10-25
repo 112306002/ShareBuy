@@ -5,10 +5,12 @@
 const NETWORK_ERROR = '網路連線異常，請稍後再試';
 const HAS_CHINESE = /[一-鿿]/;
 
-// 字串直接用；陣列、物件只取出裡面的文字訊息，不顯示欄位名稱與 JSON 符號
+// 字串直接用；陣列、物件只取出裡面的文字訊息，不顯示欄位名稱與 JSON 符號。
+// 沒有中文的訊息（後端的英文技術訊息，例如 "Vendor not found"、DRF 的 "This field is required."）
+// 不顯示給使用者，回傳空字串讓呼叫端改用自己的中文預設訊息
 export const formatApiError = (value) => {
   if (!value) return '';
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return HAS_CHINESE.test(value) ? value : '';
   if (Array.isArray(value)) {
     return value.map(formatApiError).filter(Boolean).join('；');
   }

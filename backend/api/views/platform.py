@@ -25,6 +25,7 @@ from api.models import (
     VendorWallet,
     Campaigns,
     Order,
+    ShipmentInfo,
     Transactions,
     ServiceTickets,
     KOCMissionNew,
@@ -40,14 +41,18 @@ from api.models import (
     OrderItem,
     KocWallet,
     RemunerationForm,
+    RemunerationFormFile,
     VendorPayouts,
     VendorReceivable,
     VendorReceivablePayout,
     VendorPayoutBatch,
+    VendorPayoutAdjustment,
+    VendorFeeInvoice,
     Payouts,
     ReturnRequest,
     Submissions,
     PayoutSignature,
+    CouponDisableRequest,
 )
 
 from api.serializers import KOCApproveSerializer, KOCRejectSerializer
@@ -65,10 +70,13 @@ from payments.services import pick_relevant_payment
 from api.koc_commission import (
     commission_amount_for,
     commission_month_of,
+    get_month_quantity,
     quote_new_earning,
 )
 from api.views.koc import _get_undeclared_amount, _get_unapproved_declared_amount
 from api.koc_performance import koc_campaign_performance
+from api.auth_tokens import current_id
+from api.tax_form_files import file_response, serialize_tax_form_file
 
 logger = logging.getLogger(__name__)
 
@@ -94,8 +102,10 @@ FINANCE_ADMIN_ROLES = {'super_admin', 'finance'}
 # KOC / 廠商的核准、退回只有 super_admin / reviewer 能做（finance 不負責審核）。
 REVIEW_ADMIN_ROLES = {'super_admin', 'reviewer'}
 
+# 平台客服（support）：退貨處理，以及廠商／消費者／KOC 的客服聊天室
+SUPPORT_ADMIN_ROLES = {'super_admin', 'support'}
 # 每個管理員角色都能用的頁面（平台總覽、操作紀錄等）
-ALL_ADMIN_ROLES = {'super_admin', 'reviewer', 'finance', 'catalog'}
+ALL_ADMIN_ROLES = {'super_admin', 'reviewer', 'finance', 'catalog', 'support'}
 # 廠商列表：審核員管理廠商、上架人員選擇要代哪家廠商上架都會用到
 VENDOR_LIST_ADMIN_ROLES = {'super_admin', 'reviewer', 'catalog'}
 
@@ -147,10 +157,10 @@ def require_admin_role(request, allowed_roles, source='data'):
     回傳 (None, Response) 代表沒通過，呼叫端要直接把這個 Response 回傳給前端、
     不能繼續往下執行。
     """
-    admin_id = (
-        request.data.get('Admin_id') if source == 'data'
-        else request.query_params.get('Admin_id')
-    )
+    params = request.data if source == 'data' else request.query_params
+    # 沒帶 Admin_id 就用登入 token 的管理員（AuthTokenMiddleware 已確認兩者一致），
+    # 角色檢查不會因為少帶參數就被跳過
+    admin_id = params.get('Admin_id') or params.get('admin_id') or current_id(request, 'admin')
 
     if not admin_id:
         return None, Response({
@@ -194,8 +204,7 @@ def require_admin_role(request, allowed_roles, source='data'):
 
 # 上架人員（catalog）：代廠商上架商品、組合商品與活動，上架時一併填收貨成本價。
 CATALOG_ADMIN_ROLES = {'super_admin', 'catalog'}
-# KOC 接案申請的審核（與審核時查看 KOC 過往紀錄）由審核員負責，不在上架人員的範圍。
-KOC_APPLICATION_ADMIN_ROLES = {'super_admin', 'reviewer'}
+# KOC 接案申請一律由廠商審核（或活動交給平台時自動通過），平台端不再有審核接案申請的頁面。
 
 
 def _catalog_cost_from_request(request):
@@ -234,18 +243,8 @@ def admin_product_getlist(request):
     _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='query')
     if err:
         return err
-    response = _vendor_product_getlist_impl(request)
-    # 廠商端看不到成本價；平台端（上架人員）列表要帶出來，編輯時才能預先填好
-    rows = getattr(response, 'data', {}).get('products') or []
-    costs = dict(
-        Product.objects
-        .filter(product_id__in=[row['product_id'] for row in rows])
-        .values_list('product_id', 'cost_price')
-    )
-    for row in rows:
-        cost = costs.get(row['product_id'])
-        row['cost_price'] = float(cost) if cost is not None else None
-    return response
+    # 商品列表本身就帶成本價（廠商端與平台端共用；廠商只能看、不能改）
+    return _vendor_product_getlist_impl(request)
 
 
 @api_view(["POST"])
@@ -306,6 +305,16 @@ def admin_product_upload_image(request):
     return _vendor_upload_image_impl(request)
 
 
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_product_upload_description_file(request):
+    from api.views.vendor import _upload_description_file_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return _upload_description_file_impl(request)
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def admin_bundle_getlist(request):
@@ -340,6 +349,36 @@ def admin_campaign_getlist(request):
     return _vendor_campaign_getlist_impl(request)
 
 
+def _review_mode_from_request(request):
+    """上架人員設定的審核方式（廠商審核／交給平台）；沒帶就不改。"""
+    review_mode = request.data.get('review_mode')
+    if review_mode in (None, ''):
+        return None, None
+    if review_mode not in ('vendor', 'platform'):
+        return None, Response({'success': False, 'err': '處理方式只能是廠商確認或平台自動加入'},
+                              status=http_status.HTTP_400_BAD_REQUEST)
+    return review_mode, None
+
+
+def _set_campaign_review_mode(campaign_id, review_mode):
+    """
+    寫入活動的審核方式。改成交給平台時，還在等廠商審核的申請一併自動通過（名額滿了的留給平台處理）。
+    回傳這次自動通過幾筆。
+    """
+    from api.views.vendor import auto_approve_application
+
+    campaign = Campaigns.objects.filter(campaign_id=campaign_id).first()
+    if not campaign:
+        return 0
+    if campaign.review_mode != review_mode:
+        campaign.review_mode = review_mode
+        campaign.save(update_fields=['review_mode'])
+    if review_mode != 'platform':
+        return 0
+    pending = Application.objects.filter(campaign=campaign, status='pending').select_related('campaign', 'koc__user')
+    return sum(1 for application in pending.order_by('created_at', 'application_id') if auto_approve_application(application))
+
+
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def admin_campaign_create(request):
@@ -350,7 +389,12 @@ def admin_campaign_create(request):
     cost_price, err = _catalog_cost_from_request(request)
     if err:
         return err
+    review_mode, err = _review_mode_from_request(request)
+    if err:
+        return err
     response = _vendor_campaign_create_impl(request)
+    if response.data.get('success') and review_mode:
+        _set_campaign_review_mode(response.data.get('campaign_id'), review_mode)
     # 只有「建立活動時一併建立的新商品」才套用這裡的成本價；綁既有商品不會改它原本的成本價
     if not response.data.get('product_created'):
         return response
@@ -364,7 +408,13 @@ def admin_campaign_update(request):
     _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
     if err:
         return err
-    return _vendor_campaign_update_impl(request)
+    review_mode, err = _review_mode_from_request(request)
+    if err:
+        return err
+    response = _vendor_campaign_update_impl(request)
+    if response.data.get('success') and review_mode:
+        response.data['auto_approved_count'] = _set_campaign_review_mode(request.data.get('campaign_id'), review_mode)
+    return response
 
 
 @api_view(["POST"])
@@ -375,36 +425,6 @@ def admin_campaign_delete(request):
     if err:
         return err
     return _vendor_campaign_delete_impl(request)
-
-
-@api_view(["GET"])
-@permission_classes([AllowAny])
-def admin_application_getlist(request):
-    from api.views.vendor import _vendor_application_getlist_impl
-    _, err = require_admin_role(request, KOC_APPLICATION_ADMIN_ROLES, source='query')
-    if err:
-        return err
-    return _vendor_application_getlist_impl(request)
-
-
-@api_view(["POST"])
-@permission_classes([AllowAny])
-def admin_application_review(request):
-    from api.views.vendor import _vendor_application_review_impl
-    _, err = require_admin_role(request, KOC_APPLICATION_ADMIN_ROLES, source='data')
-    if err:
-        return err
-    return _vendor_application_review_impl(request)
-
-
-@api_view(["GET"])
-@permission_classes([AllowAny])
-def admin_vendor_koc_history(request):
-    from api.views.vendor import _vendor_koc_history_impl
-    _, err = require_admin_role(request, KOC_APPLICATION_ADMIN_ROLES, source='query')
-    if err:
-        return err
-    return _vendor_koc_history_impl(request)
 
 
 # ==============================================================================
@@ -485,6 +505,7 @@ def calculate_order_commission(order):
         # 用「當下累計件數」算完就直接定案、永久鎖定。不再呼叫 recalculate_mission_month
         # 整月重算——Earnings 建立時就是 withdrawable，可能已經解凍、甚至已被提領，不能
         # 再回頭調整金額（見 koc_commission 模組 docstring）。
+        start_quantity = get_month_quantity(mission, commission_month)
         commission_rate, commission_amount = quote_new_earning(
             mission, commission_month, commission_base, item_quantity
         )
@@ -500,6 +521,7 @@ def calculate_order_commission(order):
             item_quantity=item_quantity,
             commission_rate=commission_rate,
             commission_month=commission_month,
+            commission_start_quantity=start_quantity,
         )
         wallet, _ = KocWallet.objects.select_for_update().get_or_create(koc=mission.koc)
         wallet.balance_available += commission_amount
@@ -708,11 +730,36 @@ def recalculate_cost_missing_receivables(product):
 # refunded、但錢實際上沒收回成功的不一致。
 # ==============================================================================
 
+def _deduct_remuneration_form(earning, delta, results):
+    """分潤被收回 delta 元時，同步調整它掛著的勞報單。"""
+    # 這筆分潤如果已經掛在某張勞報單上，單上的金額也要跟著往下調，不然會變成
+    # 跟 578 vs 559 那次同一種問題：單上寫的金額比錢包裡真的能撥款的還多。
+    form = earning.remuneration_form
+    if not form:
+        return
+    if form.status == 'approved':
+        # 已核准的單等於 KOC 已經簽名送出的正式文件，不能默默改掉金額；
+        # 錢包這邊已經正確扣款、不會多撥，這裡只標記起來讓財務人工覆核
+        # （比照下面 Vendor 貨款「已撥款不直接改寫、列入人工覆核」的做法）。
+        results['needs_manual_review'].append({
+            'remuneration_form_id': form.form_id,
+            'koc_id': form.koc_id,
+            'reason': (
+                f'分潤已因退貨收回 {delta} 元，但掛在已核准的勞報單（單號 '
+                f'{form.form_id}，原金額 {form.amount}）上，金額未自動調整，'
+                f'需人工確認是否要在下一期撥款扣抵'
+            ),
+        })
+    else:
+        form.amount = max(0, form.amount - delta)
+        form.save(update_fields=['amount'])
+
+
 def reverse_earning_and_vendor_income_for_return(return_request):
     """退款完成後收回 KOC 分潤，並依成本價調整平台應撥給 Vendor 的貨款。
 
     目前既有 Vendor/Admin 實際退款端仍以整張訂單全額退款為主；此函式不再碰 VendorWallet。
-    已經撥款的貨款不直接改歷史金額，而列入 needs_manual_review，避免破壞已完成對帳。
+    已經撥款或已納入月結單的貨款不改原本的月結單，改建立扣回調整項，下期月結自動扣回。
     """
     order = return_request.order
     if not order:
@@ -729,6 +776,8 @@ def reverse_earning_and_vendor_income_for_return(return_request):
         'refund_scope': 'full_order' if full_refund else 'partial_item',
         'earning_adjustment': None,
         'receivable_adjustments': [],
+        'clawbacks': [],
+        # 已核准的勞報單上的分潤被退貨收回時，金額不自動改，列在這裡給財務人工覆核
         'needs_manual_review': [],
     }
 
@@ -793,26 +842,7 @@ def reverse_earning_and_vendor_income_for_return(return_request):
                         update_fields += ['commission_base', 'item_quantity']
                     earning.save(update_fields=update_fields)
 
-                # 這筆分潤如果已經掛在某張勞報單上，單上的金額也要跟著往下調，不然會變成
-                # 跟 578 vs 559 那次同一種問題：單上寫的金額比錢包裡真的能撥款的還多。
-                form = earning.remuneration_form
-                if form:
-                    if form.status == 'approved':
-                        # 已核准的單等於 KOC 已經簽名送出的正式文件，不能默默改掉金額；
-                        # 錢包這邊已經正確扣款、不會多撥，這裡只標記起來讓財務人工覆核
-                        # （比照上面 Vendor 貨款「已撥款不直接改寫、列入人工覆核」的做法）。
-                        results['needs_manual_review'].append({
-                            'remuneration_form_id': form.form_id,
-                            'koc_id': form.koc_id,
-                            'reason': (
-                                f'分潤已因退貨收回 {delta} 元，但掛在已核准的勞報單（單號 '
-                                f'{form.form_id}，原金額 {form.amount}）上，金額未自動調整，'
-                                f'需人工確認是否要在下一期撥款扣抵'
-                            ),
-                        })
-                    else:
-                        form.amount = max(0, form.amount - delta)
-                        form.save(update_fields=['amount'])
+                _deduct_remuneration_form(earning, delta, results)
             results['earning_adjustment'] = {'earnings_id': earning.earnings_id, 'deducted': delta, 'status': earning.status}
 
     # 同步調整「平台應撥 Vendor 的貨款」：單品項退貨扣「退貨件數 × 當時的成本價」。
@@ -825,16 +855,31 @@ def reverse_earning_and_vendor_income_for_return(return_request):
     for receivable in receivables:
         confirmed_paid = Decimal(str(receivable.amount_paid))
 
-        if confirmed_paid > 0:
-            # 已經實際撥款的歷史不直接改寫；後續要做追回/下期扣抵。
-            results['needs_manual_review'].append({
-                'vendor_id': receivable.vendor_id,
-                'receivable_id': receivable.receivable_id,
-                'reason': (
-                    '此商品款已全部或部分撥給廠商，退款需建立追回或下期扣抵，'
-                    '不可直接改寫已確認的撥款紀錄'
-                ),
-            })
+        if confirmed_paid > 0 or receivable.payout_batch_id:
+            # 已經撥款、或已經納入某張月結單：不回頭改那張月結單，
+            # 改成建立「退貨扣回貨款」調整項，在下一張月結單自動扣回。
+            if full_refund:
+                clawback = Decimal(str(receivable.amount_due or 0))
+            else:
+                returned_item = return_request.order_item
+                returned_qty = min(
+                    return_request.quantity or returned_item.quantity or 0,
+                    returned_item.quantity or 0,
+                )
+                clawback = Decimal(str(returned_item.unit_cost or 0)) * returned_qty
+            if clawback > 0:
+                adjustment = VendorPayoutAdjustment.objects.create(
+                    vendor=receivable.vendor,
+                    adjustment_type='return_clawback',
+                    amount=clawback.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+                    return_request=return_request,
+                    note=f'訂單 {order.order_id} 退貨，扣回已列入月結的貨款',
+                )
+                results['clawbacks'].append({
+                    'vendor_id': receivable.vendor_id,
+                    'adjustment_id': adjustment.adjustment_id,
+                    'amount': str(adjustment.amount),
+                })
             continue
 
         if full_refund:
@@ -885,7 +930,117 @@ def reverse_earning_and_vendor_income_for_return(return_request):
     if full_refund:
         order.payment_status = 'refunded'
         order.save(update_fields=['payment_status'])
+
+    close_missions_for_koc_return(return_request, results)
     return results
+
+
+# ==============================================================================
+# KOC 退貨終止任務
+#
+# 條款：KOC 申請任務要先買活動商品，用那筆訂單申請。KOC 把這筆訂單退貨的話，用它申請的
+# 任務就終止，任務帶來的分潤（KOC 用優惠碼帶來的訂單分潤）全部不發。退貨期限本來就是
+# 送達後 RETURN_REQUEST_WINDOW_DAYS 天，所以退得掉的一定是這段期間內申請的任務。
+#
+# 退款完成時才處理（由上面的 reverse_earning_and_vendor_income_for_return 呼叫）：
+# 退貨被拒絕、或 KOC 自己取消退貨的話，任務不受影響。
+# ==============================================================================
+
+KOC_RETURN_REJECT_REASON = '已將申請任務時購買的商品退貨，依平台條款不能再接這個任務'
+
+
+def close_missions_for_koc_return(return_request, results):
+    order = return_request.order
+    applications = Application.objects.filter(order=order, koc__user_id=order.user_id)
+    # 單一品項退貨：只有退的是這個活動的商品才算
+    if return_request.order_item_id:
+        applications = applications.filter(
+            campaign__campaign_products__product_id=return_request.order_item.product_id
+        )
+
+    results['closed_missions'] = []
+    closed_missions = []
+    for application in applications.select_related('campaign').distinct():
+        if application.status == 'pending':
+            application.status = 'rejected'
+            application.reject_reason = KOC_RETURN_REJECT_REASON
+            application.save(update_fields=['status', 'reject_reason'])
+
+        missions = (
+            KOCMissionNew.objects
+            .select_related('koc__user', 'application__campaign__vendor')
+            .filter(application=application)
+        )
+        for mission in missions:
+            # 已經逾期或被平台終止的任務保留原本的結案原因；進行中或正常結案的改成退貨終止
+            if mission.stage != 'completed' or not mission.end_reason:
+                was_open = mission.stage != 'completed'
+                mission.stage = 'completed'
+                mission.end_reason = 'koc_returned'
+                mission.save(update_fields=['stage', 'end_reason'])
+                results['closed_missions'].append(mission.kocmission_id)
+                if was_open:
+                    closed_missions.append(mission)
+
+            # 優惠碼停用後，之後才完成的訂單也不會再產生分潤（見 calculate_order_commission）
+            CouponNew.objects.filter(kocmission=mission).update(status='inactive')
+
+            earnings = (
+                Earnings.objects
+                .select_related('remuneration_form')
+                .filter(kocmission=mission)
+                .exclude(status='cancelled')
+            )
+            for earning in earnings:
+                _clawback_earning_for_koc_return(earning, mission, return_request, results)
+
+    if closed_missions:
+        def notify():
+            for mission in closed_missions:
+                _notify_mission_parties(
+                    mission,
+                    title='任務已因 KOC 退貨終止',
+                    body=(
+                        f'案件「{mission.application.campaign.name}」的 KOC 已將申請任務時購買的商品退貨，'
+                        f'依平台條款，此任務已終止，任務分潤不予發放。'
+                    ),
+                )
+        transaction.on_commit(notify)
+
+
+def _clawback_earning_for_koc_return(earning, mission, return_request, results):
+    if earning.status == 'transferred':
+        # 已經轉帳出去的錢沒辦法自動收回，交給財務處理
+        results['needs_manual_review'].append({
+            'earnings_id': earning.earnings_id,
+            'koc_id': mission.koc_id,
+            'reason': (
+                f'任務 {mission.kocmission_id} 因 KOC 退貨終止，但這筆分潤 {earning.amount} 元已經轉帳，'
+                f'需人工向 KOC 追回或在下一期撥款扣抵'
+            ),
+        })
+        return
+
+    delta = int(earning.amount)
+    if delta > 0 and mission.koc:
+        wallet, _ = KocWallet.objects.select_for_update().get_or_create(koc=mission.koc)
+        if earning.status == 'pending':
+            wallet.balance_frozen = max(0, wallet.balance_frozen - delta)
+        elif earning.status == 'withdrawable':
+            wallet.balance_available = max(0, wallet.balance_available - delta)
+        wallet.save(update_fields=['balance_frozen', 'balance_available', 'updated_at'])
+        Transactions.objects.create(
+            koc_wallet=wallet,
+            type='return_deduction',
+            amount=-delta,
+            reference_type='return_request',
+            reference_id=str(return_request.return_id),
+        )
+        _deduct_remuneration_form(earning, delta, results)
+
+    earning.status = 'cancelled'
+    earning.cancelled_by_return_request = return_request
+    earning.save(update_fields=['status', 'cancelled_by_return_request'])
 
 
 # ==============================================================================
@@ -956,6 +1111,17 @@ def _month_datetime_bounds(period_start, period_end):
     return start_dt, end_dt
 
 
+def _complete_due_orders():
+    """
+    先把送達滿 7 天、該自動完成的訂單完成。訂單完成時才會建立廠商貨款（VendorReceivable）
+    與 KOC 分潤（Earnings），而自動完成平常只在消費者打開「我的訂單」時順便做；
+    月結、KOC 撥款前一定要先做，否則消費者沒回來看過的訂單，貨款與分潤不會算進去。
+    """
+    from api.views.consumer import sync_auto_completed_orders
+
+    sync_auto_completed_orders(force=True)
+
+
 def _sync_monthly_finance_eligibility():
     """
     將已過退貨風險期、無退款／未結退貨的貨款明細同步成 eligible。
@@ -963,6 +1129,7 @@ def _sync_monthly_finance_eligibility():
 
     只做資格同步，不建立月結單。
     """
+    _complete_due_orders()
     now = timezone.now()
 
     receivables = (
@@ -984,6 +1151,68 @@ def _sync_monthly_finance_eligibility():
             if receivable.status != 'eligible':
                 receivable.status = 'eligible'
                 receivable.save(update_fields=['status', 'updated_at'])
+
+
+ADJUSTMENT_TYPE_LABELS = dict(VendorPayoutAdjustment.TYPE_CHOICES)
+
+
+def serialize_adjustment(adjustment):
+    return {
+        'adjustment_id': adjustment.adjustment_id,
+        'type': adjustment.adjustment_type,
+        'type_label': ADJUSTMENT_TYPE_LABELS.get(adjustment.adjustment_type, adjustment.adjustment_type),
+        'amount': float(adjustment.amount),
+        'note': adjustment.note,
+        'order_id': str(adjustment.return_request.order_id) if adjustment.return_request_id else None,
+        'created_at': adjustment.created_at,
+    }
+
+
+def payout_batch_deductions(batch):
+    """月結單扣了哪些（退貨扣回、退貨運費、金流手續費）以及手續費發票，廠商端與財務端共用。"""
+    fee_invoice = VendorFeeInvoice.objects.filter(batch=batch).first()
+    return {
+        'Deductions': [
+            serialize_adjustment(adjustment)
+            for adjustment in batch.adjustments.select_related('return_request').order_by('created_at')
+        ],
+        'Fee_invoice': (
+            {
+                'status': fee_invoice.status,
+                'invoice_number': fee_invoice.invoice_number,
+                'total_amount': float(fee_invoice.total_amount),
+                'error_message': fee_invoice.error_message,
+            }
+            if fee_invoice else None
+        ),
+    }
+
+
+def _apply_pending_adjustments(batch):
+    """
+    把廠商還沒扣的調整項扣進這張月結單；呼叫端要在 transaction.atomic() 裡。
+    依建立先後扣，扣到不夠就停，剩下的留給下一期。回傳這期總共扣了多少。
+    """
+    remaining = Decimal(str(batch.amount_due))
+    deducted = Decimal('0.00')
+    applied_ids = []
+    for adjustment in (
+        VendorPayoutAdjustment.objects
+        .select_for_update()
+        .filter(vendor=batch.vendor, applied_batch__isnull=True)
+        .order_by('created_at', 'adjustment_id')
+    ):
+        if adjustment.amount > remaining:
+            break
+        remaining -= adjustment.amount
+        deducted += adjustment.amount
+        applied_ids.append(adjustment.adjustment_id)
+    if applied_ids:
+        VendorPayoutAdjustment.objects.filter(adjustment_id__in=applied_ids).update(applied_batch=batch)
+        batch.adjustment_amount = Decimal(str(batch.adjustment_amount)) - deducted
+        batch.amount_due = remaining
+        batch.save(update_fields=['adjustment_amount', 'amount_due', 'updated_at'])
+    return deducted
 
 
 def _next_supplemental_sequence(model_cls, vendor, period_start, period_end, type_field):
@@ -1602,8 +1831,23 @@ def admin_generate_vendor_payout_batch(request):
                 status='included'
             )
 
+            # 扣掉還沒扣的調整項（退貨扣回貨款、退貨運費、金流手續費），先來的先扣；
+            # 本期貨款不夠扣的留到下一期，月結單金額不會變成負數。
+            deducted = _apply_pending_adjustments(batch)
+
+        # 這期有扣手續費就開一張 B2B 手續費發票給廠商；開立失敗不影響月結單，財務可以重開
+        fee_invoice = None
+        try:
+            from api.invoicing import issue_batch_fee_invoice
+            fee_invoice = issue_batch_fee_invoice(batch)
+        except Exception:
+            logger.exception('手續費發票開立失敗（batch=%s）', batch.batch_id)
+        amount_due = batch.amount_due
+
         created_batches.append({
             'batch_id': batch.batch_id,
+            'deducted_amount': str(deducted),
+            'fee_invoice_status': fee_invoice.status if fee_invoice else None,
             'vendor_id': vendor_id,
             'vendor_name': vendor.company_name,
             'batch_type': batch.batch_type,
@@ -1805,6 +2049,7 @@ def admin_list_vendor_payout_batches(request):
             ),
 
             'Created_at': batch.created_at,
+            **payout_batch_deductions(batch),
         })
 
     return Response({
@@ -2236,6 +2481,489 @@ def admin_koc_performance(request):
 
 
 # ==============================================================================
+# 平台客服：退貨處理（流程見 api/platform_returns.py）
+# GET  /platform/returns                    退貨列表（status、method 篩選）
+# POST /platform/returns/receive            7-ELEVEN 退貨寄回平台門市：確認收貨並回報狀況
+# POST /platform/returns/refund             確認退款（帳務＋手續費＋綠界退刷／待人工退款）
+# POST /platform/returns/manual-refunded    人工退款完成後回填綠界退款單號
+# POST /platform/returns/reject             商品有問題、不予退款
+# POST /platform/returns/retry-logistics    重新建立逆物流
+# GET  /platform/support/dashboard          客服工作台
+# POST /platform/orders/invoice/retry       重開銷售發票（客服、財務）
+# POST /platform/vendor/fee-invoice/retry   重開手續費發票（財務）
+# ==============================================================================
+
+RETURN_STATUS_LABELS = dict(ReturnRequest.STATUS_CHOICES)
+
+
+def _serialize_platform_return(r):
+    from api.platform_returns import return_vendor
+    vendor = return_vendor(r)
+    order = r.order
+    item_rows = (
+        [r.order_item] if r.order_item_id
+        else list(order.items.select_related('product').all())
+    )
+    return {
+        'return_id': str(r.return_id),
+        'order_id': str(r.order_id),
+        'status': r.status,
+        'status_label': RETURN_STATUS_LABELS.get(r.status, r.status),
+        'reason': r.reason,
+        'reason_label': dict(ReturnRequest.REASON_CHOICES).get(r.reason, r.reason),
+        'description': r.description,
+        'consumer_name': (order.user.display_name or order.user.name) if order.user else '',
+        'consumer_email': order.user.email if order.user else '',
+        'vendor_id': vendor.vendor_id if vendor else '',
+        'vendor_name': vendor.company_name if vendor else '',
+        'items': [
+            {
+                'product_name': item.product.product_name if item.product else '',
+                'option_name': item.option_name,
+                'quantity': (r.quantity if r.order_item_id else item.quantity) or 0,
+                'subtotal': float(item.subtotal or 0),
+            }
+            for item in item_rows
+        ],
+        'requested_amount': float(r.requested_amount),
+        'refunded_amount': float(r.refunded_amount) if r.refunded_amount is not None else None,
+        'return_method': r.return_method,
+        'ecpay_return_trade_no': r.ecpay_return_trade_no,
+        'ecpay_return_order_no': r.ecpay_return_order_no,
+        'return_cvs_validation_no': r.return_cvs_validation_no,
+        'return_logistics_error': r.return_logistics_error,
+        'return_logistics_status': r.return_logistics_status,
+        'return_logistics_status_msg': r.return_logistics_status_msg,
+        'vendor_inspection_deadline': r.vendor_inspection_deadline,
+        'packing_proof_urls': r.packing_proof_urls,
+        'received_by': r.received_by,
+        'received_condition': r.received_condition,
+        'received_note': r.received_note,
+        'received_photo_urls': r.received_photo_urls,
+        'cancelled_at': r.cancelled_at,
+        'cancelled_by': r.cancelled_by,
+        'cancel_reason': r.cancel_reason,
+        'refund_method': r.refund_method,
+        'refund_error': r.refund_error,
+        'ecpay_refund_trade_no': r.ecpay_refund_trade_no,
+        'invoice_number': order.invoice_number,
+        'invoice_allowance_no': r.invoice_allowance_no,
+        'invoice_allowance_error': r.invoice_allowance_error,
+        'admin_note': r.admin_note,
+        'requested_at': r.requested_at,
+        'returned_at': r.returned_at,
+        'refunded_at': r.refunded_at,
+    }
+
+
+def _filter_orders_by_keyword(queryset, q, prefix=''):
+    """
+    平台後台搜尋：比對訂單編號、消費者姓名／Email／手機、收件人姓名／手機。
+    訂單管理、退貨處理、發票開立失敗共用；prefix 是從 queryset 走到 Order 的路徑（例如退貨是 'order__'）。
+    """
+    from django.db.models import CharField, Q
+    from django.db.models.functions import Cast
+
+    q = (q or '').strip()
+    if not q:
+        return queryset, None
+    condition = (
+        Q(search_order_id_text__icontains=q.replace('-', '')) | Q(search_order_id_text__icontains=q)
+        | Q(**{f'{prefix}user__name__icontains': q}) | Q(**{f'{prefix}user__display_name__icontains': q})
+        | Q(**{f'{prefix}user__email__icontains': q}) | Q(**{f'{prefix}user__phone__icontains': q})
+        | Q(**{f'{prefix}address__recipient_name__icontains': q}) | Q(**{f'{prefix}address__phone__icontains': q})
+    )
+    return queryset.annotate(search_order_id_text=Cast(f'{prefix}order_id', CharField())), condition
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(SUPPORT_ADMIN_ROLES)
+def admin_list_returns(request):
+    # 平台不設排程：有人打開退貨相關頁面時順便處理到期的退貨（節流，見 platform_returns.maybe_run_return_deadlines）
+    from api.platform_returns import maybe_run_return_deadlines
+    maybe_run_return_deadlines()
+
+    returns = (
+        ReturnRequest.objects
+        .select_related('order__user', 'order_item__product')
+        .order_by('-requested_at')
+    )
+    status_filter = request.query_params.get('status')
+    if status_filter:
+        returns = returns.filter(status__in=status_filter.split(','))
+    method = request.query_params.get('method')
+    if method:
+        returns = returns.filter(return_method=method)
+    # 廠商收貨回報的商品狀況（ok／problem），客服工作台的「廠商回報商品有問題」用
+    condition = request.query_params.get('condition')
+    if condition:
+        returns = returns.filter(received_condition=condition)
+    # 關鍵字：跟訂單管理同一套比對，再加上退貨單號、商品名稱、逆物流單號
+    returns, keyword_condition = _filter_orders_by_keyword(returns, request.query_params.get('q'), prefix='order__')
+    if keyword_condition is not None:
+        from django.db.models import CharField, Q
+        from django.db.models.functions import Cast
+
+        q = request.query_params.get('q').strip()
+        returns = returns.annotate(search_return_id_text=Cast('return_id', CharField())).filter(
+            keyword_condition
+            | Q(search_return_id_text__icontains=q)
+            | Q(order_item__product__product_name__icontains=q)
+            | Q(ecpay_return_order_no__icontains=q)
+            | Q(ecpay_return_trade_no__icontains=q)
+            | Q(return_logistics_id__icontains=q)
+        ).distinct()
+    return Response({
+        'success': True,
+        'err': '',
+        'returns': [_serialize_platform_return(r) for r in returns[:300]],
+    }, status=status.HTTP_200_OK)
+
+
+def _return_action(request, handler):
+    """退貨操作共用：權限、找資料、把流程錯誤轉成 400。"""
+    from api.platform_returns import ReturnFlowError
+
+    admin_obj, err = require_admin_role(request, SUPPORT_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return_id = request.data.get('return_id')
+    if not return_id or not ReturnRequest.objects.filter(return_id=return_id).exists():
+        return Response({'success': False, 'err': '找不到這筆退貨'}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        payload = handler(admin_obj, return_id) or {}
+    except ReturnFlowError as error:
+        return Response({'success': False, 'err': str(error)}, status=status.HTTP_400_BAD_REQUEST)
+    return_request = ReturnRequest.objects.select_related('order__user', 'order_item__product').get(return_id=return_id)
+    return Response({
+        'success': True, 'err': '',
+        'return': _serialize_platform_return(return_request),
+        **payload,
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_return_refund(request):
+    from api.platform_returns import execute_refund
+
+    def handler(admin_obj, return_id):
+        _return_request, message = execute_refund(return_id, admin_obj)
+        return {'message': message}
+    return _return_action(request, handler)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_return_manual_refunded(request):
+    from api.platform_returns import mark_refunded_manually
+
+    def handler(admin_obj, return_id):
+        mark_refunded_manually(return_id, admin_obj, request.data.get('ecpay_refund_trade_no'))
+    return _return_action(request, handler)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_return_reject(request):
+    from api.platform_returns import reject_return
+
+    def handler(admin_obj, return_id):
+        reject_return(return_id, admin_obj, request.data.get('note'))
+    return _return_action(request, handler)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_return_retry_logistics(request):
+    from api.platform_returns import ReturnFlowError, start_return_logistics
+
+    def handler(admin_obj, return_id):
+        return_request = ReturnRequest.objects.select_related('order').get(return_id=return_id)
+        if return_request.status not in ('approved',):
+            raise ReturnFlowError('只有還沒寄出的退貨可以重新建立逆物流')
+        start_return_logistics(return_request)
+        return_request.refresh_from_db()
+        if return_request.return_logistics_error:
+            raise ReturnFlowError(f'逆物流仍建立失敗：{return_request.return_logistics_error}')
+    return _return_action(request, handler)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(SUPPORT_ADMIN_ROLES)
+def admin_support_dashboard(request):
+    # 平台不設排程：有人打開退貨相關頁面時順便處理到期的退貨（節流，見 platform_returns.maybe_run_return_deadlines）
+    from api.platform_returns import maybe_run_return_deadlines
+    maybe_run_return_deadlines()
+
+    from api.models import SupportMessage
+
+    returns = ReturnRequest.objects.all()
+    return Response({
+        'success': True,
+        'err': '',
+        'counts': {
+            # 已收到退貨（廠商或客服回報過狀況），等客服確認退款
+            'awaiting_refund': returns.filter(status='received').count(),
+            # 其中廠商回報商品有問題的，要先看說明與照片判斷退款或拒絕
+            'problem_reports': returns.filter(status='received', received_condition='problem').count(),
+            # 已確認退款、等客服到綠界後台人工退款
+            'manual_refund': returns.filter(status='refunding').count(),
+            # 逆物流異常（建立失敗，或綠界通知寄件逾期、取件失敗、遺失等），要重試或人工協助
+            'logistics_errors': returns.filter(status__in=['approved', 'returning']).exclude(return_logistics_error__isnull=True).exclude(return_logistics_error='').count(),
+            'invoice_failed': Order.objects.filter(invoice_status='failed').count(),
+            'unread_support': SupportMessage.objects.filter(sender_role__in=['vendor', 'user'], is_read=False).count(),
+        },
+    }, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# 訂單管理（平台買進再賣：消費者是跟平台買的，平台要看得到每一張訂單的
+# 付款、銷售發票、出貨物流與退貨狀況）。客服回答消費者問題、財務對帳都用這頁。
+# ==============================================================================
+
+ORDER_ADMIN_ROLES = SUPPORT_ADMIN_ROLES | FINANCE_ADMIN_ROLES
+
+ORDER_STATUS_LABELS = {
+    'pending': '處理中', 'processing': '處理中', 'cancel_requested': '申請取消中',
+    'completed': '已完成', 'cancelled': '已取消',
+}
+ORDER_PAYMENT_LABELS = {
+    'unpaid': '未付款', 'pending': '待付款', 'paid': '已付款', 'completed': '已付款', 'failed': '付款失敗',
+    'refund_pending': '待退款', 'partially_refunded': '部分退款', 'refunded': '已退款',
+}
+ORDER_SHIPPING_LABELS = {
+    'unshipped': '待出貨', 'preparing': '備貨中', 'shipped': '已出貨', 'delivered': '已送達', 'cancelled': '已取消',
+}
+_PAID = ['paid', 'completed']
+_OPEN_RETURN_STATUSES = ['requested', 'approved', 'returning', 'received', 'refunding', 'disputed']
+
+
+def _order_tab_filters():
+    from django.db.models import Q
+    not_cancelled = ~Q(order_status__in=['cancelled'])
+    return {
+        'all': Q(),
+        'unpaid': Q(payment_status__in=['unpaid', 'pending', 'failed']) & not_cancelled,
+        'to_ship': Q(payment_status__in=_PAID, shipping_status__in=['unshipped', 'preparing']) & not_cancelled,
+        'shipping': Q(shipping_status='shipped') & not_cancelled,
+        'delivered': Q(shipping_status='delivered') & ~Q(order_status__in=['completed', 'cancelled']),
+        'completed': Q(order_status='completed'),
+        'cancelled': Q(order_status__in=['cancelled', 'cancel_requested']),
+        'returns': Q(return_requests__status__in=_OPEN_RETURN_STATUSES),
+        'invoice_failed': Q(invoice_status='failed'),
+    }
+
+
+def _shipment_of(order):
+    try:
+        return order.shipment_info
+    except ShipmentInfo.DoesNotExist:
+        return None
+
+
+def _serialize_admin_order(order, vendor_names):
+    payment_tx = pick_relevant_payment(order.payment_transactions.all())
+    payment_status = payment_tx.status if payment_tx else order.payment_status
+    shipment = _shipment_of(order)
+    address = order.address
+    items = list(order.items.all())
+    vendor_ids = sorted({item.product.vendor_id for item in items if item.product})
+    returns = sorted(order.return_requests.all(), key=lambda r: r.requested_at or order.created_at, reverse=True)
+    if shipment and shipment.logistics_type == 'CVS':
+        shipping_method = '7-ELEVEN 取貨'
+    elif shipment and shipment.logistics_type == 'HOME':
+        shipping_method = '黑貓宅配'
+    else:
+        shipping_method = ''
+    return {
+        'order_id': str(order.order_id),
+        'created_at': order.created_at,
+        'consumer_id': order.user_id,
+        'consumer_name': (order.user.display_name or order.user.name) if order.user else '',
+        'consumer_email': order.user.email if order.user else '',
+        'consumer_phone': order.user.phone if order.user else '',
+        'recipient_name': address.recipient_name if address else '',
+        'recipient_phone': address.phone if address else '',
+        'recipient_address': (
+            f"{address.postal_code or ''} {address.city or ''}{address.district or ''}{address.detail_address or ''}".strip()
+            if address else ''
+        ),
+        'vendors': [{'vendor_id': vid, 'name': vendor_names.get(vid, vid)} for vid in vendor_ids],
+        'items': [
+            {
+                'product_name': item.product.product_name if item.product else '',
+                'option_name': item.option_name,
+                'quantity': item.quantity,
+                'unit_price': float(item.unit_price or 0),
+                'subtotal': float(item.subtotal or 0),
+            }
+            for item in items
+        ],
+        'shipping_fee': float(order.shipping_fee or 0),
+        'total_amount': float(order.total_amount or 0),
+        'promotion_code': order.promotion_code,
+        'order_status': order.order_status,
+        'order_status_label': ORDER_STATUS_LABELS.get(order.order_status, order.order_status),
+        'cancel_reason': order.cancel_reason,
+        'payment_status': payment_status,
+        'payment_status_label': ORDER_PAYMENT_LABELS.get(payment_status, payment_status),
+        'payment_trade_no': payment_tx.ecpay_trade_no if payment_tx else None,
+        'shipping_status': order.shipping_status,
+        'shipping_status_label': ORDER_SHIPPING_LABELS.get(order.shipping_status, order.shipping_status),
+        'shipping_method': shipping_method,
+        'store_name': shipment.store_name if shipment else None,
+        'store_address': shipment.store_address if shipment else None,
+        'logistics_id': shipment.ecpay_logistics_id if shipment else None,
+        'cvs_payment_no': shipment.cvs_payment_no if shipment else None,
+        'delivered_at': order.delivered_at,
+        'completed_at': order.completed_at,
+        'invoice_number': order.invoice_number,
+        'invoice_status': order.invoice_status,
+        'invoice_error': order.invoice_error,
+        'returns': [
+            {
+                'return_id': str(r.return_id),
+                'status': r.status,
+                'status_label': r.get_status_display(),
+                'requested_amount': float(r.requested_amount or 0),
+                'requested_at': r.requested_at,
+            }
+            for r in returns
+        ],
+    }
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(ORDER_ADMIN_ROLES)
+def admin_list_orders(request):
+    """
+    平台訂單列表。
+    參數：tab（all/unpaid/to_ship/shipping/delivered/completed/cancelled/returns/invoice_failed）、
+    q（訂單編號、消費者姓名／Email／手機、收件人姓名／手機）、page、page_size（最多 50）。
+    回傳每個分頁的筆數，讓前端顯示在分頁標籤上。
+    """
+
+    filters = _order_tab_filters()
+    tab = request.query_params.get('tab') or 'all'
+    if tab not in filters:
+        return Response({'success': False, 'err': '不支援的訂單分類'}, status=status.HTTP_400_BAD_REQUEST)
+
+    base, keyword_condition = _filter_orders_by_keyword(Order.objects.all(), request.query_params.get('q'))
+    if keyword_condition is not None:
+        base = base.filter(keyword_condition)
+
+    counts = {key: base.filter(condition).distinct().count() for key, condition in filters.items()}
+
+    try:
+        page = max(int(request.query_params.get('page') or 1), 1)
+        page_size = min(max(int(request.query_params.get('page_size') or 20), 1), 50)
+    except ValueError:
+        page, page_size = 1, 20
+
+    orders = (
+        base.filter(filters[tab]).distinct()
+        .select_related('user', 'address', 'shipment_info')
+        .prefetch_related('items__product', 'payment_transactions', 'return_requests')
+        .order_by('-created_at')
+    )
+    page_orders = list(orders[(page - 1) * page_size: page * page_size])
+
+    vendor_ids = {
+        item.product.vendor_id
+        for order in page_orders for item in order.items.all() if item.product
+    }
+    vendor_names = dict(Vendor.objects.filter(vendor_id__in=vendor_ids).values_list('vendor_id', 'company_name'))
+
+    return Response({
+        'success': True,
+        'err': '',
+        'tab': tab,
+        'page': page,
+        'page_size': page_size,
+        'total': counts[tab],
+        'counts': counts,
+        'orders': [_serialize_admin_order(order, vendor_names) for order in page_orders],
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(SUPPORT_ADMIN_ROLES | FINANCE_ADMIN_ROLES)
+def admin_list_failed_invoices(request):
+    """付款成功但銷售發票沒開成功的訂單，客服／財務可以重開。可用 q 搜尋（同訂單管理）。"""
+    orders, keyword_condition = _filter_orders_by_keyword(
+        Order.objects.filter(invoice_status='failed'), request.query_params.get('q')
+    )
+    if keyword_condition is not None:
+        orders = orders.filter(keyword_condition)
+    orders = orders.select_related('user').order_by('-created_at')[:100]
+    return Response({
+        'success': True,
+        'err': '',
+        'orders': [
+            {
+                'order_id': str(order.order_id),
+                'consumer_name': (order.user.display_name or order.user.name) if order.user else '',
+                'consumer_email': order.user.email if order.user else '',
+                'total_amount': float(order.total_amount),
+                'invoice_error': order.invoice_error,
+                'created_at': order.created_at,
+            }
+            for order in orders
+        ],
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_retry_order_invoice(request):
+    from api.invoicing import issue_order_sales_invoice
+
+    _admin_obj, err = require_admin_role(request, SUPPORT_ADMIN_ROLES | FINANCE_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    order_id = request.data.get('order_id')
+    if not order_id or not Order.objects.filter(order_id=order_id).exists():
+        return Response({'success': False, 'err': '找不到這張訂單'}, status=status.HTTP_404_NOT_FOUND)
+    ok, message = issue_order_sales_invoice(order_id)
+    order = Order.objects.get(order_id=order_id)
+    return Response({
+        'success': ok,
+        'err': '' if ok else message,
+        'invoice_status': order.invoice_status,
+        'invoice_number': order.invoice_number,
+    }, status=status.HTTP_200_OK if ok else status.HTTP_502_BAD_GATEWAY)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_retry_fee_invoice(request):
+    from api.invoicing import issue_batch_fee_invoice
+
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    try:
+        batch = VendorPayoutBatch.objects.select_related('vendor').get(batch_id=request.data.get('batch_id'))
+    except (VendorPayoutBatch.DoesNotExist, ValueError, TypeError):
+        return Response({'success': False, 'err': '找不到這張月結單'}, status=status.HTTP_404_NOT_FOUND)
+    fee_invoice = issue_batch_fee_invoice(batch)
+    if not fee_invoice:
+        return Response({'success': False, 'err': '這張月結單沒有扣手續費，不需要開發票'}, status=status.HTTP_400_BAD_REQUEST)
+    ok = fee_invoice.status == 'issued'
+    return Response({
+        'success': ok,
+        'err': '' if ok else (fee_invoice.error_message or '手續費發票開立失敗'),
+        'invoice_number': fee_invoice.invoice_number,
+        'status': fee_invoice.status,
+    }, status=status.HTTP_200_OK if ok else status.HTTP_502_BAD_GATEWAY)
+
+
+# ==============================================================================
 # KOC 撥款申請：後台處理（比照廠商那一套，補上原本缺的後台端點）
 # GET  /platform/koc/payouts              列出 KOC 撥款申請
 # POST /platform/koc/payout/confirm       把撥款申請標記為完成或失敗
@@ -2472,10 +3200,85 @@ def admin_get_payout_signature(request):
 # POST /platform/koc/payouts/generate
 # ==============================================================================
 
+def _koc_display_name(koc):
+    return (koc.user.display_name or koc.user.name) if koc.user_id else koc.koc_id
+
+
+def _koc_payout_state(koc):
+    """
+    這位 KOC 現在能不能產生撥款（產生撥款與財務頁的摘要共用同一套規則）：
+    - none：錢包沒有可撥的錢
+    - undeclared：還有分潤沒申報勞報單
+    - unapproved：已申報但勞報單還沒審核通過（待審核或被退回）
+    - too_small：都核准了，但金額未達最低撥款金額（跨行手續費 + 1）
+    - ready：可以產生撥款
+    """
+    try:
+        balance = koc.wallet.balance_available
+    except KocWallet.DoesNotExist:
+        balance = 0
+    undeclared = _get_undeclared_amount(koc)
+    unapproved = _get_unapproved_declared_amount(koc)
+    if balance <= 0:
+        state = 'none'
+    elif undeclared > 0:
+        state = 'undeclared'
+    elif unapproved > 0:
+        state = 'unapproved'
+    elif balance < MIN_PAYOUT_AMOUNT:
+        state = 'too_small'
+    else:
+        state = 'ready'
+    return {'state': state, 'balance': balance, 'undeclared_amount': undeclared, 'unapproved_amount': unapproved}
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def admin_koc_payout_summary(request):
+    """
+    財務頁 KOC 分潤的摘要：
+    - ready：勞報單都核准、可以產生撥款的金額與人數（按「產生本期 KOC 撥款」就會變成待撥款）
+    - reviewing：已交勞報單、等財務審核的金額（勞報單審核頁處理）
+    - rejected：勞報單被退回、等 KOC 重新上傳的金額
+    - undeclared：還沒申報勞報單的分潤
+    - too_small：都核准了但未達最低撥款金額（累積到下次）
+    URL: /platform/koc/payouts/summary
+    """
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
+    if err:
+        return err
+    _complete_due_orders()
+
+    totals = {key: {'amount': 0, 'count': 0} for key in ('ready', 'undeclared', 'too_small')}
+    for koc in KOC.objects.select_related('user', 'wallet'):
+        payout_state = _koc_payout_state(koc)
+        if payout_state['state'] in ('ready', 'too_small'):
+            totals[payout_state['state']]['amount'] += payout_state['balance']
+            totals[payout_state['state']]['count'] += 1
+        if payout_state['undeclared_amount'] > 0:
+            totals['undeclared']['amount'] += payout_state['undeclared_amount']
+            totals['undeclared']['count'] += 1
+
+    for form_status, key in (('pending_review', 'reviewing'), ('rejected', 'rejected')):
+        forms = RemunerationForm.objects.filter(status=form_status)
+        totals[key] = {
+            'amount': int(forms.aggregate(total=Sum('amount'))['total'] or 0),
+            'count': forms.count(),
+        }
+
+    return Response({
+        'success': True,
+        'err': '',
+        'min_payout_amount': MIN_PAYOUT_AMOUNT,
+        **totals,
+    }, status=status.HTTP_200_OK)
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def admin_generate_koc_payouts(request):
     admin_obj = None
+    _complete_due_orders()
 
     if request.data.get('Admin_id'):
         admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='data')
@@ -2501,24 +3304,23 @@ def admin_generate_koc_payouts(request):
     )
 
     for koc in kocs:
-        try:
-            wallet = koc.wallet
-        except KocWallet.DoesNotExist:
+        payout_state = _koc_payout_state(koc)
+        if payout_state['state'] == 'none':
             continue
 
-        if wallet.balance_available <= 0:
-            continue
-
-        undeclared_amount = _get_undeclared_amount(koc)
-        unapproved_amount = _get_unapproved_declared_amount(koc)
-        if undeclared_amount > 0 or unapproved_amount > 0:
+        if payout_state['state'] in ('undeclared', 'unapproved'):
             skipped.append({
                 'koc_id': koc.koc_id,
-                'reason': '有分潤尚未申報或審核未通過',
-                'undeclared_amount': undeclared_amount,
-                'unapproved_amount': unapproved_amount,
+                'koc_name': _koc_display_name(koc),
+                'reason': (
+                    '還有分潤沒申報勞報單' if payout_state['state'] == 'undeclared' else '勞報單還沒審核通過'
+                ),
+                'undeclared_amount': payout_state['undeclared_amount'],
+                'unapproved_amount': payout_state['unapproved_amount'],
             })
             continue
+
+        wallet = koc.wallet
 
         with transaction.atomic():
             locked_wallet = KocWallet.objects.select_for_update().get(pk=wallet.pk)
@@ -2527,7 +3329,8 @@ def admin_generate_koc_payouts(request):
             if payout_amount < MIN_PAYOUT_AMOUNT:
                 skipped.append({
                     'koc_id': koc.koc_id,
-                    'reason': f'確定撥款金額未達 NT$ {MIN_PAYOUT_AMOUNT}',
+                    'koc_name': _koc_display_name(koc),
+                    'reason': f'確定撥款金額未達 NT$ {MIN_PAYOUT_AMOUNT}，累積到下次再撥',
                     'amount': payout_amount,
                 })
                 continue
@@ -2645,8 +3448,6 @@ REVIEW_DASHBOARD_PREVIEW = 5
 @permission_classes([AllowAny])
 @admin_role_required(REVIEW_ADMIN_ROLES)
 def admin_review_dashboard(request):
-    from api.models import SupportMessage
-
     now = timezone.now()
 
     pending_vendors = Vendor.objects.filter(status='pending').order_by('created_at')
@@ -2654,11 +3455,6 @@ def admin_review_dashboard(request):
         KOC.objects.filter(approval_status='pending')
         .select_related('user')
         .order_by('user__created_at')
-    )
-    pending_applications = (
-        Application.objects.filter(status='pending')
-        .select_related('koc__user', 'campaign__vendor')
-        .order_by('created_at', 'application_id')
     )
     # 跟「逾期未交件」提醒同一套規則：停在待交文案／待交作品連結，而且已經超過交件期限
     overdue_missions = (
@@ -2669,11 +3465,12 @@ def admin_review_dashboard(request):
         .select_related('koc__user', 'application__campaign')
         .order_by('submission_deadline_at')
     )
-    # 廠商／消費者傳來、客服還沒讀的訊息
-    unread_support = SupportMessage.objects.filter(
-        sender_role__in=['vendor', 'user'], is_read=False,
+    # 廠商申請停用 KOC 優惠碼，等平台審核（見 admin_coupon_disable_list）
+    pending_coupon_disables = (
+        CouponDisableRequest.objects.filter(status='pending')
+        .select_related('vendor', 'coupon__kocmission__koc__user')
+        .order_by('created_at')
     )
-
     preview = REVIEW_DASHBOARD_PREVIEW
     return Response({
         'success': True,
@@ -2681,9 +3478,8 @@ def admin_review_dashboard(request):
         'counts': {
             'pending_vendors': pending_vendors.count(),
             'pending_kocs': pending_kocs.count(),
-            'pending_applications': pending_applications.count(),
             'overdue_missions': overdue_missions.count(),
-            'unread_support': unread_support.count(),
+            'pending_coupon_disables': pending_coupon_disables.count(),
         },
         'pending_vendors': [
             {
@@ -2701,23 +3497,6 @@ def admin_review_dashboard(request):
             }
             for koc in pending_kocs[:preview]
         ],
-        'pending_applications': [
-            {
-                'application_id': application.application_id,
-                'koc_name': (
-                    (application.koc.user.display_name or application.koc.user.name)
-                    if application.koc and application.koc.user else ''
-                ),
-                'campaign_name': application.campaign.name if application.campaign else '',
-                'vendor_id': application.campaign.vendor_id if application.campaign else '',
-                'vendor_name': (
-                    application.campaign.vendor.company_name
-                    if application.campaign and application.campaign.vendor else ''
-                ),
-                'since': application.created_at,
-            }
-            for application in pending_applications[:preview]
-        ],
         'overdue_missions': [
             {
                 'kocmission_id': mission.kocmission_id,
@@ -2733,6 +3512,19 @@ def admin_review_dashboard(request):
                 'deadline': mission.submission_deadline_at,
             }
             for mission in overdue_missions[:preview]
+        ],
+        'pending_coupon_disables': [
+            {
+                'request_id': req.request_id,
+                'promotion_code': req.coupon.promotion_code,
+                'vendor_name': req.vendor.company_name if req.vendor else '',
+                'koc_name': (
+                    (req.coupon.kocmission.koc.user.display_name or req.coupon.kocmission.koc.user.name)
+                    if req.coupon.kocmission.koc and req.coupon.kocmission.koc.user else ''
+                ),
+                'since': req.created_at,
+            }
+            for req in pending_coupon_disables[:preview]
         ],
     }, status=status.HTTP_200_OK)
 
@@ -2981,80 +3773,6 @@ def admin_vendor_detail(request):
 
 
 # ==============================================================================
-# Platform Admin - 記錄廠商審核操作
-# POST /platform_admin/vendor/audit
-# ==============================================================================
-
-@api_view(['POST'])
-@permission_classes([AllowAny])
-def admin_vendor_audit(request):
-    admin_id = request.data.get('Admin_id')
-    vendor_id = request.data.get('Vendor_id')
-    action_type = request.data.get('Action_type')
-    action_reason = request.data.get('Action_reason')
-
-    if not admin_id:
-        return Response({
-            "success": False,
-            "err": "Admin_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    if not vendor_id:
-        return Response({
-            "success": False,
-            "err": "Vendor_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    if not action_type:
-        return Response({
-            "success": False,
-            "err": "Action_type is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    try:
-        admin_obj = Admins.objects.get(admin_id=admin_id)
-    except Admins.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "Admin not found"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    role_err = reject_unless_review_admin(admin_obj)
-    if role_err:
-        return role_err
-
-    try:
-        vendor = Vendor.objects.get(vendor_id=vendor_id)
-    except Vendor.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "Vendor not found"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    audit_log = AdminAuditLogs.objects.create(
-        admin_id=admin_obj,
-        action_type=action_type,
-        vendor_id=str(vendor.vendor_id),
-        action_reason=action_reason
-    )
-
-    return Response({
-        "success": True,
-        "log": {
-            "Log_id": audit_log.log_id,
-            "Admin_id": audit_log.admin_id.admin_id,
-            "Action_type": audit_log.action_type,
-            "Submission_id": audit_log.submission_id,
-            "Tasks_id": audit_log.tasks_id,
-            "Influencer_id": audit_log.koc_id,
-            "Vendor_id": audit_log.vendor_id,
-            "Action_reason": audit_log.action_reason,
-            "Created_at": audit_log.created_at,
-        }
-    }, status=status.HTTP_201_CREATED)
-
-
-# ==============================================================================
 # Platform Admin - 審核廠商申請
 # PATCH /platform_admin/vendor/review
 # ==============================================================================
@@ -3278,6 +3996,228 @@ def admin_coupon_usage(request):
         "coupons": data,
 
     }, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# 廠商停用 KOC 優惠碼申請（平台審核）
+# 廠商不能直接停用優惠碼（等於單方面終止跟 KOC 的合作），要填理由送審：
+# - 廠商：vendor.py 的 vendor_coupon_disable_request 送出申請
+# - 平台：admin_coupon_disable_list 看申請、admin_coupon_disable_review 核准（優惠碼改 disabled）或退回
+# 下面兩個 helper vendor.py 也會用（優惠碼列表附上最新一筆申請狀態）。
+# ==============================================================================
+
+COUPON_DISABLE_REASON_MIN = 10
+COUPON_DISABLE_REASON_MAX = 500
+COUPON_DISABLE_NOTE_MAX = 500
+
+COUPON_DISABLE_STATUS_LABELS = dict(CouponDisableRequest.STATUS_CHOICES)
+
+
+def _coupon_disable_koc_name(mission):
+    koc = mission.koc if mission else None
+    if not koc or not koc.user:
+        return ''
+    return koc.user.display_name or koc.user.name or ''
+
+
+def serialize_coupon_disable_request(req):
+    """廠商端與平台端共用的格式；廠商端用不到的欄位多給也無妨（都是自己的資料）。"""
+    if not req:
+        return None
+    return {
+        'request_id': req.request_id,
+        'status': req.status,
+        'status_label': COUPON_DISABLE_STATUS_LABELS.get(req.status, req.status),
+        'reason': req.reason,
+        'review_note': req.review_note or '',
+        'created_at': req.created_at,
+        'reviewed_at': req.reviewed_at,
+    }
+
+
+def latest_coupon_disable_requests(coupon_ids):
+    """{coupon_id: 最新一筆停用申請}，給廠商優惠碼列表用（一次查完，不在迴圈裡查）。"""
+    latest = {}
+    for req in (
+        CouponDisableRequest.objects
+        .filter(coupon_id__in=list(coupon_ids))
+        .order_by('coupon_id', '-created_at', '-request_id')
+    ):
+        latest.setdefault(req.coupon_id, req)
+    return latest
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def admin_coupon_disable_list(request):
+    _, err = require_admin_role(request, REVIEW_ADMIN_ROLES, source='query')
+    if err:
+        return err
+
+    status_filter = (request.query_params.get('status') or 'pending').strip()
+
+    qs = (
+        CouponDisableRequest.objects
+        .select_related(
+            'vendor',
+            'reviewed_by',
+            'coupon__kocmission__koc__user',
+            'coupon__kocmission__application__campaign',
+        )
+        .order_by('created_at' if status_filter == 'pending' else '-created_at')
+    )
+    if status_filter != 'all':
+        if status_filter not in COUPON_DISABLE_STATUS_LABELS:
+            return Response({
+                'success': False,
+                'err': 'status 必須是 pending、approved、rejected 或 all',
+            }, status=status.HTTP_400_BAD_REQUEST)
+        qs = qs.filter(status=status_filter)
+
+    rows = []
+    for req in qs[:200]:
+        coupon = req.coupon
+        mission = coupon.kocmission
+        campaign = mission.application.campaign if mission and mission.application else None
+        row = serialize_coupon_disable_request(req)
+        row.update({
+            'coupon_id': coupon.coupon_id,
+            'promotion_code': coupon.promotion_code,
+            'coupon_status': coupon.status,
+            'usage_count': coupon.usage_count,
+            'vendor_id': req.vendor_id,
+            'vendor_name': req.vendor.company_name if req.vendor else '',
+            'koc_id': mission.koc_id if mission else '',
+            'koc_name': _coupon_disable_koc_name(mission),
+            'kocmission_id': mission.kocmission_id if mission else None,
+            'mission_stage': mission.stage if mission else '',
+            'campaign_id': str(campaign.campaign_id) if campaign else '',
+            'campaign_name': campaign.name if campaign else '',
+            'campaign_end_date': campaign.end_date if campaign else None,
+            'reviewed_by': req.reviewed_by.name if req.reviewed_by else '',
+        })
+        rows.append(row)
+
+    return Response({
+        'success': True,
+        'err': '',
+        'pending_count': CouponDisableRequest.objects.filter(status='pending').count(),
+        'requests': rows,
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_coupon_disable_review(request):
+    admin_obj, err = require_admin_role(request, REVIEW_ADMIN_ROLES, source='data')
+    if err:
+        return err
+
+    request_id = request.data.get('request_id')
+    action = (request.data.get('action') or '').strip()
+    review_note = (request.data.get('review_note') or '').strip()
+
+    if not request_id:
+        return Response({'success': False, 'err': 'request_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+    if action not in ('approve', 'reject'):
+        return Response({'success': False, 'err': 'action 必須是 approve 或 reject'}, status=status.HTTP_400_BAD_REQUEST)
+    if action == 'reject' and not review_note:
+        return Response({'success': False, 'err': '退回申請時請填寫退回理由，會通知廠商'}, status=status.HTTP_400_BAD_REQUEST)
+    if len(review_note) > COUPON_DISABLE_NOTE_MAX:
+        return Response({
+            'success': False,
+            'err': f'備註最多 {COUPON_DISABLE_NOTE_MAX} 個字',
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    with transaction.atomic():
+        req = (
+            CouponDisableRequest.objects
+            .select_for_update()
+            .select_related(
+                'vendor',
+                'coupon__kocmission__koc__user',
+                'coupon__kocmission__application__campaign',
+            )
+            .filter(request_id=request_id)
+            .first()
+        )
+        if not req:
+            return Response({'success': False, 'err': '找不到這筆停用申請'}, status=status.HTTP_404_NOT_FOUND)
+        if req.status != 'pending':
+            return Response({
+                'success': False,
+                'err': f'這筆申請{COUPON_DISABLE_STATUS_LABELS.get(req.status, req.status)}，不能重複處理',
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        coupon = CouponNew.objects.select_for_update().get(coupon_id=req.coupon_id)
+        mission = coupon.kocmission
+        campaign = mission.application.campaign
+
+        coupon_changed = False
+        if action == 'approve' and coupon.status == 'active':
+            coupon.status = 'disabled'
+            coupon.save(update_fields=['status'])
+            coupon_changed = True
+
+        req.status = 'approved' if action == 'approve' else 'rejected'
+        req.review_note = review_note
+        req.reviewed_by = admin_obj
+        req.reviewed_at = timezone.now()
+        req.save(update_fields=['status', 'review_note', 'reviewed_by', 'reviewed_at'])
+
+        AdminAuditLogs.objects.create(
+            admin_id=admin_obj,
+            action_type='approve_coupon_disable' if action == 'approve' else 'reject_coupon_disable',
+            tasks_id=str(mission.kocmission_id),
+            koc=mission.koc,
+            vendor=req.vendor,
+            action_reason=(
+                f'優惠碼 {coupon.promotion_code}｜廠商理由：{req.reason}'
+                + (f'｜備註：{review_note}' if review_note else '')
+            ),
+        )
+
+    # 通知放在交易外：寫通知失敗不影響審核結果
+    if action == 'approve':
+        create_notification(
+            vendor=req.vendor,
+            category='koc',
+            title='優惠碼停用申請已核准',
+            body=(
+                f'活動「{campaign.name}」的優惠碼 {coupon.promotion_code} 已停用。'
+                + (f'平台備註：{review_note}' if review_note else '')
+            ),
+            reference_type='vendor_koc',
+            reference_id=str(coupon.coupon_id),
+        )
+        if coupon_changed and mission.koc and mission.koc.user:
+            create_notification(
+                user=mission.koc.user,
+                category='koc',
+                title='優惠碼已停用',
+                body=f'案件「{campaign.name}」的優惠碼 {coupon.promotion_code} 已由平台停用，之後的訂單無法再使用這組優惠碼。',
+                reference_type='koc_home',
+                reference_id=str(mission.kocmission_id),
+            )
+    else:
+        create_notification(
+            vendor=req.vendor,
+            category='koc',
+            title='優惠碼停用申請未通過',
+            body=f'活動「{campaign.name}」的優惠碼 {coupon.promotion_code} 維持啟用。平台說明：{review_note}',
+            reference_type='vendor_koc',
+            reference_id=str(coupon.coupon_id),
+        )
+
+    return Response({
+        'success': True,
+        'err': '',
+        'request_id': req.request_id,
+        'status': req.status,
+        'coupon_id': coupon.coupon_id,
+        'coupon_status': coupon.status,
+    }, status=status.HTTP_200_OK)
+
 
 # ==============================================================================
 # Platform Admin - 查看每月成效追蹤資料
@@ -3508,7 +4448,7 @@ def koc_approve(request):
     if koc.approval_status != 'pending':
         return Response({
             "success": False,
-            "err": f"此申請目前狀態為「{koc.get_approval_status_display()}」，無法審核"
+            "err": f"此申請目前狀態為「{koc.get_approval_status_display()}」，無法處理"
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     # 更新 KOC 審核狀態
@@ -3539,7 +4479,7 @@ def koc_approve(request):
         "success": True,
         "err": "",
         "koc_id": koc.koc_id,
-        "message": "審核已通過"
+        "message": "已確認通過"
     }, status=http_status.HTTP_200_OK)
 
 
@@ -3579,7 +4519,7 @@ def koc_reject(request):
     if koc.approval_status != 'pending':
         return Response({
             "success": False,
-            "err": f"此申請目前狀態為「{koc.get_approval_status_display()}」，無法審核"
+            "err": f"此申請目前狀態為「{koc.get_approval_status_display()}」，無法處理"
         }, status=http_status.HTTP_400_BAD_REQUEST)
 
     # 更新 KOC 審核狀態
@@ -3621,9 +4561,11 @@ def koc_get_list(request):
             "koc_id": koc.koc_id,
             "name": koc.user.name,
             "ig_account": koc.ig_account,
+            "ig_url": koc.ig_url,
             "fb_account": koc.fb_account,
             "fb_url": koc.fb_url,
             "threads_account": koc.threads_account,
+            "threads_url": koc.threads_url,
             "status": 1 if koc.is_suspended else 0,  # 0:已啟用, 1:已停權
         })
 
@@ -3761,7 +4703,7 @@ from api.models import Admins, User, Order, Transactions, AdminAuditLogs
 MISSION_ADMIN_ROLES = {'super_admin', 'reviewer'}
 MISSION_STAGE_LABELS = {
     'writing': '撰寫文案',
-    'reviewing': '文案審核中',
+    'reviewing': '文案確認中',
     'publishing': '待發佈',
     'promoting': '推廣中',
     'completed': '已結案',
@@ -3946,6 +4888,8 @@ def admin_revert_mission_stage(request):
 @permission_classes([AllowAny])
 @admin_role_required(REVIEW_ADMIN_ROLES)
 def get_all_missions(request):
+    from api.support_topics import campaign_status_label
+
     sync_expired_promoting_missions()
 
     # 🔥 用 select_related 一次帶出 koc/user/活動/廠商，避免迴圈內逐一查詢
@@ -3965,6 +4909,11 @@ def get_all_missions(request):
             "vendor_name": campaign.vendor.company_name,
             "stage": STAGE_CODE_MAP.get(mission.stage),
             "deadline": campaign.end_date.strftime('%Y-%m-%d') if campaign.end_date else None,
+            # 前端「任務與活動追蹤」依活動分組顯示
+            "campaign_id": str(campaign.campaign_id),
+            "campaign_name": campaign.name,
+            "campaign_status_label": campaign_status_label(campaign),
+            "campaign_start": campaign.start_date.strftime('%Y-%m-%d') if campaign.start_date else None,
         })
 
     return Response({
@@ -4081,6 +5030,14 @@ def admin_login(request):
             status=status.HTTP_401_UNAUTHORIZED
         )
 
+    from api.auth_tokens import is_admin_disabled, issue_admin_token
+
+    if is_admin_disabled(admin):
+        return Response(
+            {'success': False, 'err': '此管理員帳號已停用'},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
     admin.last_login_at = timezone.now()
     admin.save(update_fields=['last_login_at'])
     # 給「登入與安全性」頁面用；寫入失敗不影響登入（函式內部自己吞例外）
@@ -4088,6 +5045,8 @@ def admin_login(request):
 
     return Response({
         'success': True,
+        # 之後每個平台 API 都要帶 Authorization: Bearer <token>（見 api/auth_tokens.py）
+        'token': issue_admin_token(admin),
         'Admin_id': admin.admin_id,
         'Name': admin.name,
         'Email': admin.email,
@@ -4099,9 +5058,9 @@ def admin_login(request):
 
 # ── 新增管理員帳號（只有 super_admin 可以） ──
 # POST /platform/admins/create
-# Body: Admin_id（操作者）, Name, Email, Password, Role（reviewer / finance / catalog / super_admin）
-ADMIN_ACCOUNT_ROLES = {'reviewer', 'finance', 'catalog', 'super_admin'}
-ADMIN_ROLE_LABELS = {'reviewer': '審核員', 'finance': '財務管理', 'catalog': '上架人員', 'super_admin': '超級管理員'}
+# Body: Admin_id（操作者）, Name, Email, Password, Role（reviewer / finance / catalog / support / super_admin）
+ADMIN_ACCOUNT_ROLES = {'reviewer', 'finance', 'catalog', 'support', 'super_admin'}
+ADMIN_ROLE_LABELS = {'reviewer': '營運專員', 'finance': '財務管理', 'catalog': '上架人員', 'support': '平台客服', 'super_admin': '超級管理員'}
 ADMIN_PASSWORD_MIN_LENGTH = 8
 
 
@@ -4359,47 +5318,99 @@ def get_transactions(request):
 
 
 # 操作紀錄 action_type 的中文名稱（平台總覽「最新系統動態」顯示用）
+# 目前還會寫入的操作類型（篩選選單只列這些）。新增操作類型時，前端 admin/auditActionLabels.js 要一起加。
 AUDIT_ACTION_LABELS = {
     'approve_koc': '核准 KOC 申請',
     'reject_koc': '退回 KOC 申請',
     'approve_vendor': '核准廠商入駐',
     'reject_vendor': '退回廠商申請',
-    'review_vendor': '更新廠商審核狀態',
-    'generate_vendor_monthly_settlement': '產生廠商貨款月結單',
-    'confirm_vendor_settlement_paid': '確認廠商貨款已撥付',
-    'confirm_vendor_settlement_failed': '廠商貨款撥付失敗',
+    'review_vendor': '更新廠商確認狀態',
     'generate_vendor_monthly_payout_batch': '產生廠商月撥款批次',
     'confirm_vendor_monthly_payout': '確認廠商月撥款',
     'vendor_monthly_payout_failed': '廠商月撥款失敗',
+    'generate_koc_payouts': '產生 KOC 撥款',
     'confirm_koc_payout_completed': '確認 KOC 撥款完成',
     'confirm_koc_payout_failed': 'KOC 撥款失敗',
-    'settle_campaign_earnings': '結算活動分潤',
     'resolve_return_dispute_approve': '退貨爭議：同意退款',
     'resolve_return_dispute_reject': '退貨爭議：維持拒絕',
-    'notify_vendor_review_overdue': '提醒廠商審核逾期',
     'create_admin': '新增管理員帳號',
     'update_product_cost': '設定商品成本價',
+    'return_refund': '確認退貨退款',
+    'return_manual_refunded': '人工退款完成',
+    'return_reject': '退貨不予退款',
     'admin_close_mission': '強制結案 KOC 任務',
+    'approve_coupon_disable': '核准廠商停用優惠碼',
+    'reject_coupon_disable': '退回廠商停用優惠碼申請',
     'admin_revert_mission_stage': '退回 KOC 任務階段',
 }
 
+# 舊功能留下的紀錄：程式已經不會再寫入，只用來把舊紀錄顯示成中文，不列在篩選選單裡
+LEGACY_AUDIT_ACTION_LABELS = {
+    'generate_vendor_monthly_settlement': '產生廠商貨款月結單（舊）',
+    'confirm_vendor_settlement_paid': '確認廠商貨款已撥付（舊）',
+    'confirm_vendor_settlement_failed': '廠商貨款撥付失敗（舊）',
+    'reject_vendor_settlement_payment': '退回廠商貨款撥付（舊）',
+    'confirm_vendor_remittance_issued': '確認廠商匯款已開立（舊）',
+    'confirm_vendor_payout_completed': '確認廠商撥款完成（舊）',
+    'run_monthly_vendor_payouts': '執行廠商月撥款（舊）',
+    'settle_vendor_earnings': '結算廠商收入（舊）',
+    'settle_campaign_earnings': '結算活動分潤（舊）',
+    'notify_vendor_review_overdue': '提醒廠商確認逾期（舊）',
+    'return_confirm_received': '平台確認收到退貨（舊）',
+}
+
+# tasks_id 欄位依操作類型存不同東西（撥款批次、商品、任務、退貨單…），顯示時要用對應的名稱
+AUDIT_TASK_REF_LABELS = {
+    'generate_vendor_monthly_payout_batch': '撥款批次',
+    'confirm_vendor_monthly_payout': '撥款批次',
+    'vendor_monthly_payout_failed': '撥款批次',
+    'confirm_koc_payout_completed': 'KOC 撥款單',
+    'confirm_koc_payout_failed': 'KOC 撥款單',
+    'update_product_cost': '商品',
+    'admin_close_mission': 'KOC 任務',
+    'admin_revert_mission_stage': 'KOC 任務',
+    'approve_coupon_disable': 'KOC 任務',
+    'reject_coupon_disable': 'KOC 任務',
+    'return_refund': '退貨單',
+    'return_manual_refunded': '退貨單',
+    'return_reject': '退貨單',
+}
+
+
+def audit_action_label(action_type):
+    return AUDIT_ACTION_LABELS.get(action_type) or LEGACY_AUDIT_ACTION_LABELS.get(action_type) or action_type
+
 
 # ── 查看管理員操作紀錄 ──
-# 選填 limit：只取最新 N 筆（平台總覽用）
+# 超級管理員看得到所有管理員的紀錄，可再用 Operator_id（某位管理員）、Operator_role（某種角色）篩選；
+# 其他角色只看得到自己的操作。Admin_id 是登入者本人（權限檢查用），不是篩選條件。
+# 選填 Action_type、Vendor_id、Influencer_id；limit：只取最新 N 筆（平台總覽用）
 @api_view(['GET'])
 @permission_classes([AllowAny])
 @admin_role_required(ALL_ADMIN_ROLES)
 def get_audit_logs(request):
-    admin_id = request.query_params.get('Admin_id', None)
+    viewer, _err = require_admin_role(request, ALL_ADMIN_ROLES, source='query')
     action_type = request.query_params.get('Action_type', None)
     vendor_id = request.query_params.get('Vendor_id', None)
     influencer_id = request.query_params.get('Influencer_id', None)
     limit = request.query_params.get('limit', None)
 
-    logs = AdminAuditLogs.objects.select_related('admin_id').order_by('-created_at')
+    logs = AdminAuditLogs.objects.select_related('admin_id', 'vendor', 'koc__user').order_by('-created_at')
 
-    if admin_id:
-        logs = logs.filter(admin_id=admin_id)
+    if normalize_admin_role(viewer.role) == 'super_admin':
+        operator_id = request.query_params.get('Operator_id')
+        if operator_id:
+            logs = logs.filter(admin_id=operator_id)
+        operator_role = normalize_admin_role(request.query_params.get('Operator_role'))
+        if operator_role:
+            # 舊資料的 role 可能存成 "Super Admin"，所以先撈出該角色的管理員再篩
+            logs = logs.filter(admin_id__in=[
+                a.admin_id for a in Admins.objects.only('admin_id', 'role')
+                if normalize_admin_role(a.role) == operator_role
+            ])
+    else:
+        logs = logs.filter(admin_id=viewer.admin_id)
+
     if action_type:
         logs = logs.filter(action_type=action_type)
     if vendor_id:
@@ -4411,16 +5422,34 @@ def get_audit_logs(request):
 
     result = []
     for log in logs:
+        operator_role = normalize_admin_role(log.admin_id.role)
+        targets = []
+        if log.vendor_id:
+            targets.append({'label': '廠商', 'value': log.vendor.company_name if log.vendor else log.vendor_id})
+        if log.koc_id:
+            koc_user = log.koc.user if log.koc else None
+            targets.append({
+                'label': 'KOC',
+                'value': ((koc_user.display_name or koc_user.name) if koc_user else '') or log.koc_id,
+            })
+        if log.tasks_id:
+            targets.append({'label': AUDIT_TASK_REF_LABELS.get(log.action_type, '編號'), 'value': log.tasks_id})
+        if log.submission_id:
+            targets.append({'label': '投稿', 'value': log.submission_id})
         result.append({
             'Log_id': log.log_id,
             'Admin_id': log.admin_id.admin_id,
             'Admin_name': log.admin_id.name,
+            'Admin_role': operator_role,
+            'Admin_role_label': ADMIN_ROLE_LABELS.get(operator_role, log.admin_id.role or ''),
             'Action_type': log.action_type,
-            'Action_label': AUDIT_ACTION_LABELS.get(log.action_type, log.action_type),
+            'Action_label': audit_action_label(log.action_type),
+            'Is_legacy_action': log.action_type not in AUDIT_ACTION_LABELS,
             'Submission_id': log.submission_id,
             'Tasks_id': log.tasks_id,
             'Influencer_id': log.koc_id,
             'Vendor_id': log.vendor_id,
+            'Targets': targets,
             'Action_reason': log.action_reason,
             'created_at': log.created_at,
         })
@@ -4616,6 +5645,7 @@ def admin_resolve_return_dispute(request):
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
+@admin_role_required(FINANCE_ADMIN_ROLES)
 def admin_get_tax_forms(request):
     """
     勞報單列表，給平台/財務審核用。
@@ -4630,7 +5660,7 @@ def admin_get_tax_forms(request):
             'err': f"status 必須是 {', '.join(sorted(valid_statuses))} 其中之一"
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    forms = RemunerationForm.objects.select_related('koc__user').order_by('-submitted_at')
+    forms = RemunerationForm.objects.select_related('koc__user').prefetch_related('files').order_by('-submitted_at')
 
     if status_filter:
         forms = forms.filter(status=status_filter)
@@ -4646,7 +5676,9 @@ def admin_get_tax_forms(request):
             'service_content': REMUNERATION_SERVICE_CONTENT,
             'amount': form.amount,
             'status': form.status,
+            # 舊流程的雲端連結（新的單是空字串）；新的單看 files（新到舊，第一筆是目前送審的檔案）
             'cloud_link_url': form.cloud_link_url,
+            'files': [serialize_tax_form_file(f) for f in form.files.all()],
             'submitted_at': form.submitted_at,
             'reviewed_at': form.reviewed_at,
             'reject_reason': form.reject_reason,
@@ -4661,6 +5693,7 @@ def admin_get_tax_forms(request):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
+@admin_role_required(FINANCE_ADMIN_ROLES)
 def admin_review_tax_form(request):
     """
     平台/財務審核勞報單：通過或退回。
@@ -4671,7 +5704,7 @@ def admin_review_tax_form(request):
         "form_id": 1,
         "admin_id": "1",
         "action": "approve" | "reject",
-        "reject_reason": "連結權限未開放"   # action=reject 時必填
+        "reject_reason": "簽名不清楚"   # action=reject 時必填
     }
     """
     form_id = request.data.get('form_id')
@@ -4698,9 +5731,17 @@ def admin_review_tax_form(request):
 
     form.status = 'approved' if action == 'approve' else 'rejected'
     form.reviewed_at = timezone.now()
-    form.reviewed_by_admin_id = str(admin_id)
+    # 審核人記登入的管理員（middleware 已確認參數的 admin_id 就是本人）
+    form.reviewed_by_admin_id = str(current_id(request, 'admin') or admin_id)
     form.reject_reason = reject_reason if action == 'reject' else None
     form.save(update_fields=['status', 'reviewed_at', 'reviewed_by_admin_id', 'reject_reason'])
+    # 審核結果也記在這次提交的檔案上，之後重新提交時才查得到「哪一份因為什麼被退回」
+    latest_file = form.files.order_by('-file_id').first()
+    if latest_file:
+        latest_file.review_status = form.status
+        latest_file.reject_reason = form.reject_reason
+        latest_file.reviewed_at = form.reviewed_at
+        latest_file.save(update_fields=['review_status', 'reject_reason', 'reviewed_at'])
 
     if action == 'reject':
         koc_user = form.koc.user if form.koc else None
@@ -4729,3 +5770,23 @@ def admin_review_tax_form(request):
         'form_id': form.form_id,
         'status': form.status,
     }, status=status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(FINANCE_ADMIN_ROLES)
+def admin_tax_form_file(request):
+    """
+    財務查看 KOC 上傳的勞報單檔案（含退回前的舊版本）。
+    URL: /platform/taxForms/file?file_id=
+    """
+    file_id = request.query_params.get('file_id')
+    if not file_id:
+        return Response({'success': False, 'err': 'file_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+    file_record = RemunerationFormFile.objects.filter(file_id=file_id).first()
+    if not file_record:
+        return Response({'success': False, 'err': '找不到這個檔案'}, status=status.HTTP_404_NOT_FOUND)
+    response = file_response(file_record)
+    if response is None:
+        return Response({'success': False, 'err': '檔案讀取失敗，請稍後再試'}, status=status.HTTP_502_BAD_GATEWAY)
+    return response

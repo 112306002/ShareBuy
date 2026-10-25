@@ -26,12 +26,23 @@ from .views.platform import (
     admin_revert_mission_stage,
     admin_vendor_list,      
     admin_vendor_detail,    
-    admin_vendor_audit,     
     admin_vendor_review,    
     admin_overview,
     admin_review_dashboard,
+    admin_list_returns,
+    admin_return_refund,
+    admin_return_manual_refunded,
+    admin_return_reject,
+    admin_return_retry_logistics,
+    admin_support_dashboard,
+    admin_retry_order_invoice,
+    admin_list_failed_invoices,
+    admin_list_orders,
+    admin_retry_fee_invoice,
     admin_site_traffic,         
     admin_coupon_usage,     
+    admin_coupon_disable_list,
+    admin_coupon_disable_review,
     admin_performance,
     get_all_missions,
     get_earnings_tracking,
@@ -43,6 +54,7 @@ from .views.platform import (
     admin_export_payout_transfers,
     admin_list_koc_payouts,
     admin_generate_koc_payouts,
+    admin_koc_payout_summary,
     admin_confirm_koc_payout,
     admin_list_product_costs,
     admin_koc_performance,
@@ -54,27 +66,27 @@ from .views.platform import (
     admin_resolve_return_dispute,
     admin_get_tax_forms,
     admin_review_tax_form,
+    admin_tax_form_file,
     admin_product_getlist,
     admin_product_create,
     admin_product_update,
     admin_product_update_status,
     admin_product_delete,
     admin_product_upload_image,
+    admin_product_upload_description_file,
     admin_bundle_getlist,
     admin_bundle_create,
     admin_campaign_getlist,
     admin_campaign_create,
     admin_campaign_update,
     admin_campaign_delete,
-    admin_application_getlist,
-    admin_application_review,
-    admin_vendor_koc_history,
 )
 
 from .views.consumer import (
     get_products,
     get_vendor_store,
     get_product_detail,
+    get_product_description_file,
     get_product_categories,
     create_cart,
     add_cart_item,
@@ -96,18 +108,21 @@ from .views.consumer import (
     create_return_request,
     get_return_requests,
     dispute_return_request,
+    cancel_return_request,
     upload_return_packing_proof,
     cancel_order,
     consumer_upload_image,
 )
 
 from .views import koc, vendor
-from .views.vendor import vendor_upload_image
+from .views.vendor import vendor_upload_image, vendor_upload_description_file
 from .views import shipping
 from .views import support
 from .views import order_chat
+from . import erp_api
 from .views import inquiry
 from .views import notifications as notification_views
+from .views import vendor_reports
 
 urlpatterns = [
     # KOC 帶貨戰報短連結：故意用短路徑、公開不需驗證，因為這是要貼到社群
@@ -122,12 +137,14 @@ urlpatterns = [
     path('koc/application/getAvailableList', views.get_available_campaign_list, name='get_available_campaign_list'),
     path('koc/application/getAppliedList', views.get_applied_campaign_list, name='koc-get-applied-campaign-list'),
     path('koc/application/applyMission', views.apply_mission, name='apply_mission'),
+    path('koc/application/applyTerms', views.mission_apply_terms, name='koc-mission-apply-terms'),
     path('koc/mission/submit', views.mission_submit, name='koc-mission-submit'),
     path('koc/application/getlist', views.get_application_list, name='get-application-list'),
     path('koc/mission/getDetail', views.mission_get_detail, name='koc-mission-get-detail'),
     path('koc/mission/getlist', views.get_mission_list, name='koc-mission-get-list'),
     path('koc/mission/getStageCounts', views.get_mission_stage_counts, name='koc-mission-get-stage-counts'),
-    path('koc/mission/submitTaxFormLink', views.submit_tax_form_link, name='koc-mission-submit-tax-form-link'),
+    path('koc/mission/submitTaxFormFile', views.submit_tax_form_file, name='koc-mission-submit-tax-form-file'),
+    path('koc/mission/taxFormFile', views.koc_tax_form_file, name='koc-mission-tax-form-file'),
     path('koc/mission/taxFormData', views.get_tax_form_data, name='koc-mission-tax-form-data'),
     path('koc/application/remove/<int:application_id>', views.remove_application, name='koc-application-remove'),
     path('koc/revenue/getTotal', views.get_revenue_total, name='koc-revenue-get-total'),
@@ -149,11 +166,11 @@ urlpatterns = [
     path('koc/application/getAvailableList', views.get_available_campaign_list, name='get_available_campaign_list'),
 
     # koc - 聊天室
-    path('koc/chat/getOrCreateRoom', views.get_or_create_chat_room, name='koc-chat-get-or-create-room'),
-    path('koc/chat/getHistory', views.get_chat_history, name='koc-chat-get-history'),
-    path('koc/chat/sendMessage', views.send_chat_message, name='koc-chat-send-message'),
-    path('koc/chatroom/getlist', views.koc_chatroom_getlist, name='koc-chatroom-getlist'),
-    path('koc/chatroom/markRead', views.koc_chatroom_mark_read, name='koc-chatroom-mark-read'),
+    path('koc/chat/getOrCreateRoom', support.mission_chat_gone, name='koc-chat-get-or-create-room'),
+    path('koc/chat/getHistory', support.mission_chat_gone, name='koc-chat-get-history'),
+    path('koc/chat/sendMessage', support.mission_chat_gone, name='koc-chat-send-message'),
+    path('koc/chatroom/getlist', support.mission_chat_gone, name='koc-chatroom-getlist'),
+    path('koc/chatroom/markRead', support.mission_chat_gone, name='koc-chatroom-mark-read'),
 
     # platform/038
     path('platform/koc/approve', koc_approve, name='platform-koc-approve'),
@@ -176,6 +193,7 @@ urlpatterns = [
     # 舊路徑暫時保留，避免第 8～10 步前端尚未更新時直接 404；內容已經走新結算流程。
 
     path('platform/koc/payouts', admin_list_koc_payouts, name='platform-koc-payouts'),
+    path('platform/koc/payouts/summary', admin_koc_payout_summary, name='platform-koc-payouts-summary'),
     path('platform/koc/payouts/generate', admin_generate_koc_payouts, name='platform-koc-payouts-generate'),
     path('platform/koc/payout/confirm', admin_confirm_koc_payout, name='platform-koc-payout-confirm'),
     path('platform/koc/performance', admin_koc_performance, name='platform-koc-performance'),
@@ -209,11 +227,13 @@ urlpatterns = [
     path('platform/audit/logs', get_audit_logs, name='platform-audit-logs'),
     path('platform/taxForms/getlist', admin_get_tax_forms, name='platform-tax-forms-get-list'),
     path('platform/taxForms/review', admin_review_tax_form, name='platform-tax-forms-review'),
+    path('platform/taxForms/file', admin_tax_form_file, name='platform-tax-forms-file'),
     # consumer - 商品
     path('consumer/products', get_products, name='get-products'),
     path('consumer/vendor/store', get_vendor_store, name='consumer-vendor-store'),
     path('consumer/product/categories', get_product_categories, name='get-product-categories'),
     path('consumer/product/detail', get_product_detail, name='get-product-detail'),
+    path('consumer/product/descriptionFile', get_product_description_file, name='get-product-description-file'),
     # consumer - 購物車
     path('consumer/cart/create', create_cart, name='create-cart'),
     path('consumer/cart/item/add', add_cart_item, name='add-cart-item'),
@@ -245,6 +265,7 @@ urlpatterns = [
     path('consumer/order/return/create', create_return_request, name='create-return-request'),
     path('consumer/order/return/list', get_return_requests, name='get-return-requests'),
     path('consumer/order/return/dispute', dispute_return_request, name='dispute-return-request'),
+    path('consumer/order/return/cancel', cancel_return_request, name='cancel-return-request'),
     path('consumer/order/return/uploadPackingProof', upload_return_packing_proof, name='upload-return-packing-proof'),
     path('consumer/upload-image', consumer_upload_image, name='consumer-upload-image'),
     
@@ -271,6 +292,7 @@ urlpatterns = [
     path( 'vendor/product/delete', vendor.vendor_product_delete, name="vendor-product-delete"), 
     path('vendor/product/getlist', vendor.vendor_product_getlist, name='vendor-product-getlist'),
     path('vendor/product/upload-image', vendor_upload_image, name='vendor-upload-image'),
+    path('vendor/product/upload-description-file', vendor_upload_description_file, name='vendor-upload-description-file'),
 
     # Vendor 任務 / Campaign API
     path('vendor/campaign/create', vendor.vendor_campaign_create, name='vendor-campaign-create'),
@@ -291,6 +313,17 @@ urlpatterns = [
     path('vendor/order/uploadInvoice', vendor.vendor_order_upload_invoice, name='vendor-order-upload-invoice'),
     path('vendor/analytics/funnel', vendor.vendor_analytics_funnel, name='vendor-analytics-funnel'),
 
+    # Vendor 報表（銷售／訂單／結算）與 CSV 匯出
+    path('vendor/report/summary', vendor_reports.vendor_report_summary, name='vendor-report-summary'),
+    path('vendor/report/export', vendor_reports.vendor_report_export, name='vendor-report-export'),
+
+    # Vendor ERP 串接：廠商在設定頁管理 API 金鑰，ERP 用金鑰讀訂單（見 api/erp_api.py）
+    path('vendor/apiKey/list', erp_api.vendor_api_key_list, name='vendor-api-key-list'),
+    path('vendor/apiKey/create', erp_api.vendor_api_key_create, name='vendor-api-key-create'),
+    path('vendor/apiKey/revoke', erp_api.vendor_api_key_revoke, name='vendor-api-key-revoke'),
+    path('erp/v1/orders', erp_api.erp_list_orders, name='erp-orders'),
+    path('erp/v1/orders/<str:order_id>', erp_api.erp_get_order, name='erp-order-detail'),
+
     # Vendor 退貨退款 API
     path('vendor/return/getlist', vendor.vendor_return_getlist, name='vendor-return-getlist'),
     path('vendor/return/review', vendor.vendor_return_review, name='vendor-return-review'),
@@ -300,7 +333,10 @@ urlpatterns = [
 
     # Vendor 優惠碼 API
     path('vendor/coupon/getUsageList', vendor.vendor_coupon_get_usage_list, name='vendor-coupon-get-usage-list'),
+    # 已停用：廠商不能再自己改優惠碼狀態，route 保留回傳 403（見 vendor_coupon_update_status）
     path('vendor/coupon/updateStatus', vendor.vendor_coupon_update_status, name='vendor-coupon-update-status'),
+    # 停用優惠碼改為送平台審核
+    path('vendor/coupon/disableRequest', vendor.vendor_coupon_disable_request, name='vendor-coupon-disable-request'),
 
     # Vendor 貨款 API（ShareBuy 依成本價月結撥款，廠商不用自行申請）
     path('vendor/receivable/overview', vendor.get_vendor_receivable_overview, name='vendor-receivable-overview'),
@@ -310,11 +346,11 @@ urlpatterns = [
     path('vendor/finance/requestPayout', vendor.vendor_request_payout, name='vendor-finance-request-payout-legacy'),
 
     # Vendor 聊天室 API
-    path('vendor/chatroom/create', vendor.vendor_chatroom_create, name='vendor_chatroom_create'),
-    path('vendor/chatroom/getlist', vendor.vendor_chatroom_getlist, name='vendor_chatroom_getlist'),
-    path('vendor/chatroom/getMessages', vendor.vendor_chatroom_get_messages, name='vendor_chatroom_get_messages'),
-    path('vendor/chatroom/sendMessage', vendor.vendor_chatroom_send_message, name='vendor_chatroom_send_message'),
-    path('vendor/chatroom/markRead', vendor.vendor_chatroom_mark_read, name='vendor_chatroom_mark_read'),
+    path('vendor/chatroom/create', support.mission_chat_gone, name='vendor_chatroom_create'),
+    path('vendor/chatroom/getlist', support.mission_chat_gone, name='vendor_chatroom_getlist'),
+    path('vendor/chatroom/getMessages', support.mission_chat_gone, name='vendor_chatroom_get_messages'),
+    path('vendor/chatroom/sendMessage', support.mission_chat_gone, name='vendor_chatroom_send_message'),
+    path('vendor/chatroom/markRead', support.mission_chat_gone, name='vendor_chatroom_mark_read'),
 
     # Vendor 分析 API
     path('vendor/analytics/overview', vendor.vendor_analytics_overview, name='vendor-analytics-overview'),
@@ -325,18 +361,21 @@ urlpatterns = [
     path('vendor/support/getMessages', support.vendor_support_get_messages, name='vendor-support-get-messages'),
     path('vendor/support/sendMessage', support.vendor_support_send_message, name='vendor-support-send-message'),
     path('vendor/support/unreadCount', support.vendor_support_unread_count, name='vendor-support-unread-count'),
+    path('vendor/support/topics', support.vendor_support_topics, name='vendor-support-topics'),
 
     # 消費者 / KOC 客服聊天室 API（共用同一組 User 帳號）
     path('user/support/getOrCreateRoom', support.user_support_get_or_create_room, name='user-support-get-or-create-room'),
     path('user/support/getMessages', support.user_support_get_messages, name='user-support-get-messages'),
     path('user/support/sendMessage', support.user_support_send_message, name='user-support-send-message'),
     path('user/support/unreadCount', support.user_support_unread_count, name='user-support-unread-count'),
+    path('user/support/topics', support.user_support_topics, name='user-support-topics'),
 
     # 平台客服聊天室 API
     path('platform/support/getRooms', support.admin_support_get_rooms, name='admin-support-get-rooms'),
     path('platform/support/getMessages', support.admin_support_get_messages, name='admin-support-get-messages'),
     path('platform/support/sendMessage', support.admin_support_send_message, name='admin-support-send-message'),
     path('platform/support/markRead', support.admin_support_mark_read, name='admin-support-mark-read'),
+    path('platform/support/topicContext', support.admin_support_topic_context, name='admin-support-topic-context'),
 
     # 站內通知
     path('notifications/list', notification_views.list_notifications, name='notifications-list'),
@@ -362,13 +401,24 @@ urlpatterns = [
     # Platform Admin 平台端 API
     path('platform/vendors', admin_vendor_list, name='admin-vendor-list'),
     path('platform/vendor/detail', admin_vendor_detail, name='admin-vendor-detail'),
-    path('platform/vendor/audit', admin_vendor_audit, name='admin-vendor-audit'),
     path('platform/vendor/review', admin_vendor_review, name='admin-vendor-review'),
     path('platform/admins/create', admin_create_account, name='admin-create-account'),
     path('platform/overview', admin_overview, name='admin-overview'),
     path('platform/review/dashboard', admin_review_dashboard, name='platform-review-dashboard'),
+    path('platform/returns', admin_list_returns, name='platform-returns'),
+    path('platform/returns/refund', admin_return_refund, name='platform-return-refund'),
+    path('platform/returns/manual-refunded', admin_return_manual_refunded, name='platform-return-manual-refunded'),
+    path('platform/returns/reject', admin_return_reject, name='platform-return-reject'),
+    path('platform/returns/retry-logistics', admin_return_retry_logistics, name='platform-return-retry-logistics'),
+    path('platform/support/dashboard', admin_support_dashboard, name='platform-support-dashboard'),
+    path('platform/orders/invoice/retry', admin_retry_order_invoice, name='platform-order-invoice-retry'),
+    path('platform/orders', admin_list_orders, name='platform-orders'),
+    path('platform/orders/invoice/failed', admin_list_failed_invoices, name='platform-order-invoice-failed'),
+    path('platform/vendor/fee-invoice/retry', admin_retry_fee_invoice, name='platform-fee-invoice-retry'),
     path('platform/analytics/traffic', admin_site_traffic, name='admin-site-traffic'),
     path('platform/coupons', admin_coupon_usage, name='admin-coupon-usage'),
+    path('platform/coupon/disableRequests', admin_coupon_disable_list, name='admin-coupon-disable-list'),
+    path('platform/coupon/disableRequests/review', admin_coupon_disable_review, name='admin-coupon-disable-review'),
     path('platform/performance', admin_performance, name='admin-performance'),
 
     # Admin 商品／活動管理 API（代操任一廠商的商品與活動，限 super_admin / reviewer）
@@ -378,15 +428,13 @@ urlpatterns = [
     path('platform/product/updateStatus', admin_product_update_status, name='admin-product-update-status'),
     path('platform/product/delete', admin_product_delete, name='admin-product-delete'),
     path('platform/product/upload-image', admin_product_upload_image, name='admin-product-upload-image'),
+    path('platform/product/upload-description-file', admin_product_upload_description_file, name='admin-product-upload-description-file'),
     path('platform/bundle/getlist', admin_bundle_getlist, name='admin-bundle-getlist'),
     path('platform/bundle/create', admin_bundle_create, name='admin-bundle-create'),
     path('platform/campaign/getlist', admin_campaign_getlist, name='admin-campaign-getlist'),
     path('platform/campaign/create', admin_campaign_create, name='admin-campaign-create'),
     path('platform/campaign/update', admin_campaign_update, name='admin-campaign-update'),
     path('platform/campaign/delete', admin_campaign_delete, name='admin-campaign-delete'),
-    path('platform/application/getlist', admin_application_getlist, name='admin-application-getlist'),
-    path('platform/application/review', admin_application_review, name='admin-application-review'),
-    path('platform/vendor/koc/history', admin_vendor_koc_history, name='admin-vendor-koc-history'),
 
 
     path('user/loginHistory', get_login_history, name='get-login-history'),
@@ -396,6 +444,7 @@ urlpatterns = [
     path('shipping/ecpay/map/', shipping.ecpay_store_map, name='ecpay_store_map'),
     path('shipping/ecpay/map/callback/', shipping.ecpay_store_map_callback, name='ecpay_store_map_callback'),
     path("shipping/ecpay/status/callback/", shipping.ecpay_logistics_status_callback,),
+    path("shipping/ecpay/return/callback/", shipping.ecpay_return_logistics_status_callback,),
     path("vendor/order/createLogistics", vendor.vendor_order_create_logistics,),
     path("vendor/order/queryLogistics", vendor.vendor_order_query_logistics,)
 

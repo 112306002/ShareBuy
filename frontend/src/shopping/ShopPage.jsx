@@ -3,6 +3,7 @@ import { addProductToCart } from './cartApi';
 import React, { useMemo, useState, useRef, useEffect } from "react";
 import KOCVideo from '../assets/KOC_ad.mp4';
 import { getErrorMessage } from '../errorMessage';
+import { trackAddToCart } from '../analytics';
 
 // 主打區小標籤用：分類清單還沒載到或對不到時，退回這份中文對照（跟後端 PRODUCT_CATEGORY_CHOICES 一致）
 const CATEGORY_LABEL_FALLBACK = {
@@ -398,7 +399,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
     showToast._t = window.setTimeout(() => setToastMsg(""), 3000);
   };
 
-  const handleAdd = async (productId) => {
+  const handleAdd = async (productId, product) => {
     if (userRole === "guest") {
       showToast("需先登入或註冊才能加入購物車喔！");
       return;
@@ -407,6 +408,9 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
     try {
       if (await addProductToCart(productId)) {
         showToast("✓ 已成功加入購物車！");
+        if (product) {
+          trackAddToCart({ id: productId, name: product.Product_name, price: product.discounted_price || product.price });
+        }
         onAddToCart?.();
       } else {
         showToast("加入購物車失敗，請再試一次");
@@ -548,9 +552,6 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                     {products[0].Vendor_name && (
                       <p className="font-mono text-[10px] md:text-[11px] tracking-[0.18em] uppercase text-muted">{products[0].Vendor_name}</p>
                     )}
-                    {products[0].description && (
-                      <p className="mt-1.5 text-sm leading-relaxed text-ink/80 line-clamp-2">{products[0].description}</p>
-                    )}
                     <div className="mt-3 flex items-baseline gap-2.5">
                       <span className="font-display text-2xl md:text-[28px] font-bold text-brand-dark">{formatNTD(products[0].discounted_price || products[0].price)}</span>
                       {products[0].discounted_price && Number(products[0].discounted_price) < Number(products[0].price) && (
@@ -615,12 +616,12 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                     </>
                   ) : (
                     <>
-                      <h2 className="font-display text-[28px] md:text-[38px] font-bold leading-snug text-brand-dark mb-3 md:mb-4">成為專屬 KOC<br />將影響力變現！</h2>
-                      <p className="text-brand-dark/75 text-sm md:text-[15px] leading-relaxed mb-6 md:mb-7 max-w-md mx-auto md:mx-0">加入 KOC 行銷接案計畫，領取專屬優惠碼。每一筆使用您優惠碼的訂單都能帶來分潤。</p>
+                      <h2 className="font-display text-[28px] md:text-[38px] font-bold leading-snug text-brand-dark mb-3 md:mb-4">分享喜歡的好物，<br />也能獲得額外回饋</h2>
+                      <p className="text-brand-dark/75 text-sm md:text-[15px] leading-relaxed mb-6 md:mb-7 max-w-md mx-auto md:mx-0">申請成為 ShareBuy 的分享夥伴（KOC），領取專屬優惠碼。親友用你的優惠碼下單，你就能獲得分潤回饋。</p>
                     </>
                   )}
                   <button onClick={handleKocClick} className="w-full md:w-auto rounded-full bg-brand px-7 md:px-8 py-3.5 text-sm font-bold text-white transition-colors hover:bg-brand-dark">
-                    {userRole === "koc" ? "進入接案大廳 →" : "了解 KOC 計畫 →"}
+                    {userRole === "koc" ? "進入接案大廳 →" : "看看怎麼開始 →"}
                   </button>
                 </div>
 
@@ -657,7 +658,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                       bundleItems={p.bundle_items || []}
                       gradient={p.gradient}
                       imageUrl={p.image_url}
-                      onAdd={() => handleAdd(p.Product_id)}
+                      onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id, p))}
                       onClick={() => onNavigate?.("product_detail", p)}
                     />
                   ))}
@@ -680,7 +681,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                       bundleItems={p.bundle_items || []}
                       gradient={p.gradient}
                       imageUrl={p.image_url}
-                      onAdd={() => handleAdd(p.Product_id)}
+                      onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id, p))}
                       onClick={() => onNavigate?.("product_detail", p)}
                     />
                   ))}
@@ -719,7 +720,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                     bundleItems={p.bundle_items || []}
                     gradient={p.gradient}
                     imageUrl={p.image_url}
-                    onAdd={() => handleAdd(p.Product_id)}
+                    onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id, p))}
                     onClick={() => onNavigate?.("product_detail", p)}
                   />
                 ))}

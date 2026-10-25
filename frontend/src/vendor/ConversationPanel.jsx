@@ -4,6 +4,7 @@ import { cn } from './lib/utils'
 import { getErrorMessage } from '../errorMessage'
 import { OrderTag, showsOrderTag } from '../chatTags'
 import usePolling, { CHAT_LIST_POLL_EVERY, CHAT_POLL_INTERVAL_MS, hasNewMessages } from '../usePolling'
+import { GENERAL_THREAD, ThreadTabs } from '../supportTopics'
 
 function formatTime(value) {
   if (!value) return ''
@@ -41,8 +42,9 @@ function MessageProduct({ product, mine }) {
  * 左邊對話列表、右邊訊息與輸入框，跟其他聊天室一樣每 4 秒背景同步。
  *
  * fetchList()            → [{ key, title, subtitle, lastMessage, lastMessageAt, unreadCount }]
- * fetchMessages(conv)    → [{ message_id, sender_role, content, created_at }]（同時標記已讀）
- * sendMessage(conv, text)→ 新訊息物件
+ * fetchMessages(conv, thread) → 訊息陣列，或 { messages, threads }（依訂單分頁的對話，見 backend/api/views/inquiry.py）。
+ *                          thread 是目前打開的分頁，後端只把那個分頁標已讀；空字串代表還沒選分頁
+ * sendMessage(conv, text, topic) → 新訊息物件；topic 是目前分頁的訂單（一般問題為 null）
  * initialKey：從通知點進來時要直接打開的對話
  * mineRole：自己這一方的 sender_role（廠商端 'vendor'，前台消費者 'user'），決定訊息靠右顯示
  */
@@ -67,6 +69,11 @@ export default function ConversationPanel({
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [search, setSearch] = useState('')
+  // 對話分頁：「一般問題」＋每張訂單一個（訂單結束後後端就不回傳了）
+  const [threads, setThreads] = useState([])
+  const [threadKey, setThreadKey] = useState(null)
+  const threadKeyRef = useRef(threadKey)
+  threadKeyRef.current = threadKey
   const bottomRef = useRef(null)
 
   const messagesRef = useRef(messages)
@@ -75,6 +82,8 @@ export default function ConversationPanel({
   activeKeyRef.current = activeKey
 
   const active = conversations.find(c => c.key === activeKey) || null
+  const activeThread = threads.find(t => t.key === threadKey) || null
+  const shownMessages = threads.length ? messages.filter(m => m.thread === (activeThread?.key || GENERAL_THREAD)) : messages
   const totalUnread = conversations.reduce((sum, c) => sum + Number(c.unreadCount || 0), 0)
 
   const filtered = useMemo(() => {
@@ -111,13 +120,25 @@ export default function ConversationPanel({
         setMessageLoading(true)
         setMessageError('')
       }
-      const next = await fetchMessages(conv)
+      const result = await fetchMessages(conv, threadKeyRef.current ?? '')
       // 抓回來時已經切到別的對話，就丟掉這次結果
       if (activeKeyRef.current !== conv.key) return
+      const next = Array.isArray(result) ? result : result.messages || []
+      const nextThreads = Array.isArray(result) ? null : result.threads || []
+      if (nextThreads) {
+        setThreads(nextThreads)
+        if (!threadKeyRef.current || !nextThreads.some(t => t.key === threadKeyRef.current)) {
+          // 預設打開最近有訊息的分頁
+          const latest = [...nextThreads].sort((a, b) => String(b.last_message_at || '').localeCompare(String(a.last_message_at || '')))[0]
+          setThreadKey(latest?.key || GENERAL_THREAD)
+        }
+        const unread = nextThreads.reduce((sum, t) => sum + Number(t.unread_count || 0), 0)
+        setConversations(prev => prev.map(c => (c.key === conv.key ? { ...c, unreadCount: unread } : c)))
+      }
       if (!silent || hasNewMessages(messagesRef.current, next)) {
         setMessages(next)
-        // 打開對話會標記已讀，列表上的未讀數同步歸零
-        setConversations(prev => prev.map(c => (c.key === conv.key ? { ...c, unreadCount: 0 } : c)))
+        // 打開對話會標記已讀，列表上的未讀數同步歸零（有分頁時用上面各分頁的未讀數）
+        if (!nextThreads) setConversations(prev => prev.map(c => (c.key === conv.key ? { ...c, unreadCount: 0 } : c)))
       }
     } catch (error) {
       if (silent) return
@@ -134,13 +155,22 @@ export default function ConversationPanel({
 
   useEffect(() => {
     setMessages([])
+    setThreads([])
+    setThreadKey(null)
+    threadKeyRef.current = null
     if (active) loadMessages(active)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeKey])
 
+  // 切到別的分頁時重新抓一次，順便把那個分頁的訊息標成已讀
+  useEffect(() => {
+    if (active && threadKey) loadMessages(active, { silent: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadKey])
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, activeKey])
+  }, [shownMessages.length, activeKey, threadKey])
 
   const pollTickRef = useRef(0)
   usePolling(async () => {
@@ -158,7 +188,7 @@ export default function ConversationPanel({
     try {
       setSending(true)
       setMessageError('')
-      const message = await sendMessage(active, content)
+      const message = await sendMessage(active, content, activeThread?.topic || null)
       setMessages(prev => [...prev, message])
       setConversations(prev => prev.map(c => (
         c.key === active.key
@@ -276,15 +306,19 @@ export default function ConversationPanel({
               </div>
             </div>
 
+            {threads.length > 1 && (
+              <ThreadTabs threads={threads} activeKey={activeThread?.key} onSelect={setThreadKey} />
+            )}
+
             <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-mist">
-              {messageLoading && messages.length === 0 ? (
+              {messageLoading && shownMessages.length === 0 ? (
                 <div className="py-12 flex items-center justify-center gap-2 text-xs font-bold text-muted">
                   <Loader2 size={14} className="animate-spin" /> 載入中...
                 </div>
-              ) : messages.length === 0 ? (
+              ) : shownMessages.length === 0 ? (
                 <div className="py-12 text-center text-xs font-bold text-muted">還沒有訊息</div>
               ) : (
-                messages.map((m, index) => {
+                shownMessages.map((m, index) => {
                   const mine = m.sender_role === mineRole
                   return (
                     <div key={m.message_id} className={cn('flex', mine ? 'justify-end' : 'justify-start')}>
@@ -295,7 +329,8 @@ export default function ConversationPanel({
                             mine ? 'bg-brand text-white rounded-br-md' : 'bg-white border border-edge text-ink rounded-bl-md'
                           )}
                         >
-                          {showsOrderTag(messages, index) && <OrderTag order={m.order} inverted={mine} />}
+                          {/* 依訂單分頁時，訂單分頁本身就是那張訂單，不用再標 */}
+                          {!threads.length && showsOrderTag(shownMessages, index) && <OrderTag order={m.order} inverted={mine} />}
                           <MessageProduct product={m.product} mine={mine} />
                           {m.content}
                         </div>

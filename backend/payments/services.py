@@ -42,6 +42,10 @@ ECPAY_AIO_CHECKOUT_URL = {
     "production": "https://payment.ecpay.com.tw/Cashier/AioCheckOut/V5",
 }
 
+# Source: web_fetch https://developers.ecpay.com.tw/2885/ 2026-10-18（信用卡請退款 DoAction）
+# 綠界只在正式環境提供這支 API（測試環境無法提供實際授權），stage 沒有網址。
+ECPAY_CREDIT_DOACTION_URL = "https://payment.ecpay.com.tw/CreditDetail/DoAction"
+
 # Source: web_fetch https://developers.ecpay.com.tw/2890.md 2026-08-22（查詢訂單 QueryTradeInfo）
 ECPAY_QUERY_TRADE_URL = {
     "stage": "https://payment-stage.ecpay.com.tw/Cashier/QueryTradeInfo/V5",
@@ -143,7 +147,8 @@ def pick_relevant_payment(transactions) -> PaymentTransaction | None:
     transactions = list(transactions)
     if not transactions:
         return None
-    paid = next((t for t in transactions if t.status == PaymentTransaction.STATUS_PAID), None)
+    # 付款成功過的那筆（之後可能退過款）優先；部分退款後狀態不再是 paid，也要挑得到它
+    paid = next((t for t in transactions if t.status in PaymentTransaction.SETTLED_STATUSES), None)
     if paid:
         return paid
     return max(transactions, key=lambda t: t.created_at)
@@ -217,7 +222,8 @@ def mark_payment_refund_pending(payment: PaymentTransaction) -> PaymentTransacti
     非 paid 狀態（例如本來就還沒付款、已經是 failed）呼叫這裡不做任何事，
     直接原樣傳回，避免不小心把不該動的狀態覆蓋掉。
     """
-    if payment.status != PaymentTransaction.STATUS_PAID:
+    # 部分退款過的交易再退一筆也一樣標成待退款，回填後由 record_payment_refund 依累計金額決定狀態
+    if payment.status not in (PaymentTransaction.STATUS_PAID, PaymentTransaction.STATUS_PARTIALLY_REFUNDED):
         return payment
 
     payment.status = PaymentTransaction.STATUS_REFUND_PENDING
@@ -225,10 +231,85 @@ def mark_payment_refund_pending(payment: PaymentTransaction) -> PaymentTransacti
     return payment
 
 
+def _parse_doaction_response(body: str) -> dict:
+    """DoAction 回應是 key=value&... 格式（文件沒寫明，實務上跟 QueryTradeInfo 相同）。"""
+    parsed = urllib.parse.parse_qs(body.strip(), keep_blank_values=True)
+    return {key: values[0] if values else "" for key, values in parsed.items()}
+
+
+def _doaction(payment: PaymentTransaction, action: str, amount) -> tuple[bool, str]:
+    merchant_id, hash_key, hash_iv, *_rest = _get_ecpay_credentials()
+    params = {
+        "MerchantID": merchant_id,
+        "MerchantTradeNo": payment.merchant_trade_no,
+        "TradeNo": payment.ecpay_trade_no or "",
+        "Action": action,
+        "TotalAmount": _to_ecpay_amount(amount),
+    }
+    params["CheckMacValue"] = generate_check_mac_value(params, hash_key, hash_iv)
+    resp = requests.post(ECPAY_CREDIT_DOACTION_URL, data=params, timeout=30)
+    resp.raise_for_status()
+    result = _parse_doaction_response(resp.text)
+    ok = str(result.get("RtnCode")) == "1"
+    return ok, result.get("RtnMsg") or resp.text[:200]
+
+
+def refund_payment(payment: PaymentTransaction, amount) -> tuple[str, str]:
+    """
+    退款給消費者。回傳 (結果, 說明)，結果是：
+      "refunded"：綠界退刷成功
+      "manual"  ：沒有開自動退款（或不是正式環境），要客服到綠界廠商後台人工退款
+      "failed"  ：呼叫綠界失敗，同樣改成人工處理，說明裡有綠界的錯誤訊息
+
+    綠界建議依交易狀態選動作：已關帳用 R（退刷，可部分）；還沒關帳的全額退款要先 E（取消關帳）
+    再 N（放棄授權）。我們先試 R，失敗而且是全額退款時再試 E + N。
+    這段只能在正式環境驗證（測試環境沒有 DoAction），上線前務必用小額交易實測。
+    """
+    if not settings.ECPAY_AUTO_REFUND_ENABLED or settings.ECPAY_ENV != "production":
+        return "manual", "尚未開啟綠界自動退款，請到綠界廠商後台退款後回填退款單號"
+    if not payment or not payment.ecpay_trade_no:
+        return "failed", "找不到這筆訂單的綠界交易編號，無法自動退款"
+
+    try:
+        ok, message = _doaction(payment, "R", amount)
+        if not ok and Decimal(str(amount)) >= Decimal(str(payment.amount)):
+            ok_cancel, cancel_message = _doaction(payment, "E", payment.amount)
+            if ok_cancel:
+                ok, message = _doaction(payment, "N", payment.amount)
+            else:
+                message = f"{message}；取消關帳失敗：{cancel_message}"
+    except Exception as error:
+        logger.exception("綠界退刷失敗: MerchantTradeNo=%s", payment.merchant_trade_no)
+        return "failed", f"無法連線綠界退刷：{error}"
+
+    if ok:
+        record_payment_refund(payment, amount)
+        return "refunded", message
+    return "failed", f"綠界退刷失敗：{message}"
+
+
+def record_payment_refund(payment: PaymentTransaction, amount) -> PaymentTransaction:
+    """
+    記一筆已完成的退款：累加 refunded_amount，累計達到付款金額才標成「已退款」，
+    否則是「部分退款」。以前不管退多少都直接標成已退款，單品項退貨後對帳會誤以為整筆都退了。
+    """
+    payment.refunded_amount = (
+        Decimal(str(payment.refunded_amount or 0)) + Decimal(str(amount or 0))
+    ).quantize(Decimal("0.01"))
+    payment.status = (
+        PaymentTransaction.STATUS_REFUNDED
+        if payment.refunded_amount >= Decimal(str(payment.amount))
+        else PaymentTransaction.STATUS_PARTIALLY_REFUNDED
+    )
+    payment.save(update_fields=["status", "refunded_amount", "updated_at"])
+    return payment
+
+
 def _build_item_name(order) -> str:
     """從 Order 底下的 OrderItem/Product 組出 ECPay ItemName，多筆商品以 # 分隔；運費另外列一項，讓消費者在付款頁看得出 TotalAmount 裡含運費"""
     items = order.items.select_related("product").all().order_by("order_item_id")
-    names = [item.product.product_name for item in items]
+    from api.product_options import item_display_name
+    names = [item_display_name(item) for item in items]
     if not names:
         raise ValueError(f"Order {order.order_id} 底下沒有任何 OrderItem，無法組出 ItemName")
     if order.shipping_fee:
@@ -325,6 +406,14 @@ def _notify_vendors_new_order(order_id):
         logger.exception("通知廠商新訂單失敗：order_id=%s", order_id)
 
 
+def _issue_sales_invoice_safely(order_id):
+    try:
+        from api.invoicing import issue_order_sales_invoice
+        issue_order_sales_invoice(order_id)
+    except Exception:
+        logger.exception("開立銷售發票時發生錯誤（order=%s）", order_id)
+
+
 def _apply_payment_result(payment: PaymentTransaction, *, ecpay_trade_no, raw_response, is_paid: bool) -> PaymentTransaction:
     """
     共用邏輯：把一筆「已經確認過的」付款結果寫回 PaymentTransaction，並同步 Order.payment_status。
@@ -333,6 +422,15 @@ def _apply_payment_result(payment: PaymentTransaction, *, ecpay_trade_no, raw_re
     取得方式不同，所以共用同一個寫入函式，避免兩處邏輯之後改一邊漏改另一邊。
     呼叫端負責上鎖（select_for_update）跟包 transaction，這裡只單純寫入。
     """
+    if payment.status in (
+        PaymentTransaction.STATUS_REFUND_PENDING,
+        PaymentTransaction.STATUS_PARTIALLY_REFUNDED,
+        PaymentTransaction.STATUS_REFUNDED,
+    ):
+        # 已經進入退款流程：綠界重送的付款通知（或對帳）不能把狀態蓋回「付款成功」
+        logger.info("交易已在退款流程，略過付款結果: MerchantTradeNo=%s status=%s",
+                    payment.merchant_trade_no, payment.status)
+        return payment
     payment.ecpay_trade_no = ecpay_trade_no or payment.ecpay_trade_no
     payment.raw_response = raw_response
     payment.status = PaymentTransaction.STATUS_PAID if is_paid else PaymentTransaction.STATUS_FAILED
@@ -345,10 +443,13 @@ def _apply_payment_result(payment: PaymentTransaction, *, ecpay_trade_no, raw_re
         newly_paid_count = (
             Order.objects.filter(order_id=payment.order_id)
             .exclude(payment_status="paid")
-            .update(payment_status="paid")
+            .update(payment_status="paid", updated_at=timezone.now())
         )
         if newly_paid_count:
             _notify_vendors_new_order(payment.order_id)
+            # 平台是賣方：付款成功後開銷售發票。等資料寫入後才呼叫綠界，失敗不影響付款本身
+            order_id = payment.order_id
+            transaction.on_commit(lambda: _issue_sales_invoice_safely(order_id))
 
     return payment
 
@@ -466,3 +567,38 @@ def reconcile_payment_from_query(payment: PaymentTransaction) -> PaymentTransact
         payment.merchant_trade_no, trade_status, payment.status,
     )
     return payment
+
+# ── 沒有排程時的對帳 ──
+# 綠界付款通知（ReturnURL）沒送到時，交易會一直卡在 pending。平台目前不設排程跑
+# reconcile_pending_payments，改成消費者看付款結果頁、訂單列表時順便向綠界查詢自己的交易。
+# 同一筆交易在 min_interval_seconds 秒內只查一次（付款結果頁每 2 秒輪詢一次，不能每次都打綠界）。
+PENDING_RECONCILE_LOOKBACK = timedelta(days=3)
+
+
+def reconcile_if_due(payment: PaymentTransaction, min_interval_seconds=10) -> PaymentTransaction:
+    """pending 的交易查一次綠界並更新；查詢失敗只記 log，回傳最新的交易。"""
+    from django.core.cache import cache
+
+    if payment.status != PaymentTransaction.STATUS_PENDING:
+        return payment
+    if not cache.add(f"payment_reconcile:{payment.pk}", 1, min_interval_seconds):
+        return payment
+    try:
+        return reconcile_payment_from_query(payment)
+    except Exception:
+        logger.exception("付款對帳查詢失敗: MerchantTradeNo=%s", payment.merchant_trade_no)
+        return payment
+
+
+def reconcile_user_pending_payments(user_id, limit=3, min_interval_seconds=10 * 60):
+    """消費者打開訂單列表時，查一下他最近幾天卡在 pending 的交易（最多 limit 筆）。"""
+    if not user_id:
+        return
+    since = timezone.now() - PENDING_RECONCILE_LOOKBACK
+    pending = (
+        PaymentTransaction.objects
+        .filter(order__user_id=user_id, status=PaymentTransaction.STATUS_PENDING, created_at__gte=since)
+        .order_by("-created_at")[:limit]
+    )
+    for payment in pending:
+        reconcile_if_due(payment, min_interval_seconds=min_interval_seconds)

@@ -3,17 +3,18 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import VendorHeader from './VendorHeader';
 import { ToastProvider } from './components/ui/Toast';
 import { ConfirmProvider } from './components/ui/ConfirmDialog';
+import { clearVendorSession } from '../vendorSession';
 
 const titles = {
   '/vendor': { en: 'Overview', title: '總覽', sub: '歡迎回來，查看您的 KOC 行銷成效' },
-  '/vendor/finance': { en: 'Finance', title: '金流管理', sub: '查看金流明細與申請撥款' },
+  '/vendor/finance': { en: 'Finance', title: '金流管理', sub: '查看每月貨款月結與成本價明細' },
   '/vendor/campaigns': { en: 'Campaigns', title: '合作活動管理', sub: '建立與管理 KOC 行銷活動' },
   '/vendor/products': { en: 'Products', title: '商品管理', sub: '管理上架商品、設定 KOC 優惠及庫存' },
   '/vendor/koc': { en: 'KOC Partners', title: 'KOC 合作管理', sub: '追蹤 KOC 推廣成效與優惠碼使用情況' },
   '/vendor/orders': { en: 'Orders', title: '訂單管理', sub: '透過優惠碼追蹤每筆 KOC 帶入訂單' },
   '/vendor/analytics': { en: 'Analytics', title: '成效分析', sub: '查看活動、訂單、商品與優惠碼帶來的實際成效' },
-  '/vendor/review': { en: 'Review', title: '審核管理', sub: '審核 KOC 的合作申請；核准後 KOC 直接發文並上傳作品連結' },
-  '/vendor/chat': { en: 'Chat', title: '聊天室', sub: '與 KOC 即時溝通' },
+  '/vendor/review': { en: 'Review', title: '申請確認', sub: '確認 KOC 的合作申請；確認合作後 KOC 直接發文並上傳作品連結' },
+  '/vendor/chat': { en: 'Chat', title: '聊天室', sub: '與顧客即時溝通' },
   '/vendor/settings': { en: 'Settings', title: '設定', sub: '管理帳號資訊與通知偏好' },
   '/vendor/support': { en: 'Support', title: '客服諮詢', sub: '有任何問題都可以在這裡詢問客服' },
 };
@@ -43,7 +44,7 @@ export default function VendorLayout() {
     const resetIdleTimer = () => {
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
-        localStorage.removeItem('vendor_id');
+        clearVendorSession();
         navigate('/vendor-login');
       }, IDLE_LIMIT_MS);
     };

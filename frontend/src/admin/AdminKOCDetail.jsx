@@ -1,14 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import {
-  ArrowLeft, Instagram,
+  ArrowLeft,
   ClipboardList, CreditCard, AlertTriangle, Edit
 } from 'lucide-react';
 import { getKOCList, getKOCDetail } from '../api/platform';
 import MissionActionModal from './MissionActionModal';
+import KocSocialLinks from './KocSocialLinks';
 import { formatApiError } from '../errorMessage';
 
-const STAGE_LABELS = { 0: '撰寫文案', 1: '文案審核中', 2: '待發佈', 3: '推廣中', 4: '已結案' };
+const STAGE_LABELS = { 0: '撰寫文案', 1: '文案確認中', 2: '待發佈', 3: '推廣中', 4: '已結案' };
 
 
 export default function AdminKocDetail() {
@@ -122,10 +123,7 @@ export default function AdminKocDetail() {
             </h2>
 
             <div className="flex flex-wrap items-center gap-3 sm:gap-4 mt-2 sm:mt-3 text-xs sm:text-sm font-bold text-muted">
-              <div className="flex items-center gap-1 sm:gap-1.5 text-ink">
-                <Instagram size={14} className="text-brand sm:w-4 sm:h-4" />
-                <span className="truncate">{profile?.ig_account ? `@${profile.ig_account}` : '未綁定'}</span>
-              </div>
+              <KocSocialLinks koc={profile} horizontal />
             </div>
 
             <div className="mt-4 sm:mt-5 flex gap-2 sm:gap-3 items-center flex-wrap">

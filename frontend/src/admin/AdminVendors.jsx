@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Filter, ChevronRight, Building2, Mail, Clock, User } from 'lucide-react';
+import { Search, ChevronRight, Building2, Mail, Clock, User } from 'lucide-react';
 import { getAdminVendorList } from '../api/platform';
 
 export default function AdminVendors() {
@@ -59,7 +59,7 @@ export default function AdminVendors() {
   const renderStatusBadge = (status) => {
     const styleMap = {
       approved: { bg: 'bg-brand-soft', text: 'text-brand', border: 'border-brand/20', dot: 'bg-brand', label: '已通過' },
-      pending: { bg: 'bg-cream', text: 'text-gold', border: 'border-gold/30', dot: 'bg-gold', label: '待審核' },
+      pending: { bg: 'bg-cream', text: 'text-gold', border: 'border-gold/30', dot: 'bg-gold', label: '待確認' },
       rejected: { bg: 'bg-mist', text: 'text-muted', border: 'border-edge', dot: 'bg-muted', label: '已拒絕' },
     };
     const currentStyle = styleMap[status] || { bg: 'bg-mist', text: 'text-muted', border: 'border-edge', dot: 'bg-muted', label: '未知狀態' };
@@ -99,9 +99,6 @@ export default function AdminVendors() {
               className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-xl text-xs md:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all shadow-sm"
             />
           </div>
-          <button className="flex items-center justify-center w-10 h-10 shrink-0 bg-white border border-edge rounded-xl text-ink hover:bg-mist hover:border-brand transition-all shadow-sm">
-            <Filter size={16} />
-          </button>
         </div>
       </div>
 

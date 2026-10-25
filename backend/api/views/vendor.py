@@ -1,16 +1,24 @@
-import random, string
+import functools
+import logging
+import random, string, re, uuid
+import secrets
 from django.contrib.auth.hashers import make_password, check_password
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework import status
+from rest_framework import status, serializers
 from django.utils import timezone
 from datetime import datetime, time, timedelta
 from django.db import transaction
+
+from api.product_options import item_display_name, item_vendor_sku
 from django.db.models import Sum, Count, Min
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from api.error_messages import internal_error_message, serializer_error_message
 from api.r2_storage import upload_image_to_r2
+from api.product_description_files import DescriptionFileError, DescriptionFilesField, upload_description_file
+
+logger = logging.getLogger(__name__)
 
 from api.views.constants import (
     sync_expired_promoting_missions,
@@ -29,16 +37,26 @@ from api.models import (
     Vendor, Product, Campaigns, CampaignProduct, Application, KOCMissionNew,
     Submissions, Order, OrderItem, CouponNew, Earnings, ChatRoom, Message,
     Address, User, ShipmentInfo, VendorEmailVerificationCode, VendorPasswordResetCode, VendorLoginHistory, ReturnRequest,
-    VendorReceivable, VendorReceivablePayout, VendorPayoutBatch, KocLinkClickDaily,
-    ProductBundleItem, KOC,
+    VendorReceivable, VendorReceivablePayout, VendorPayoutBatch, VendorPayoutAdjustment, KocLinkClickDaily,
+    ProductBundleItem, KOC, CouponDisableRequest,
 )
 from api.emails import (
     send_vendor_email_verification_email, send_invoice_notification_email,
     send_vendor_password_reset_email,
 )
 from api.notifications import create_notification
+from api.erp_api import item_cost_amount, item_unit_cost
 from payments.services import get_order_payment_status, is_payment_effectively_failed, pick_relevant_payment, mark_payment_refund_pending
-from .platform import reverse_earning_and_vendor_income_for_return
+from .platform import (
+    reverse_earning_and_vendor_income_for_return,
+    latest_coupon_disable_requests,
+    serialize_coupon_disable_request,
+    COUPON_DISABLE_REASON_MIN,
+    COUPON_DISABLE_REASON_MAX,
+    _refunded_quantity,
+    payout_batch_deductions,
+    serialize_adjustment,
+)
 
 from api.vendor_serializers import (
     VendorRegisterSerializer,
@@ -59,6 +77,11 @@ from api.views.shipping import (
 )
 
 
+from api.views.vendor_reports import parse_optional_date_range, build_product_performance
+
+# 出貨回填的物流單號：各家物流單號只會有英數字與「-」
+TRACKING_NUMBER_PATTERN = re.compile(r"[A-Za-z0-9-]{4,50}")
+
 VENDOR_VERIFICATION_CODE_TTL_MINUTES = 10
 VENDOR_PASSWORD_RESET_CODE_TTL_MINUTES = 10
 VENDOR_PASSWORD_MIN_LENGTH = 8
@@ -68,7 +91,8 @@ VENDOR_LOGIN_HISTORY_SHOWN = 5
 
 
 def _generate_vendor_verification_code():
-    return f"{random.randint(0, 999999):06d}"
+    # 驗證碼要用 secrets：random 是可預測的亂數，不能拿來產生驗證用的密碼
+    return f"{secrets.randbelow(1_000_000):06d}"
 
 
 @api_view(["POST"])
@@ -129,6 +153,7 @@ def vendor_register(request):
             # 「已被註冊但帳號永遠拿不到驗證碼」的死狀態
             send_vendor_email_verification_email(vendor, code)
     except Exception as email_error:
+        logger.warning(f"廠商註冊寄送驗證信失敗（email={email}）: {email_error}")
         return Response({
             "success": False,
             "err": "驗證信寄送失敗，請稍後再試"
@@ -233,6 +258,7 @@ def vendor_resend_verification_code(request):
     try:
         send_vendor_email_verification_email(vendor, code)
     except Exception as email_error:
+        logger.warning(f"重新寄送廠商驗證信失敗（vendor_id={vendor.vendor_id}）: {email_error}")
         return Response({
             "success": False,
             "err": "驗證信寄送失敗，請稍後再試"
@@ -310,10 +336,14 @@ def vendor_login(request):
     except Exception:
         pass
 
+    from api.auth_tokens import issue_vendor_token
+
     return Response({
         "success": True,
         "err": "",
-        "vendor_id": vendor.vendor_id
+        "vendor_id": vendor.vendor_id,
+        # 之後每個廠商 API 都要帶 Authorization: Bearer <token>（見 api/auth_tokens.py）
+        "token": issue_vendor_token(vendor),
     }, status=status.HTTP_200_OK)
 
 
@@ -392,10 +422,14 @@ def vendor_change_password(request):
     vendor.password_updated_at = timezone.now()
     vendor.save(update_fields=["password", "password_updated_at"])
 
+    from api.auth_tokens import issue_vendor_token
+
     return Response({
         "success": True,
         "err": "",
         "password_updated_at": vendor.password_updated_at,
+        # 改密碼後舊的 token 全部失效（其他裝置會被登出），這台換成新 token 繼續使用
+        "token": issue_vendor_token(vendor),
     }, status=status.HTTP_200_OK)
 
 def _find_vendor_by_email(email):
@@ -439,7 +473,8 @@ def vendor_forgot_password(request):
 
     try:
         send_vendor_password_reset_email(vendor, code)
-    except Exception:
+    except Exception as email_error:
+        logger.warning(f"寄送廠商忘記密碼驗證碼失敗（vendor_id={vendor.vendor_id}）: {email_error}")
         return Response({
             "success": False,
             "err": "驗證碼寄送失敗，請稍後再試"
@@ -545,6 +580,11 @@ def vendor_profile_get(request):
             "sender_city": vendor.sender_city,
             "sender_district": vendor.sender_district,
             "sender_address": vendor.sender_address,
+            "return_store_id": vendor.return_store_id,
+            "return_store_name": vendor.return_store_name,
+            "return_store_address": vendor.return_store_address,
+            "return_receiver_name": vendor.return_receiver_name,
+            "return_receiver_phone": vendor.return_receiver_phone,
             "bank_code": vendor.bank_code,
             "bank_account": vendor.bank_account,
             "bank_account_name": vendor.bank_account_name,
@@ -602,6 +642,8 @@ def _vendor_product_create_impl(request):
     新增商品
     URL: /vendor/product/create
     """
+    from api.product_options import ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options
+
     data = request.data.copy()
 
     if not data.get("status"):
@@ -623,7 +665,21 @@ def _vendor_product_create_impl(request):
             "err": "Vendor not found"
         }, status=status.HTTP_404_NOT_FOUND)
 
-    product = serializer.save()
+    # 多張照片與選項（見 api/product_options.py）：先全部驗證，有錯就不建立商品
+    try:
+        image_urls = parse_image_urls(request.data)
+        parsed_options = parse_options(request.data)
+    except ProductOptionError as error:
+        return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+    if image_urls is None and data.get("image_url"):
+        image_urls = [data.get("image_url")]
+
+    with transaction.atomic():
+        product = serializer.save()
+        if image_urls is not None:
+            apply_images(product, image_urls)
+        if parsed_options is not None:
+            apply_options(product, *parsed_options)
 
     return Response({
         "success": True,
@@ -674,6 +730,8 @@ def _vendor_product_update_impl(request):
             "err": "組合商品請到「組合商品」頁面修改"
         }, status=status.HTTP_400_BAD_REQUEST)
 
+    from api.product_options import ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options
+
     serializer = VendorProductUpdateSerializer(
         product,
         data=request.data,
@@ -686,7 +744,21 @@ def _vendor_product_update_impl(request):
             "err": serializer_error_message(serializer.errors)
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    serializer.save()
+    try:
+        image_urls = parse_image_urls(request.data)
+        parsed_options = parse_options(request.data)
+    except ProductOptionError as error:
+        return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        with transaction.atomic():
+            serializer.save()
+            if image_urls is not None:
+                apply_images(product, image_urls)
+            if parsed_options is not None:
+                apply_options(product, *parsed_options)
+    except ProductOptionError as error:
+        return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
     # 單品庫存變了，用到它的組合可售組數也要跟著更新
     resync_bundle_stock(component_ids=[product.product_id])
@@ -897,9 +969,11 @@ def _vendor_product_getlist_impl(request):
 
     bound_campaign_map = _bound_campaigns_by_product(vendor_id)
 
+    from api.product_options import product_image_urls, serialize_options
+
     product_list = []
 
-    for product in products:
+    for product in products.prefetch_related('options'):
         sold_info = sold_map.get(
             product.product_id,
             {"quantity_sold": 0, "total_sales": 0}
@@ -909,6 +983,7 @@ def _vendor_product_getlist_impl(request):
             "product_id": product.product_id,
             "product_name": product.product_name,
             "description": product.description,
+            "description_files": product.description_files or [],
             "image_url": product.image_url,
             "price": product.price,
             "discounted_price": product.discounted_price,
@@ -918,8 +993,15 @@ def _vendor_product_getlist_impl(request):
             "is_promoting": product.product_id in promoting_product_ids,
             "bound_campaigns": bound_campaign_map.get(product.product_id, []),
             "is_bundle": product.is_bundle,
+            # 跟平台談好的收貨成本價（唯讀，由平台設定）；null 代表平台還沒設定
+            "cost_price": float(product.cost_price) if product.cost_price is not None else None,
+            "vendor_sku": product.vendor_sku,
             "category": product.category,
             "status": product.status,
+            "image_urls": product_image_urls(product),
+            # 商品選項（例如顏色），每個選項各自的庫存；沒有選項是 null／[]
+            "option_label": product.option_label,
+            "options": serialize_options(product, include_sku=True),
         })
 
     return Response({
@@ -1057,17 +1139,27 @@ def _activate_product_if_needed(product):
 
 
 def _apply_product_description(product, data):
-    """活動精靈裡改了既有商品 / 組合的商品簡介時，寫回 Product.description（商城商品頁同一份）"""
+    """
+    活動精靈裡的商品簡介寫回活動綁定的商品（商城商品頁同一份）：
+    product_description 是文字（選既有商品／組合時才帶；新商品的文字在 product.description），
+    product_description_files 是附件（新舊商品都帶在最外層）。沒帶的欄位不更動。
+    """
+    update_fields = []
+
     description = data.get("product_description")
+    if description is not None:
+        description = description.strip()
+        if description != (product.description or ""):
+            product.description = description
+            update_fields.append("description")
 
-    if description is None:
-        return
+    files = data.get("product_description_files")
+    if files is not None and files != (product.description_files or []):
+        product.description_files = files
+        update_fields.append("description_files")
 
-    description = description.strip()
-
-    if description != (product.description or ""):
-        product.description = description
-        product.save(update_fields=["description"])
+    if update_fields:
+        product.save(update_fields=update_fields)
 
 
 def _bundle_contents_map(product_ids):
@@ -1095,6 +1187,7 @@ def _order_item_bundle_contents(order_item, bundle_map):
     return [
         {
             "product_id": component.product_id,
+            "vendor_sku": component.vendor_sku,
             "product_name": component.product_name,
             "quantity_per_bundle": per_bundle,
             "quantity": per_bundle * order_item.quantity,
@@ -1121,6 +1214,11 @@ def _validate_bundle_components(vendor_id, items):
 
     if len(components) != len(product_ids):
         return "組合只能選擇自己商品庫中的一般商品（不能放入其他組合）", components
+
+    # 有選項的商品各選項分開記庫存，組合不知道要扣哪個選項
+    with_options = [p.product_name for p in components.values() if p.option_label]
+    if with_options:
+        return f"有選項的商品不能放進組合：{'、'.join(with_options)}", components
 
     return None, components
 
@@ -1158,6 +1256,7 @@ def _serialize_bundle(bundle, bundle_items, bound_campaign_map, sold_info, has_o
         "product_id": bundle.product_id,
         "product_name": bundle.product_name,
         "description": bundle.description,
+        "description_files": bundle.description_files or [],
         "price": bundle.price,
         "discounted_price": bundle.discounted_price,
         "image_url": bundle.image_url,
@@ -1478,6 +1577,46 @@ def vendor_bundle_delete(request):
 
 
 # ──────────────────────────────────────────────
+# 廠商端不顯示 KOC 分潤
+#
+# KOC 分潤全部由平台負擔，屬於平台的成本與收益資訊，不讓廠商知道。
+# 商品／活動／接案申請的 _impl 跟平台端（platform.py 的 admin_* wrapper）共用，
+# 平台端需要分潤資料，所以不改 _impl，而是在「廠商端」的 API 出口把分潤欄位拿掉。
+# ──────────────────────────────────────────────
+VENDOR_HIDDEN_FINANCE_KEYS = {
+    "commission",
+    "commission_label",
+    "commission_locked",
+    "koc_commission_rate",
+    "platform_commission",
+    "total_commission",
+}
+
+
+def _strip_finance_keys(value):
+    if isinstance(value, dict):
+        return {
+            key: _strip_finance_keys(item)
+            for key, item in value.items()
+            if key not in VENDOR_HIDDEN_FINANCE_KEYS
+        }
+    if isinstance(value, list):
+        return [_strip_finance_keys(item) for item in value]
+    return value
+
+
+def hide_platform_finance(view):
+    """放在廠商端 API 的 @api_view 底下：回傳前拿掉 KOC 分潤相關欄位。"""
+    @functools.wraps(view)
+    def wrapped(request, *args, **kwargs):
+        response = view(request, *args, **kwargs)
+        if isinstance(getattr(response, "data", None), (dict, list)):
+            response.data = _strip_finance_keys(response.data)
+        return response
+    return wrapped
+
+
+# ──────────────────────────────────────────────
 # Vendor 任務 / Campaign 管理
 # ──────────────────────────────────────────────
 
@@ -1487,6 +1626,213 @@ def _commission_base_rate(commission_tiers):
     return Decimal(str(commission_tiers[0][1]))
 
 
+# ──────────────────────────────────────────────
+# 活動草稿
+# ──────────────────────────────────────────────
+#
+# 草稿是「還沒填完」的活動，所以不能套用發佈時的完整驗證：
+# 預算、折扣、截止日、商品都允許先空著，發佈時才全部檢查。
+# 草稿也不佔用商品（見 CAMPAIGN_NON_OCCUPYING_STATUSES），所以不做檔期衝突檢查。
+#
+# 資料表欄位不能是空值的部分，存草稿時補預設值：
+# - start_date 沒填 → 今天；end_date 沒填 → 同 start_date
+# - budget / discount_value 沒填 → 0（前端讀回草稿時把 0 當成沒填）
+# - 分潤一律用平台設定（platform_commission_setting），廠商不能自訂
+# - 沒選商品，或新商品資料沒填完整 → 先不綁商品（不會建立半套商品出現在商城）
+
+
+class VendorCampaignDraftSerializer(serializers.Serializer):
+    vendor_id = serializers.CharField()
+    campaign_id = serializers.UUIDField(required=False, allow_null=True)
+    name = serializers.CharField(max_length=255)
+    description = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    promo_copy = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=5000)
+    promo_copy_from_description = serializers.BooleanField(required=False, default=False)
+    promo_copy_files = DescriptionFilesField()
+    product_description = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=5000)
+    product_description_files = DescriptionFilesField()
+    budget = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, allow_null=True)
+    reward_type = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    discount_type = serializers.ChoiceField(choices=["percentage", "fixed"], required=False, allow_null=True)
+    discount_value = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, allow_null=True)
+    promo_days = serializers.IntegerField(min_value=1, max_value=30, required=False, allow_null=True)
+    start_date = serializers.DateField(required=False, allow_null=True)
+    end_date = serializers.DateField(required=False, allow_null=True)
+    product_id = serializers.IntegerField(required=False, allow_null=True)
+    product = serializers.DictField(required=False, allow_null=True)
+    commission_mode = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    commission_tiers = serializers.JSONField(required=False, allow_null=True)
+    koc_commission_rate = serializers.JSONField(required=False, allow_null=True)
+
+    def validate(self, data):
+        start_date, end_date = data.get("start_date"), data.get("end_date")
+        if start_date and end_date and end_date < start_date:
+            raise serializers.ValidationError({"end_date": "申請截止日期不能早於任務開始日期"})
+        if data.get("discount_type") == "percentage" and (data.get("discount_value") or 0) > 100:
+            raise serializers.ValidationError({"discount_value": "百分比折扣不能超過 100%"})
+        return data
+
+
+def _draft_new_product(product_data):
+    """新商品資料要「名稱、售價、庫存」都有填才建立，否則回傳 None（草稿先不綁商品）。"""
+    if not product_data:
+        return None
+
+    name = str(product_data.get("product_name") or "").strip()
+    try:
+        price = int(product_data.get("price"))
+        stock = int(product_data.get("stock"))
+    except (TypeError, ValueError):
+        return None
+
+    if not name or price < 0 or stock < 0:
+        return None
+
+    discounted_price = product_data.get("discounted_price")
+    try:
+        discounted_price = int(discounted_price) if discounted_price not in (None, "") else None
+    except (TypeError, ValueError):
+        discounted_price = None
+
+    return {
+        "product_name": name,
+        "description": product_data.get("description") or "",
+        "price": price,
+        "discounted_price": discounted_price,
+        "stock": stock,
+        "category": product_data.get("category") or "",
+        "image_url": product_data.get("image_url") or "",
+    }
+
+
+def _is_valid_uuid(value):
+    try:
+        uuid.UUID(str(value))
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def _save_campaign_draft(request, campaign=None):
+    serializer = VendorCampaignDraftSerializer(data=request.data)
+
+    if not serializer.is_valid():
+        return Response({
+            "success": False,
+            "err": serializer_error_message(serializer.errors)
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    data = serializer.validated_data
+    vendor_id = data["vendor_id"]
+
+    vendor = Vendor.objects.filter(vendor_id=vendor_id).first()
+    if not vendor:
+        return Response({
+            "success": False,
+            "err": "Vendor not found"
+        }, status=status.HTTP_404_NOT_FOUND)
+
+    # KOC 分潤由平台統一決定（跟正式建立活動一樣），草稿也不吃請求裡的分潤設定
+    commission_mode, commission_tiers = platform_commission_setting()
+
+    start_date = data.get("start_date") or timezone.localdate()
+    end_date = data.get("end_date") or start_date
+    start_datetime = timezone.make_aware(datetime.combine(start_date, time.min))
+    end_datetime = timezone.make_aware(datetime.combine(end_date, time.max))
+
+    existing_product = None
+    new_product_data = None
+    product_id = data.get("product_id")
+
+    if product_id:
+        existing_product = Product.objects.filter(product_id=product_id, vendor_id=vendor_id).first()
+        if existing_product is None:
+            return Response({
+                "success": False,
+                "err": "找不到這個商品，請重新選擇"
+            }, status=status.HTTP_404_NOT_FOUND)
+    else:
+        new_product_data = _draft_new_product(data.get("product"))
+
+    # 有送商品資料，但沒填完整，所以這次沒綁商品；前端據此提示廠商
+    product_skipped = bool(data.get("product")) and new_product_data is None and existing_product is None
+
+    discount_type = data.get("discount_type") or "percentage"
+    discount_value = data.get("discount_value") or Decimal("0")
+
+    try:
+        with transaction.atomic():
+            if existing_product is not None:
+                product = existing_product
+                _apply_product_description(product, data)
+            elif new_product_data is not None:
+                product = Product.objects.create(
+                    vendor_id=vendor.vendor_id,
+                    status="active",
+                    **new_product_data
+                )
+                _apply_product_description(product, data)
+            else:
+                product = None
+
+            if campaign is None:
+                campaign = Campaigns(vendor=vendor)
+
+            campaign.name = data["name"].strip()
+            campaign.description = data.get("description") or ""
+            campaign.promo_copy = (data.get("promo_copy") or "").strip()
+            campaign.promo_copy_from_description = bool(data.get("promo_copy_from_description"))
+            if data.get("promo_copy_files") is not None:
+                campaign.promo_copy_files = data["promo_copy_files"]
+            campaign.budget = data.get("budget") or Decimal("0")
+            campaign.reward_type = data.get("reward_type") or "commission"
+            campaign.promo_days = data.get("promo_days") or 7
+            campaign.start_date = start_datetime
+            campaign.end_date = end_datetime
+            campaign.status = "draft"
+            campaign.commission_mode = commission_mode
+            campaign.commission_tiers = commission_tiers
+            campaign.save()
+
+            campaign_product = CampaignProduct.objects.filter(campaign=campaign).first()
+
+            if product is None:
+                # 表單上目前沒有（完整的）商品，草稿跟著解除綁定
+                CampaignProduct.objects.filter(campaign=campaign).delete()
+            elif campaign_product:
+                campaign_product.product = product
+                campaign_product.discount_type = discount_type
+                campaign_product.discount_value = discount_value
+                campaign_product.koc_commission_rate = _commission_base_rate(commission_tiers)
+                campaign_product.save(update_fields=[
+                    "product", "discount_type", "discount_value", "koc_commission_rate",
+                ])
+            else:
+                CampaignProduct.objects.create(
+                    campaign=campaign,
+                    product=product,
+                    discount_type=discount_type,
+                    discount_value=discount_value,
+                    koc_commission_rate=_commission_base_rate(commission_tiers),
+                )
+
+    except Exception:
+        return Response({
+            "success": False,
+            "err": internal_error_message("草稿儲存失敗")
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    return Response({
+        "success": True,
+        "err": "",
+        "campaign_id": str(campaign.campaign_id),
+        "product_id": product.product_id if product else None,
+        "product_created": new_product_data is not None,
+        "product_skipped": product_skipped,
+        "status": campaign.status,
+    }, status=status.HTTP_200_OK)
+
+
 def _vendor_campaign_create_impl(request):
     """
     建立任務。
@@ -1494,7 +1840,12 @@ def _vendor_campaign_create_impl(request):
     商品來源二選一：
     1. 傳 product_id：綁定廠商既有商品
     2. 傳 product：建立新商品並綁定
+
+    status=draft 走 _save_campaign_draft（欄位可以先空著）。
     """
+    if request.data.get("status") == "draft":
+        return _save_campaign_draft(request)
+
     serializer = VendorCampaignCreateSerializer(
         data=request.data
     )
@@ -1634,6 +1985,7 @@ def _vendor_campaign_create_impl(request):
                     ),
                     status="active"
                 )
+                _apply_product_description(product, data)
 
             campaign = Campaigns.objects.create(
                 vendor=vendor,
@@ -1642,6 +1994,8 @@ def _vendor_campaign_create_impl(request):
                 name=data["name"],
                 description=data.get("description", ""),
                 promo_copy=(data.get("promo_copy") or "").strip(),
+                promo_copy_from_description=bool(data.get("promo_copy_from_description")),
+                promo_copy_files=data.get("promo_copy_files") or [],
                 budget=data["budget"],
                 reward_type=data.get(
                     "reward_type",
@@ -1681,6 +2035,7 @@ def _vendor_campaign_create_impl(request):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@hide_platform_finance
 def vendor_campaign_create(request):
     return _vendor_campaign_create_impl(request)
 
@@ -1692,7 +2047,29 @@ def _vendor_campaign_update_impl(request):
     商品來源二選一：
     1. product_id：綁定既有商品
     2. product：建立新商品並重新綁定
+
+    status=draft 走 _save_campaign_draft（欄位可以先空著）；已發佈的活動不能改回草稿。
     """
+    if request.data.get("status") == "draft":
+        draft = Campaigns.objects.filter(
+            campaign_id=request.data.get("campaign_id"),
+            vendor_id=request.data.get("vendor_id"),
+        ).first() if _is_valid_uuid(request.data.get("campaign_id")) else None
+
+        if draft is None:
+            return Response({
+                "success": False,
+                "err": "Campaign not found"
+            }, status=status.HTTP_404_NOT_FOUND)
+
+        if draft.status != "draft":
+            return Response({
+                "success": False,
+                "err": "已發佈的活動不能改回草稿"
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        return _save_campaign_draft(request, campaign=draft)
+
     serializer = VendorCampaignUpdateSerializer(
         data=request.data
     )
@@ -1872,6 +2249,7 @@ def _vendor_campaign_update_impl(request):
                     ),
                     status="active"
                 )
+                _apply_product_description(product, data)
 
             campaign.name = data["name"]
             campaign.description = data.get(
@@ -1879,6 +2257,9 @@ def _vendor_campaign_update_impl(request):
                 ""
             )
             campaign.promo_copy = (data.get("promo_copy") or "").strip()
+            campaign.promo_copy_from_description = bool(data.get("promo_copy_from_description"))
+            if data.get("promo_copy_files") is not None:
+                campaign.promo_copy_files = data["promo_copy_files"]
             campaign.budget = data["budget"]
             campaign.reward_type = data.get(
                 "reward_type",
@@ -1944,6 +2325,7 @@ def _vendor_campaign_update_impl(request):
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@hide_platform_finance
 def vendor_campaign_update(request):
     return _vendor_campaign_update_impl(request)
 
@@ -2083,6 +2465,7 @@ def _vendor_campaign_getlist_impl(request):
                 "product_id": product.product_id,
                 "product_name": product.product_name,
                 "description": product.description,
+                "description_files": product.description_files or [],
                 "price": product.price,
                 "discounted_price": product.discounted_price,
                 "stock": product.stock,
@@ -2104,6 +2487,8 @@ def _vendor_campaign_getlist_impl(request):
             "name": campaign.name,
             "description": campaign.description,
             "promo_copy": campaign.promo_copy,
+            "promo_copy_from_description": campaign.promo_copy_from_description,
+            "promo_copy_files": campaign.promo_copy_files or [],
             "budget": str(campaign.budget),
             "reward_type": campaign.reward_type,
             "promo_days": campaign.promo_days,
@@ -2125,6 +2510,7 @@ def _vendor_campaign_getlist_impl(request):
             "commission_locked": campaign.campaign_id in commission_locked_campaign_ids,
             "products": products,
             "recruit_limit": campaign.recruit_limit,
+            "review_mode": campaign.review_mode,
             "approved_count": approved_count_by_campaign.get(
                 campaign.campaign_id, 0
             ),
@@ -2141,6 +2527,7 @@ def _vendor_campaign_getlist_impl(request):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@hide_platform_finance
 def vendor_campaign_getlist(request):
     return _vendor_campaign_getlist_impl(request)
 
@@ -2160,6 +2547,9 @@ def _vendor_application_getlist_impl(request):
             "success": False,
             "err": "vendor_id is required"
         }, status=status.HTTP_400_BAD_REQUEST)
+
+    # 超過 72 小時沒審的申請先自動通過，列表上看到的才是最新狀態
+    auto_approve_overdue_applications(vendor_id=vendor_id)
 
     campaigns = Campaigns.objects.filter(vendor_id=vendor_id)
 
@@ -2208,40 +2598,22 @@ def _vendor_application_getlist_impl(request):
             campaign_product.campaign_id, campaign_product
         )
 
-    # 平均一次接案賣出多少：只算這個 KOC 已完成的任務
-    # （stage 為 promoting 或 completed），用任務綁定的優惠碼
-    # 查出對應訂單，加總訂單金額後除以已完成任務數。
+    # 平均一次接案帶來幾筆有效訂單：只算這個 KOC 有進入推廣的任務（stage 為 promoting 或 completed），
+    # 跟接案紀錄（_vendor_koc_history_impl）同一個算法；不用金額，避免透露別家廠商的銷售額
+    from api.koc_performance import koc_mission_results
+
     koc_ids = {a.koc_id for a in applications if a.koc_id}
-    completed_count_by_koc = {}
-    koc_by_completed_mission = {}
-    for kocmission_id, koc_id in (
+    promoted_missions = list(
         KOCMissionNew.objects
         .filter(koc_id__in=koc_ids, stage__in=["promoting", "completed"])
-        .values_list("kocmission_id", "koc_id")
-    ):
-        koc_by_completed_mission[kocmission_id] = koc_id
-        completed_count_by_koc[koc_id] = completed_count_by_koc.get(koc_id, 0) + 1
-
-    promo_codes_by_koc = {}
-    for kocmission_id, promotion_code in (
-        CouponNew.objects
-        .filter(kocmission_id__in=list(koc_by_completed_mission))
-        .values_list("kocmission_id", "promotion_code")
-    ):
-        promo_codes_by_koc.setdefault(
-            koc_by_completed_mission[kocmission_id], set()
-        ).add(promotion_code)
-
-    all_promo_codes = set().union(*promo_codes_by_koc.values()) if promo_codes_by_koc else set()
-    sales_by_promo_code = {
-        row["promotion_code"]: row["total"] or 0
-        for row in (
-            Order.objects
-            .filter(promotion_code__in=all_promo_codes)
-            .values("promotion_code")
-            .annotate(total=Sum("total_amount"))
-        )
-    } if all_promo_codes else {}
+        .select_related("application__campaign")
+    )
+    promoted_results = koc_mission_results(promoted_missions)
+    promoted_stats_by_koc = {}
+    for promoted in promoted_missions:
+        stats = promoted_stats_by_koc.setdefault(promoted.koc_id, {"missions": 0, "orders": 0})
+        stats["missions"] += 1
+        stats["orders"] += promoted_results[promoted.kocmission_id]["orders"]
 
     application_list = []
 
@@ -2260,25 +2632,23 @@ def _vendor_application_getlist_impl(request):
 
         koc_violation_count = application.koc.total_violation_count if application.koc else 0
 
-        koc_avg_sales_amount = None
-        completed_count = completed_count_by_koc.get(application.koc_id, 0)
-        if completed_count > 0:
-            total_sales = sum(
-                sales_by_promo_code.get(code, 0)
-                for code in promo_codes_by_koc.get(application.koc_id, ())
-            )
-            koc_avg_sales_amount = float(total_sales) / completed_count
+        promoted_stats = promoted_stats_by_koc.get(application.koc_id)
+        koc_avg_orders = (
+            promoted_stats["orders"] / promoted_stats["missions"] if promoted_stats else None
+        )
 
         application_list.append({
             "application_id": application.application_id,
             "koc_id": application.koc_id,
             "koc_name": koc_name,
             "koc_violation_count": koc_violation_count,
-            "koc_avg_sales_amount": koc_avg_sales_amount,
+            "koc_avg_orders": koc_avg_orders,
             "campaign_id": str(
                 application.campaign.campaign_id
             ),
             "campaign_name": application.campaign.name,
+            # 審核方式：vendor 廠商審核、platform 交給平台（廠商不能拒絕）
+            "review_mode": application.campaign.review_mode,
             "product_id": (
                 campaign_product.product.product_id
                 if campaign_product
@@ -2291,6 +2661,12 @@ def _vendor_application_getlist_impl(request):
             ),
             "status": application.status,
             "detail_status": application.status,
+            # 待審的申請到這個時間還沒處理就會自動通過
+            "auto_approve_at": (
+                (application.created_at + timedelta(hours=APPLICATION_AUTO_APPROVE_HOURS)).isoformat()
+                if application.status == "pending" and application.created_at else None
+            ),
+            "reject_reason": application.reject_reason or "",
             "created_at": (
                 application.created_at.isoformat()
                 if application.created_at
@@ -2348,6 +2724,7 @@ def _vendor_application_getlist_impl(request):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@hide_platform_finance
 def vendor_application_getlist(request):
     return _vendor_application_getlist_impl(request)
 
@@ -2356,23 +2733,25 @@ KOC_HISTORY_MISSION_LIMIT = 30
 
 
 def _mission_outcome(mission):
-    """把任務的 stage / end_reason 轉成審核頁看的結果：進行中、已完成、KOC 取消、逾期未完成、平台終止。"""
+    """把任務的 stage / end_reason 轉成審核頁看的結果：進行中、已完成、KOC 取消、逾期未完成、平台終止、KOC 退貨終止。"""
     if mission.stage != "completed":
         return "ongoing"
     return {
         "cancelled": "cancelled",
         "expired": "expired",
         "admin_closed": "admin_closed",
+        "koc_returned": "koc_returned",
     }.get(mission.end_reason, "completed")
 
 
 def _vendor_koc_history_impl(request):
     """
-    廠商審核接案申請時查看 KOC 的過往接案紀錄：違規次數、成效（平均一次接案賣出多少）、每次任務的結果。
+    廠商審核接案申請時查看 KOC 的過往接案紀錄：違規次數、成效（平均一次接案帶來幾筆有效訂單）、每次任務的結果。
     URL: /vendor/koc/history?vendor_id=&koc_id=
 
     只有收過這位 KOC 申請的廠商可以查看。別家廠商的活動不顯示活動名稱（只顯示「其他廠商的活動」），
-    成效數字則照實顯示，讓廠商判斷這位 KOC 的帶貨能力。
+    成效只給有效訂單數與售出件數，不給金額：活動日期加上金額就能推出競爭對手的銷售額。
+    自家活動另外顯示貨款（成本價 × 件數），不顯示消費者付的售價。
     不提供 KOC 的社群帳號（IG / FB / Threads）：平台希望廠商依帶貨成效決定，而不是依名氣篩選。
     """
     vendor_id = request.GET.get("vendor_id")
@@ -2404,33 +2783,18 @@ def _vendor_koc_history_impl(request):
         .order_by("-kocmission_id")
     )
 
-    # 每個任務的成效：用任務綁定的優惠碼查出訂單數與銷售額（一次撈完再對照）
-    code_by_mission = {}
-    for kocmission_id, promotion_code in (
-        CouponNew.objects
-        .filter(kocmission_id__in=[m.kocmission_id for m in missions])
-        .order_by("coupon_id")
-        .values_list("kocmission_id", "promotion_code")
-    ):
-        code_by_mission.setdefault(kocmission_id, promotion_code)
+    from api.koc_performance import koc_mission_results
 
-    sales_by_code = {
-        row["promotion_code"]: row
-        for row in (
-            Order.objects
-            .filter(promotion_code__in=set(code_by_mission.values()))
-            .values("promotion_code")
-            .annotate(orders=Count("pk"), total=Sum("total_amount"))
-        )
-    } if code_by_mission else {}
+    # 每個任務的成效：有效訂單數、售出件數；貨款（成本價）只給自家活動看
+    results = koc_mission_results(missions)
 
-    outcome_counts = {"ongoing": 0, "completed": 0, "cancelled": 0, "expired": 0, "admin_closed": 0}
+    outcome_counts = {"ongoing": 0, "completed": 0, "cancelled": 0, "expired": 0, "admin_closed": 0, "koc_returned": 0}
     total_orders = 0
-    total_sales = 0.0
-    # 平均一次接案賣出多少：只算真的有進入推廣的任務（promoting 或 completed），
-    # 跟審核列表上「平均接案銷售額」同一個算法
+    total_units = 0
+    # 平均一次接案帶來幾筆訂單：只算真的有進入推廣的任務（promoting 或 completed），
+    # 跟審核列表上「平均接案訂單」同一個算法
     promoted_count = 0
-    promoted_sales = 0.0
+    promoted_orders = 0
     mission_rows = []
 
     for mission in missions:
@@ -2438,14 +2802,12 @@ def _vendor_koc_history_impl(request):
         outcome = _mission_outcome(mission)
         outcome_counts[outcome] += 1
 
-        sales = sales_by_code.get(code_by_mission.get(mission.kocmission_id)) or {}
-        orders = sales.get("orders") or 0
-        amount = float(sales.get("total") or 0)
-        total_orders += orders
-        total_sales += amount
+        result = results[mission.kocmission_id]
+        total_orders += result["orders"]
+        total_units += result["units"]
         if mission.stage in ("promoting", "completed"):
             promoted_count += 1
-            promoted_sales += amount
+            promoted_orders += result["orders"]
 
         if len(mission_rows) < KOC_HISTORY_MISSION_LIMIT:
             is_own = str(campaign.vendor_id) == str(vendor_id)
@@ -2458,8 +2820,11 @@ def _vendor_koc_history_impl(request):
                 "stage": mission.stage,
                 "outcome": outcome,
                 "missed_publishing_deadline": mission.missed_publishing_deadline,
-                "orders": orders,
-                "sales_amount": amount,
+                "orders": result["orders"],
+                "units": result["units"],
+                # 別家活動的金額不給：日期加金額就能推出競爭對手賣了多少
+                "cost_amount": float(result["cost_amount"]) if is_own else None,
+                "cost_complete": result["cost_complete"] if is_own else None,
             })
 
     user = koc.user
@@ -2480,11 +2845,12 @@ def _vendor_koc_history_impl(request):
             "cancelled_count": outcome_counts["cancelled"],
             "expired_count": outcome_counts["expired"],
             "admin_closed_count": outcome_counts["admin_closed"],
+            "koc_returned_count": outcome_counts["koc_returned"],
             "violation_count": koc.total_violation_count,
             "missed_publishing_count": sum(1 for m in missions if m.missed_publishing_deadline),
             "total_orders": total_orders,
-            "total_sales_amount": total_sales,
-            "avg_sales_amount": (promoted_sales / promoted_count) if promoted_count else None,
+            "total_units": total_units,
+            "avg_orders": (promoted_orders / promoted_count) if promoted_count else None,
         },
         "missions": mission_rows,
         "missions_truncated": len(missions) > KOC_HISTORY_MISSION_LIMIT,
@@ -2509,10 +2875,176 @@ def generate_promotion_code(koc_id):
             return code
 
 
+def _approve_application_records(application):
+    """
+    通過接案申請要建立的資料（要在 transaction 裡呼叫）：申請改為 approved、建立 KOC 任務、建立已啟用的優惠碼。
+    廠商審核、平台審核、平台審核活動的自動通過共用。回傳 (mission, coupon, mission_created, coupon_created)。
+    """
+    coupon_created = False
+    application.status = "approved"
+    application.save(update_fields=["status"])
+
+    # 建立或取得 KOC 任務
+    mission, mission_created = (
+        KOCMissionNew.objects.get_or_create(
+            application=application,
+            defaults={
+                # koc 是 ForeignKey，
+                # 使用 koc_id 指定實際主鍵值
+                "koc_id": application.koc_id,
+                # 任務建立時直接進入待發佈：KOC 不再提交文案給廠商審核，
+                # 自行發文後上傳作品連結即可（對齊 STAGE_CODE_MAP 的 "publishing"）
+                "stage": "publishing",
+                # 進入 publishing 起算 SUBMISSION_REMINDER_DAYS 天的交件提醒期限
+                "submission_deadline_at": timezone.now() + timedelta(days=SUBMISSION_REMINDER_DAYS),
+            }
+        )
+    )
+
+    # 舊資料如果已經有任務，但沒有綁定 KOC，
+    # 就補上 KOC 關聯
+    mission_fields_to_update = []
+
+    if not mission.koc_id:
+        mission.koc_id = application.koc_id
+        mission_fields_to_update.append("koc")
+
+    if not mission.stage:
+        mission.stage = "publishing"
+        mission.submission_deadline_at = timezone.now() + timedelta(days=SUBMISSION_REMINDER_DAYS)
+        mission.submission_reminder_sent = False
+        mission_fields_to_update.append("stage")
+        mission_fields_to_update.append("submission_deadline_at")
+        mission_fields_to_update.append("submission_reminder_sent")
+
+    if mission_fields_to_update:
+        mission.save(
+            update_fields=mission_fields_to_update
+        )
+
+    # 建立或取得優惠碼
+    coupon = CouponNew.objects.filter(
+        kocmission=mission
+    ).first()
+
+    if not coupon:
+        # 取得這個任務所綁定商品的折扣與分潤設定
+        campaign_product = (
+            CampaignProduct.objects
+            .filter(campaign=application.campaign)
+            .first()
+        )
+
+        if not campaign_product:
+            raise ValueError(
+                "Campaign product configuration not found"
+            )
+
+        promotion_code = generate_promotion_code(
+            application.koc_id
+        )
+
+        coupon = CouponNew.objects.create(
+            kocmission=mission,
+            promotion_code=promotion_code,
+            status="active",
+            usage_count=0,
+        )
+
+        coupon_created = True
+
+    return mission, coupon, mission_created, coupon_created
+
+
+def _notify_application_result(application, review_result):
+    if application.koc:
+        create_notification(
+            user=application.koc.user,
+            category="koc",
+            title="接案申請已確認合作" if review_result == "approved" else "接案申請已被婉拒",
+            body=(
+                f"您申請的案件「{application.campaign.name}」廠商已確認合作，可以開始接案囉！"
+                if review_result == "approved"
+                else f"您申請的案件「{application.campaign.name}」很可惜這次廠商婉拒了。"
+            ),
+            reference_type="koc_home",
+        )
+
+
+def auto_approve_application(application):
+    """
+    平台審核（review_mode=platform）的活動：KOC 一申請就自動通過。
+    名額已滿、申請沒有 KOC 或建立資料失敗時維持 pending，留給平台在「KOC 接案審核」處理。回傳是否通過。
+    """
+    campaign = application.campaign
+    if not application.koc_id or application.status != "pending":
+        return False
+    try:
+        with transaction.atomic():
+            if campaign.recruit_limit is not None:
+                approved_count = Application.objects.filter(campaign=campaign, status="approved").count()
+                if approved_count >= campaign.recruit_limit:
+                    return False
+            _approve_application_records(application)
+    except Exception:
+        application.status = "pending"
+        return False
+    _notify_application_result(application, "approved")
+    return True
+
+
+# 廠商自己審核的活動：KOC 申請超過這麼久廠商都沒處理（沒通過也沒拒絕），就自動通過
+APPLICATION_AUTO_APPROVE_HOURS = 72
+
+
+def auto_approve_overdue_applications(vendor_id=None, koc_id=None):
+    """
+    平台不設排程：廠商打開審核管理、KOC 看自己的申請時順便處理（lazy job），
+    把申請超過 APPLICATION_AUTO_APPROVE_HOURS 小時還在待審的申請自動通過，並通知廠商。
+    名額已滿等通不過的維持待審。回傳這次通過幾筆。
+    """
+    from django.db.models import Q
+
+    cutoff = timezone.now() - timedelta(hours=APPLICATION_AUTO_APPROVE_HOURS)
+    overdue = (
+        Application.objects
+        .filter(status="pending")
+        .filter(Q(created_at__lte=cutoff) | Q(created_at__isnull=True))
+        .select_related("campaign__vendor", "koc__user")
+        .order_by("created_at", "application_id")
+    )
+    if vendor_id:
+        overdue = overdue.filter(campaign__vendor_id=vendor_id)
+    if koc_id:
+        overdue = overdue.filter(koc_id=koc_id)
+
+    approved = 0
+    for application in overdue:
+        if not auto_approve_application(application):
+            continue
+        approved += 1
+        koc_user = application.koc.user if application.koc else None
+        create_notification(
+            vendor=application.campaign.vendor,
+            category="koc",
+            title="KOC 接案申請已自動通過",
+            body=(
+                f"{(koc_user.display_name or koc_user.name) if koc_user else 'KOC'} 申請的案件「{application.campaign.name}」"
+                f"超過 {APPLICATION_AUTO_APPROVE_HOURS} 小時未確認，系統已自動通過。"
+            ),
+            reference_type="vendor_review",
+            reference_id=str(application.application_id),
+        )
+    return approved
+
+
 def _vendor_application_review_impl(request):
     """
     廠商審核 KOC 接案申請
     URL: /vendor/application/review
+
+    活動交給平台審核（review_mode=platform）時，廠商不能拒絕。
+    廠商自己審核的活動，申請超過 APPLICATION_AUTO_APPROVE_HOURS 小時沒處理會自動通過（auto_approve_overdue_applications）。
 
     通過時：
     1. Application 狀態改為 approved
@@ -2572,6 +3104,12 @@ def _vendor_application_review_impl(request):
             )
         }, status=status.HTTP_403_FORBIDDEN)
 
+    if review_result == "rejected" and application.campaign.review_mode == "platform":
+        return Response({
+            "success": False,
+            "err": "這個活動的接案申請由平台處理，廠商無法婉拒；如有疑問請聯絡平台客服"
+        }, status=status.HTTP_403_FORBIDDEN)
+
     # 目前新版 Model 中 application.koc 可以為空值
     if review_result == "approved" and not application.koc_id:
         return Response({
@@ -2593,123 +3131,28 @@ def _vendor_application_review_impl(request):
 
     created_mission = None
     created_coupon = None
-    created_chatroom = None
 
     mission_created = False
     coupon_created = False
-    chatroom_created = False
 
     try:
         with transaction.atomic():
-            # 更新接案申請狀態
-            application.status = review_result
-            update_fields = ["status"]
-
-            if review_result == "rejected":
-                application.reject_reason = reject_reason or ""
-                update_fields.append("reject_reason")
-
-            application.save(update_fields=update_fields)
-
             if review_result == "approved":
-                # 建立或取得 KOC 任務
-                mission, mission_created = (
-                    KOCMissionNew.objects.get_or_create(
-                        application=application,
-                        defaults={
-                            # koc 是 ForeignKey，
-                            # 使用 koc_id 指定實際主鍵值
-                            "koc_id": application.koc_id,
-                            # 任務建立時直接進入待發佈：KOC 不再提交文案給廠商審核，
-                            # 自行發文後上傳作品連結即可（對齊 STAGE_CODE_MAP 的 "publishing"）
-                            "stage": "publishing",
-                            # 進入 publishing 起算 SUBMISSION_REMINDER_DAYS 天的交件提醒期限
-                            "submission_deadline_at": timezone.now() + timedelta(days=SUBMISSION_REMINDER_DAYS),
-                        }
-                    )
+                created_mission, created_coupon, mission_created, coupon_created = (
+                    _approve_application_records(application)
                 )
-
-                # 舊資料如果已經有任務，但沒有綁定 KOC，
-                # 就補上 KOC 關聯
-                mission_fields_to_update = []
-
-                if not mission.koc_id:
-                    mission.koc_id = application.koc_id
-                    mission_fields_to_update.append("koc")
-
-                if not mission.stage:
-                    mission.stage = "publishing"
-                    mission.submission_deadline_at = timezone.now() + timedelta(days=SUBMISSION_REMINDER_DAYS)
-                    mission.submission_reminder_sent = False
-                    mission_fields_to_update.append("stage")
-                    mission_fields_to_update.append("submission_deadline_at")
-                    mission_fields_to_update.append("submission_reminder_sent")
-
-                if mission_fields_to_update:
-                    mission.save(
-                        update_fields=mission_fields_to_update
-                    )
-
-                # 建立或取得優惠碼
-                coupon = CouponNew.objects.filter(
-                    kocmission=mission
-                ).first()
-
-                if not coupon:
-                    # 取得這個任務所綁定商品的折扣與分潤設定
-                    campaign_product = (
-                        CampaignProduct.objects
-                        .filter(campaign=application.campaign)
-                        .first()
-                    )
-
-                    if not campaign_product:
-                        raise ValueError(
-                            "Campaign product configuration not found"
-                        )
-
-                    promotion_code = generate_promotion_code(
-                        application.koc_id
-                    )
-
-                    coupon = CouponNew.objects.create(
-                        kocmission=mission,
-                        promotion_code=promotion_code,
-                        status="active",
-                        usage_count=0,
-                    )
-
-                    coupon_created = True
-
-                # 一個 KOC 任務只能有一個聊天室
-                chatroom, chatroom_created = (
-                    ChatRoom.objects.get_or_create(
-                        kocmission=mission
-                    )
-                )
-
-                created_mission = mission
-                created_coupon = coupon
-                created_chatroom = chatroom
+            else:
+                application.status = "rejected"
+                application.reject_reason = reject_reason or ""
+                application.save(update_fields=["status", "reject_reason"])
 
     except Exception:
         return Response({
             "success": False,
-            "err": internal_error_message("申請審核失敗")
+            "err": internal_error_message("申請確認失敗")
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    if application.koc:
-        create_notification(
-            user=application.koc.user,
-            category="koc",
-            title="接案申請已通過" if review_result == "approved" else "接案申請被拒絕",
-            body=(
-                f"您申請的案件「{application.campaign.name}」已通過審核，可以開始接案囉！"
-                if review_result == "approved"
-                else f"您申請的案件「{application.campaign.name}」很可惜未通過審核。"
-            ),
-            reference_type="koc_home",
-        )
+    _notify_application_result(application, review_result)
 
     return Response({
         "success": True,
@@ -2742,13 +3185,6 @@ def _vendor_application_review_impl(request):
         ),
         "coupon_created": coupon_created,
 
-        "room_id": (
-            created_chatroom.room_id
-            if created_chatroom
-            else None
-        ),
-        "chatroom_created": chatroom_created,
-
     }, status=status.HTTP_200_OK)
 
 
@@ -2768,16 +3204,46 @@ def vendor_order_getlist(request):
             "err": "vendor_id is required"
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    order_items = list(
-        OrderItem.objects.filter(
-            product__vendor_id=vendor_id
-        ).select_related("order", "product")
-    )
+    # 綠界物流的寄出／送達通知沒送到時，順便向綠界查一次（每張物流單 15 分鐘最多一次）
+    from api.views.shipping import refresh_open_ecpay_shipments
+    refresh_open_ecpay_shipments(Order.objects.filter(items__product__vendor_id=vendor_id).distinct())
+
+    # 可選的下單日期區間（YYYY-MM-DD，台灣時間，含頭含尾）
+    try:
+        created_from, created_to = parse_optional_date_range(
+            request.GET.get("start_date"),
+            request.GET.get("end_date"),
+        )
+    except ValueError as exc:
+        return Response({
+            "success": False,
+            "err": str(exc)
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    # 只撈這個廠商自己的商品；同一張訂單裡其他廠商的品項一律不會出現在這裡
+    order_items_qs = OrderItem.objects.filter(
+        product__vendor_id=vendor_id
+    ).select_related("order", "product")
+
+    if created_from:
+        order_items_qs = order_items_qs.filter(order__created_at__gte=created_from)
+    if created_to:
+        order_items_qs = order_items_qs.filter(order__created_at__lt=created_to)
+
+    order_items = list(order_items_qs)
 
     order_ids = {
         item.order_id
         for item in order_items
     }
+
+    # 訂單裡還有別家廠商的商品：前端要提示「出貨狀態是整張訂單共用」
+    multi_vendor_order_ids = set(
+        OrderItem.objects
+        .filter(order_id__in=order_ids)
+        .exclude(product__vendor_id=vendor_id)
+        .values_list("order_id", flat=True)
+    )
 
     # 付款失敗（或形同失敗）的訂單不該出現在廠商的訂單管理裡，
     # 跟消費者「我的訂單」用同一套判斷（is_payment_effectively_failed）。
@@ -2786,10 +3252,13 @@ def vendor_order_getlist(request):
     ).prefetch_related("payment_transactions")
 
     failed_order_ids = set()
+    payment_status_by_order = {}
     for order in orders_with_transactions:
         payment_tx = pick_relevant_payment(order.payment_transactions.all())
         if payment_tx and is_payment_effectively_failed(payment_tx):
             failed_order_ids.add(order.order_id)
+        elif payment_tx:
+            payment_status_by_order[order.order_id] = payment_tx.status
 
     order_items = [
         item for item in order_items
@@ -2818,13 +3287,37 @@ def vendor_order_getlist(request):
                 "order_id": str(order.order_id),
                 "user_id": order.user_id,
                 "guest_id": order.guest_id,
-                "promotion_code": order.promotion_code,
-                "total_amount": str(order.total_amount),
+                # 平台買進再賣：廠商端只看成本價計算的貨款，不顯示消費者付的售價、運費、
+                # 優惠碼與平台開給消費者的發票（跟 ERP API 同一套原則，見 api/erp_api.py）。
+                # vendor_cost_amount 是這張訂單裡自家商品的「成本價 × 件數」，有品項還沒設定成本價時是 None
+                "vendor_cost_amount": Decimal("0.00"),
+                "is_multi_vendor": order.order_id in multi_vendor_order_ids,
                 "order_status": order.order_status,
-                "payment_status": order.payment_status,
+                # 退款只會更新付款交易（已退款／部分退款／待退款），Order.payment_status 不會跟著變，
+                # 有付款交易時以交易狀態為準；轉帳/貨到付款的舊訂單沒有交易，才看 Order.payment_status
+                "payment_status": payment_status_by_order.get(order.order_id, order.payment_status),
                 "shipping_status": order.shipping_status,
                 "cancel_reason": order.cancel_reason,
-                "invoice_number": order.invoice_number,
+                "shipping_carrier": (
+                    shipment.carrier
+                    if shipment
+                    else None
+                ),
+                "tracking_number": (
+                    shipment.tracking_number
+                    if shipment
+                    else None
+                ),
+                "shipped_at": (
+                    shipment.shipped_at.isoformat()
+                    if shipment and shipment.shipped_at
+                    else None
+                ),
+                "ecpay_logistics_id": (
+                    shipment.ecpay_logistics_id
+                    if shipment
+                    else None
+                ),
 
                 # 宅配才需要實際地址。
                 # CVS 即使 detail_address 是空字串，也不能被視為「缺少配送資訊」。
@@ -2863,22 +3356,36 @@ def vendor_order_getlist(request):
                 "items": []
             }
 
+        cost_amount = item_cost_amount(item)
+        if cost_amount is None or order_map[order.order_id]["vendor_cost_amount"] is None:
+            order_map[order.order_id]["vendor_cost_amount"] = None
+        else:
+            order_map[order.order_id]["vendor_cost_amount"] += cost_amount
+
+        unit_cost = item_unit_cost(item)
         order_map[order.order_id]["items"].append({
             "order_item_id": str(item.order_item_id),
             "product_id": item.product.product_id,
+            "vendor_sku": item_vendor_sku(item),
             "product_name": item.product.product_name,
+            "option_name": item.option_name,
             "quantity": item.quantity,
-            "unit_price": str(item.unit_price),
-            "subtotal": str(item.subtotal),
+            "unit_cost": str(unit_cost) if unit_cost is not None else None,
+            "cost_amount": str(cost_amount) if cost_amount is not None else None,
             "apply_status": item.apply_status,
             "is_bundle": item.product.is_bundle,
             "bundle_items": _order_item_bundle_contents(item, bundle_map),
         })
 
+    orders = list(order_map.values())
+    for order_data in orders:
+        if order_data["vendor_cost_amount"] is not None:
+            order_data["vendor_cost_amount"] = str(order_data["vendor_cost_amount"])
+
     return Response({
         "success": True,
         "err": "",
-        "orders": list(order_map.values())
+        "orders": orders
     }, status=status.HTTP_200_OK)
 
 @api_view(["POST"])
@@ -3209,16 +3716,32 @@ def vendor_order_get_detail(request):
 
     bundle_map = _bundle_contents_map([item.product_id for item in order_items])
 
+    is_multi_vendor = (
+        OrderItem.objects
+        .filter(order_id=order_id)
+        .exclude(product__vendor_id=vendor_id)
+        .exists()
+    )
+
     items = []
+    vendor_cost_amount = Decimal("0.00")
 
     for item in order_items:
+        unit_cost = item_unit_cost(item)
+        cost_amount = item_cost_amount(item)
+        if cost_amount is None or vendor_cost_amount is None:
+            vendor_cost_amount = None
+        else:
+            vendor_cost_amount += cost_amount
         items.append({
             "order_item_id": str(item.order_item_id),
             "product_id": item.product.product_id,
+            "vendor_sku": item_vendor_sku(item),
             "product_name": item.product.product_name,
+            "option_name": item.option_name,
             "quantity": item.quantity,
-            "unit_price": str(item.unit_price),
-            "subtotal": str(item.subtotal),
+            "unit_cost": str(unit_cost) if unit_cost is not None else None,
+            "cost_amount": str(cost_amount) if cost_amount is not None else None,
             "apply_status": item.apply_status,
             "is_bundle": item.product.is_bundle,
             "bundle_items": _order_item_bundle_contents(item, bundle_map),
@@ -3230,22 +3753,34 @@ def vendor_order_get_detail(request):
     # 退回顯示 Order.payment_status，付款方式留空由前端顯示「—」。
     # 注意：轉帳/貨到付款曾經記錄在 Payment.payment_method 的方式名稱（"轉帳"/"貨到付款"）
     # 目前沒有其他地方存了，這裡拿不到、也顯示不出來。
-    if payment_tx:
-        payment_data = {
-            "payment_id": payment_tx.payment_transaction_id,
-            "payment_method": "信用卡",
-            "payment_status": payment_tx.status,
-            "transaction_id": payment_tx.ecpay_trade_no,
-            "promotion_code": order.promotion_code,
+    # 廠商只需要知道付款狀態（決定能不能出貨），交易編號、優惠碼屬於平台的銷售資訊，不給廠商
+    payment_data = {
+        "payment_method": "信用卡" if payment_tx else None,
+        "payment_status": payment_tx.status if payment_tx else order.payment_status,
+    }
+
+    # 退貨不會改 Order.order_status（見 ReturnRequest 的說明），廠商要從這裡看到訂單有沒有被退貨。
+    # 跟訂單其他欄位一樣不給金額：退款金額是消費者付的售價，屬於平台的銷售資訊
+    returns_data = [
+        {
+            "return_id": str(r.return_id),
+            "status": r.status,
+            "reason": r.reason,
+            "description": r.description,
+            "order_item_id": str(r.order_item_id) if r.order_item_id else None,
+            "product_name": r.order_item.product.product_name if r.order_item_id else None,
+            "quantity": r.quantity,
+            "received_condition": r.received_condition,
+            "requested_at": r.requested_at,
+            "returned_at": r.returned_at,
+            "refunded_at": r.refunded_at,
         }
-    else:
-        payment_data = {
-            "payment_id": None,
-            "payment_method": None,
-            "payment_status": order.payment_status,
-            "transaction_id": None,
-            "promotion_code": order.promotion_code,
-        }
+        for r in ReturnRequest.objects.filter(order_id=order_id)
+        .select_related("order_item__product")
+        .order_by("-requested_at")
+        # 只看自家商品的退貨；整張訂單層級的舊退貨（沒有 order_item）也算
+        if not r.order_item_id or r.order_item.product.vendor_id == vendor_id
+    ]
 
     return Response({
         "success": True,
@@ -3254,14 +3789,34 @@ def vendor_order_get_detail(request):
             "order_id": str(order.order_id),
             "user_id": order.user_id,
             "guest_id": order.guest_id,
-            "promotion_code": order.promotion_code,
-            "total_amount": str(order.total_amount),
+            # 這張訂單自家商品的貨款（成本價 × 件數）；有品項還沒設定成本價時是 None
+            "vendor_cost_amount": str(vendor_cost_amount) if vendor_cost_amount is not None else None,
+            "is_multi_vendor": is_multi_vendor,
             "order_status": order.order_status,
-            "payment_status": order.payment_status,
+            "payment_status": payment_data["payment_status"],
             "shipping_status": order.shipping_status,
             "cancel_reason": order.cancel_reason,
             "address_id": order.address_id,
-            "invoice_number": order.invoice_number,
+            "shipping_carrier": (
+                shipment.carrier
+                if shipment
+                else None
+            ),
+            "tracking_number": (
+                shipment.tracking_number
+                if shipment
+                else None
+            ),
+            "shipped_at": (
+                shipment.shipped_at.isoformat()
+                if shipment and shipment.shipped_at
+                else None
+            ),
+            "delivered_at": (
+                order.delivered_at.isoformat()
+                if order.delivered_at
+                else None
+            ),
 
             # 原本收件資料保留
             "shipping_info": shipping_info,
@@ -3275,18 +3830,54 @@ def vendor_order_get_detail(request):
                 else None
             ),
             "items": items,
-            "payment": payment_data
+            "payment": payment_data,
+            "returns": returns_data,
         }
     }, status=status.HTTP_200_OK)
 
 
 
+def _create_manual_shipment(order):
+    """
+    早期訂單在 create_order 補上 ShipmentInfo 之前建立，沒有物流資料。
+    廠商回填單號時才補建一筆：有宅配地址就記成 HOME；沒有地址就記成 MANUAL，
+    不能用模型預設的 CVS，否則畫面會把它當成超商取貨、去找不存在的門市。
+    """
+    if order.address_id:
+        logistics_type, logistics_sub_type = "HOME", "TCAT"
+    else:
+        logistics_type, logistics_sub_type = "MANUAL", ""
+
+    return ShipmentInfo.objects.create(
+        order=order,
+        logistics_type=logistics_type,
+        logistics_sub_type=logistics_sub_type,
+        shipping_status="pending",
+    )
+
+
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_order_update_shipping(request):
+    """
+    更新出貨狀態，同時可回填物流商與物流單號。
+    URL: /vendor/order/updateShipping
+    body: {
+        vendor_id, order_id,
+        shipping_status,            # 可省略：只回填單號、不改狀態
+        shipping_carrier,           # 可省略
+        tracking_number,            # 可省略；改成「已出貨」時必須有單號（或已建立綠界物流單）
+    }
+    """
     vendor_id = request.data.get("vendor_id")
     order_id = request.data.get("order_id")
     shipping_status = request.data.get("shipping_status")
+
+    # None 代表這次沒帶這個欄位（維持原值）；空字串代表要清掉
+    raw_carrier = request.data.get("shipping_carrier")
+    raw_tracking = request.data.get("tracking_number")
+    carrier = None if raw_carrier is None else str(raw_carrier).strip()
+    tracking_number = None if raw_tracking is None else str(raw_tracking).strip()
 
     if not vendor_id:
         return Response({
@@ -3300,10 +3891,22 @@ def vendor_order_update_shipping(request):
             "err": "order_id is required"
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    if not shipping_status:
+    if not shipping_status and carrier is None and tracking_number is None:
         return Response({
             "success": False,
             "err": "shipping_status is required"
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    if carrier is not None and len(carrier) > 30:
+        return Response({
+            "success": False,
+            "err": "物流商名稱最多 30 個字"
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    if tracking_number is not None and tracking_number and not TRACKING_NUMBER_PATTERN.fullmatch(tracking_number):
+        return Response({
+            "success": False,
+            "err": "物流單號只能包含英文、數字與「-」，長度 4～50 字"
         }, status=status.HTTP_400_BAD_REQUEST)
 
     valid_status = [
@@ -3314,7 +3917,7 @@ def vendor_order_update_shipping(request):
         "cancelled"
     ]
 
-    if shipping_status not in valid_status:
+    if shipping_status and shipping_status not in valid_status:
         return Response({
             "success": False,
             "err": "Invalid shipping_status"
@@ -3333,6 +3936,48 @@ def vendor_order_update_shipping(request):
 
     order = order_items[0].order
 
+    # 沒帶 shipping_status 代表只回填單號，狀態維持不變
+    previous_shipping_status = order.shipping_status
+    if not shipping_status:
+        shipping_status = previous_shipping_status
+
+    if order.order_status == "cancelled" and shipping_status != "cancelled":
+        return Response({
+            "success": False,
+            "err": "此訂單已取消，無法更新出貨資料"
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    if (
+        shipping_status in ("shipped", "delivered")
+        and order.payment_status not in ("paid", "completed")
+    ):
+        return Response({
+            "success": False,
+            "err": "訂單尚未完成付款，不能標記為已出貨或已送達"
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    existing_shipment = ShipmentInfo.objects.filter(order=order).first()
+    has_ecpay_logistics = bool(
+        existing_shipment and existing_shipment.ecpay_logistics_id
+    )
+    effective_tracking = (
+        tracking_number
+        if tracking_number is not None
+        else ((existing_shipment.tracking_number if existing_shipment else "") or "")
+    )
+
+    # 改成「已出貨」一定要能追蹤：自行出貨要填單號，走綠界的已經有綠界物流編號
+    if (
+        shipping_status == "shipped"
+        and previous_shipping_status != "shipped"
+        and not effective_tracking
+        and not has_ecpay_logistics
+    ):
+        return Response({
+            "success": False,
+            "err": "標記為已出貨前，請先填寫物流單號"
+        }, status=status.HTTP_400_BAD_REQUEST)
+
     # Order 與 ShipmentInfo 使用不同的初始狀態名稱：
     # Order: unshipped
     # ShipmentInfo: pending
@@ -3343,6 +3988,11 @@ def vendor_order_update_shipping(request):
         "delivered": "delivered",
         "cancelled": "cancelled",
     }
+
+    status_changed = shipping_status != previous_shipping_status
+    needs_shipped_at = shipping_status in ("shipped", "delivered") and not (
+        existing_shipment and existing_shipment.shipped_at
+    )
 
     with transaction.atomic():
         order.shipping_status = shipping_status
@@ -3357,41 +4007,59 @@ def vendor_order_update_shipping(request):
 
         order.save(update_fields=update_fields)
 
-        shipment = ShipmentInfo.objects.filter(
-            order=order
-        ).first()
+        shipment = existing_shipment
+        shipment_created = False
 
-        if shipment:
-            shipment.shipping_status = shipment_status_map[
-                shipping_status
-            ]
-            shipment.save(
-                update_fields=[
-                    "shipping_status",
-                    "updated_at"
-                ]
-            )
+        # 物流資料統一存在 ShipmentInfo。要寫單號／出貨時間但這張訂單沒有
+        # ShipmentInfo（早期建立的舊訂單）時才補建一筆。
+        if shipment is None and (
+            carrier is not None or tracking_number is not None or needs_shipped_at
+        ):
+            shipment = _create_manual_shipment(order)
+            shipment_created = True
 
-    shipping_status_labels = {
-        "preparing": "備貨中",
-        "shipped": "已出貨",
-        "delivered": "已送達",
-    }
-    if shipping_status in shipping_status_labels:
-        create_notification(
-            user=order.user,
-            category="order",
-            title=f"訂單{shipping_status_labels[shipping_status]}",
-            body=f"您的訂單出貨狀態已更新為「{shipping_status_labels[shipping_status]}」。",
-            reference_type="order",
-            reference_id=order.order_id,
-        )
+        if shipment is not None:
+            shipment_fields = []
+
+            # 補建的那筆也要跟訂單目前的出貨狀態對齊
+            if status_changed or shipment_created:
+                shipment.shipping_status = shipment_status_map[shipping_status]
+                shipment_fields.append("shipping_status")
+
+            if carrier is not None:
+                shipment.carrier = carrier or None
+                shipment_fields.append("carrier")
+
+            if tracking_number is not None:
+                shipment.tracking_number = tracking_number or None
+                shipment_fields.append("tracking_number")
+
+            # 第一次轉成 shipped 才寫入 shipped_at（報表與匯出用），之後不覆蓋。
+            # 直接從待出貨跳到已送達也補一個出貨時間，報表才不會缺。
+            if needs_shipped_at:
+                shipment.shipped_at = timezone.now()
+                shipment_fields.append("shipped_at")
+
+            if shipment_fields:
+                shipment.save(update_fields=shipment_fields + ["updated_at"])
+
+    # 只有狀態真的有變才通知消費者；單純回填/修正單號不重複推播
+    if status_changed:
+        from api.views.shipping import notify_shipping_status
+        notify_shipping_status(order, shipping_status, shipment)
 
     return Response({
         "success": True,
         "err": "",
         "order_id": str(order.order_id),
         "shipping_status": order.shipping_status,
+        "shipping_carrier": shipment.carrier if shipment else None,
+        "tracking_number": shipment.tracking_number if shipment else None,
+        "shipped_at": (
+            shipment.shipped_at.isoformat()
+            if shipment and shipment.shipped_at
+            else None
+        ),
         "shipment_status": (
             shipment.shipping_status
             if shipment
@@ -3451,6 +4119,11 @@ def _get_return_request_for_vendor(return_id, vendor_id):
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def vendor_return_getlist(request):
+    from api.platform_returns import can_confirm_after_auto_cancel, maybe_run_return_deadlines
+
+    # 平台不設排程：有人打開退貨相關頁面時順便處理到期的退貨（節流，見 platform_returns.maybe_run_return_deadlines）
+    maybe_run_return_deadlines()
+
     vendor_id = request.GET.get("vendor_id")
     status_filter = request.GET.get("status")
 
@@ -3484,8 +4157,27 @@ def vendor_return_getlist(request):
             "refunded_amount": str(r.refunded_amount) if r.refunded_amount is not None else None,
             "requested_at": r.requested_at,
             'vendor_note': r.vendor_note,
-            'vendor_dispute_deadline': r.vendor_dispute_deadline,
             'packing_proof_urls': r.packing_proof_urls,
+            # 平台處理退貨：宅配（home）寄回廠商倉庫、7-ELEVEN（cvs）寄到廠商選的退貨門市，
+            # 兩種都由廠商確認收貨並回報狀況
+            'return_method': r.return_method,
+            'ecpay_return_order_no': r.ecpay_return_order_no,
+            'return_ship_deadline': r.return_ship_deadline,
+            'needs_vendor_confirmation': bool(r.return_method) and r.status in ('approved', 'returning'),
+            # 退貨送到後的驗收期限（2 個工作天），逾期系統視為商品正常
+            'vendor_inspection_deadline': r.vendor_inspection_deadline,
+            # 逾期被系統自動取消、但廠商其實收到了：取消後 7 天內仍可確認收貨（黑貓已收件、綠界通知沒送到的情況）
+            'can_confirm_after_auto_cancel': (
+                bool(r.return_method) and r.status == 'cancelled' and can_confirm_after_auto_cancel(r)
+            ),
+            'cancelled_by': r.cancelled_by,
+            'return_logistics_status_msg': r.return_logistics_status_msg,
+            'received_by': r.received_by,
+            'received_condition': r.received_condition,
+            'received_note': r.received_note,
+            'received_photo_urls': r.received_photo_urls or [],
+            'returned_at': r.returned_at,
+            'refunded_at': r.refunded_at,
         })
 
     return Response(result, status=status.HTTP_200_OK)
@@ -3494,130 +4186,24 @@ def vendor_return_getlist(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def vendor_return_review(request):
-    vendor_id = request.data.get('vendor_id')
-    return_id = request.data.get('return_id')
-    action = request.data.get('action')
-    vendor_note = (
-        request.data.get('vendor_note')
-        or ''
-    ).strip()
-
-    if (
-        not vendor_id
-        or not return_id
-        or action not in (
-            'approve',
-            'reject',
-        )
-    ):
-        return Response(
-            {
-                'success': False,
-                'err': (
-                    'vendor_id、return_id 為必填，'
-                    'action 必須是 approve 或 reject'
-                )
-            },
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    # 拒絕退貨時一定要留下理由
-    if (
-        action == 'reject'
-        and not vendor_note
-    ):
-        return Response(
-            {
-                'success': False,
-                'err': '拒絕退貨時必須填寫拒絕理由'
-            },
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    return_request, err = (
-        _get_return_request_for_vendor(
-            return_id,
-            vendor_id
-        )
-    )
-
-    if err:
-        return err
-
-    if (
-        return_request.status
-        != 'requested'
-    ):
-        return Response(
-            {
-                'success': False,
-                'err': (
-                    '此退貨申請目前狀態是'
-                    f'「{return_request.status}」，'
-                    '不是申請中，無法審核'
-                )
-            },
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    if action == 'approve':
-        return_request.status = (
-            'approved'
-        )
-
-        return_request.approved_at = (
-            timezone.now()
-        )
-
-        return_request.rejected_at = None
-
-    else:
-        return_request.status = (
-            'rejected'
-        )
-
-        return_request.rejected_at = (
-            timezone.now()
-        )
-
-        return_request.approved_at = None
-
-    return_request.vendor_note = (
-        vendor_note
-    )
-
-    return_request.save(
-        update_fields=[
-            'status',
-            'approved_at',
-            'rejected_at',
-            'vendor_note',
-        ]
-    )
-
-    return Response(
-        {
-            'success': True,
-            'err': '',
-            'return_id': str(
-                return_request.return_id
-            ),
-            'status':
-                return_request.status,
-            'vendor_note':
-                return_request.vendor_note,
-        },
-        status=status.HTTP_200_OK
-    )
+    """已停用：退貨已改由平台處理：符合鑑賞期的退貨會自動核准，廠商不需要審核"""
+    return Response({
+        "success": False,
+        "err": "退貨已改由平台處理：符合鑑賞期的退貨會自動核准，廠商不需要處理",
+    }, status=status.HTTP_410_GONE)
 
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_return_confirm_received(request):
-    """廠商確認收到消費者退回的商品，退款流程的下一步。"""
+    """
+    廠商確認收到退貨（宅配由黑貓寄回倉庫、7-ELEVEN 寄到廠商的退貨門市），並回報商品狀況（正常／有問題＋說明、最多 5 張照片網址）。
+    這是廠商在退貨流程裡唯一要做的事；退款由平台客服確認後執行。
+    """
+    from api.platform_returns import ReturnFlowError, record_received
+
     vendor_id = request.data.get("vendor_id")
     return_id = request.data.get("return_id")
-
     if not vendor_id or not return_id:
         return Response(
             {"success": False, "err": "vendor_id、return_id 為必填"},
@@ -3628,26 +4214,26 @@ def vendor_return_confirm_received(request):
     if err:
         return err
 
-    if return_request.status not in ("approved", "returning"):
-        return Response(
-            {"success": False, "err": f"此退貨申請目前狀態是「{return_request.status}」，尚未到可確認收貨的階段"},
-            status=status.HTTP_400_BAD_REQUEST
+    photo_urls = request.data.get("photo_urls") or []
+    if not isinstance(photo_urls, list):
+        photo_urls = []
+    try:
+        record_received(
+            return_request,
+            received_by="vendor",
+            condition=request.data.get("condition") or "ok",
+            note=request.data.get("note") or "",
+            photo_urls=[str(url) for url in photo_urls],
         )
-
-    now = timezone.now()
-    return_request.status = "received"
-    return_request.returned_at = now
-    # 廠商從現在起 48 小時內，如果認為商品有問題，要提出爭議佐證；逾期視為放棄，
-    # 交由平台端（或排程）依原流程走退款。
-    return_request.vendor_dispute_deadline = now + timedelta(hours=48)
-    return_request.save(update_fields=["status", "returned_at", "vendor_dispute_deadline"])
+    except ReturnFlowError as error:
+        return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
     return Response({
         "success": True,
         "err": "",
         "return_id": str(return_request.return_id),
         "status": return_request.status,
-        "vendor_dispute_deadline": return_request.vendor_dispute_deadline,
+        "received_condition": return_request.received_condition,
     }, status=status.HTTP_200_OK)
 
 
@@ -3698,7 +4284,7 @@ def vendor_order_respond_cancel_request(request):
     if order.order_status != "cancel_requested":
         return Response({
             "success": False,
-            "err": "此訂單目前沒有待審核的取消申請"
+            "err": "此訂單目前沒有待處理的取消申請"
         }, status=status.HTTP_400_BAD_REQUEST)
 
     payment_tx = None
@@ -3751,246 +4337,36 @@ def vendor_order_respond_cancel_request(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_return_process_refund(request):
-    """
-    執行整張訂單全額退款的「平台內部帳務」處理。
-
-    第一版規則：
-    - 只支援整張訂單全額退款
-    - 退款金額固定等於 ReturnRequest.requested_amount / Order.total_amount
-    - 不接受前端傳 refunded_amount 改變退款金額
-    - 內部帳務收回成功後，才把 ReturnRequest 標記為 refunded
-
-    目前仍不會自動呼叫綠界退款 API；ecpay_refund_trade_no 僅用來記錄
-    外部退款完成後取得的交易識別資料。
-    """
-    vendor_id = request.data.get("vendor_id")
-    return_id = request.data.get("return_id")
-    ecpay_refund_trade_no = request.data.get("ecpay_refund_trade_no", "")
-
-    if not vendor_id or not return_id:
-        return Response(
-            {"success": False, "err": "vendor_id、return_id 為必填"},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    try:
-        with transaction.atomic():
-            try:
-                return_request = (
-                    ReturnRequest.objects
-                    .select_for_update()
-                    .select_related('order')
-                    .get(return_id=return_id)
-                )
-            except ReturnRequest.DoesNotExist:
-                return Response(
-                    {"success": False, "err": "找不到此退貨申請"},
-                    status=status.HTTP_404_NOT_FOUND
-                )
-
-            # 同一個 transaction 內重新做廠商歸屬檢查，避免並發下資料被改動。
-            vendor_ids = set(
-                OrderItem.objects.filter(order=return_request.order)
-                .values_list('product__vendor_id', flat=True)
-            )
-            if len(vendor_ids) != 1:
-                return Response(
-                    {
-                        "success": False,
-                        "err": "目前整張訂單退款僅支援單一廠商訂單；此訂單包含多個廠商商品"
-                    },
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            if str(next(iter(vendor_ids), '')) != str(vendor_id):
-                return Response(
-                    {"success": False, "err": "此退貨申請不屬於這個廠商"},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-
-            if return_request.status not in ("approved", "returning", "received"):
-                return Response(
-                    {"success": False, "err": f"此退貨申請目前狀態是「{return_request.status}」，尚未到可退款的階段"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            order_total = Decimal(str(return_request.order.total_amount))
-            requested_total = Decimal(str(return_request.requested_amount))
-
-            if order_total <= 0:
-                return Response(
-                    {"success": False, "err": "訂單總金額異常，無法退款"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            # 第一版只支援整張訂單全額退款。若遇到舊資料 requested_amount
-            # 不是整張訂單金額，直接拒絕，避免用舊的部分退款資料誤扣帳。
-            if requested_total != order_total:
-                return Response(
-                    {
-                        "success": False,
-                        "err": "目前只支援整張訂單全額退款，此退貨申請金額與訂單總金額不一致"
-                    },
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-            return_request.refunded_amount = order_total
-            return_request.ecpay_refund_trade_no = ecpay_refund_trade_no
-            return_request.status = "refunding"
-            return_request.save(
-                update_fields=["refunded_amount", "ecpay_refund_trade_no", "status"]
-            )
-
-            reversal_result = reverse_earning_and_vendor_income_for_return(return_request)
-            if not reversal_result.get("success"):
-                # 丟 exception 讓 transaction.atomic rollback：refunding、refunded_amount、
-                # 錢包與 Transactions 都一起回到執行退款前的狀態。
-                raise ValueError(
-                    reversal_result.get("message") or "退款帳務處理失敗"
-                )
-
-            return_request.status = "refunded"
-            return_request.refunded_at = timezone.now()
-            return_request.save(update_fields=["status", "refunded_at"])
-
-        return Response({
-            "success": True,
-            "err": "",
-            "return_id": str(return_request.return_id),
-            "status": return_request.status,
-            "refund_scope": "full_order",
-            "refunded_amount": str(return_request.refunded_amount),
-            "reversal": reversal_result,
-        }, status=status.HTTP_200_OK)
-
-    except ValueError as error:
-        return Response(
-            {"success": False, "err": str(error)},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-    except Exception:
-        return Response(
-            {"success": False, "err": internal_error_message("退款帳務處理失敗")},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR
-        )
+    """已停用：退貨已改由平台處理：退款由平台客服執行，廠商不需要處理"""
+    return Response({
+        "success": False,
+        "err": "退貨已改由平台處理：退款由平台客服執行，廠商不需要處理",
+    }, status=status.HTTP_410_GONE)
 
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_return_raise_dispute(request):
-    """
-    廠商確認收到退貨商品後，如果認為商品有問題（故意寄壞的、缺配件等），
-    要在 vendor_dispute_deadline（收貨後 48 小時）之前提出爭議，
-    附上照片佐證（1~5 張）和文字描述，交由平台端判定。
-    """
-    vendor_id = request.data.get("vendor_id")
-    return_id = request.data.get("return_id")
-    photo_urls = request.data.get("photo_urls", [])
-    description = request.data.get("description", "")
-
-    if not vendor_id or not return_id:
-        return Response(
-            {"success": False, "err": "vendor_id、return_id 為必填"},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    if not description or not description.strip():
-        return Response(
-            {"success": False, "err": "description 為必填，請說明商品問題"},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    if not isinstance(photo_urls, list) or not (1 <= len(photo_urls) <= 5):
-        return Response(
-            {"success": False, "err": "photo_urls 需為 1~5 張照片的網址陣列"},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    return_request, err = _get_return_request_for_vendor(return_id, vendor_id)
-    if err:
-        return err
-
-    if return_request.status != "received":
-        return Response(
-            {"success": False, "err": f"此退貨申請目前狀態是「{return_request.status}」，只有已收貨的申請能提出爭議"},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    if not return_request.vendor_dispute_deadline or timezone.now() > return_request.vendor_dispute_deadline:
-        return Response(
-            {"success": False, "err": "爭議提出期限（收貨後 48 小時）已過，無法再提出爭議"},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-
-    return_request.status = "disputed"
-    return_request.vendor_dispute_photo_urls = photo_urls
-    return_request.vendor_dispute_description = description.strip()
-    return_request.save(update_fields=[
-        "status", "vendor_dispute_photo_urls", "vendor_dispute_description"
-    ])
-
+    """已停用：商品有問題請在「確認收到退貨」時選擇「商品有問題」並說明，平台客服會依說明判斷"""
     return Response({
-        "success": True,
-        "err": "",
-        "return_id": str(return_request.return_id),
-        "status": return_request.status,
-    }, status=status.HTTP_200_OK)
+        "success": False,
+        "err": "商品有問題請在「確認收到退貨」時選擇「商品有問題」並說明，平台客服會依說明判斷",
+    }, status=status.HTTP_410_GONE)
 
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_order_upload_invoice(request):
-    """
-    廠商自行用綠界（或其他系統）開立發票後，回填發票號碼給平台。
-    平台收到後存進 Order，並寄信通知消費者；平台本身不代開發票，
-    不需要碰廠商的金流帳密。
-    URL: /vendor/order/uploadInvoice
-    """
-    vendor_id = request.data.get("vendor_id")
-    order_id = request.data.get("order_id")
-    invoice_number = request.data.get("invoice_number")
-
-    if not vendor_id or not order_id or not invoice_number:
-        return Response({
-            "success": False,
-            "err": "vendor_id、order_id、invoice_number 為必填"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    try:
-        order = Order.objects.select_related("user").get(order_id=order_id)
-    except Order.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "找不到對應的訂單"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    order.invoice_number = invoice_number
-    order.invoice_uploaded_at = timezone.now()
-    order.save(update_fields=["invoice_number", "invoice_uploaded_at"])
-
-    try:
-        send_invoice_notification_email(order)
-    except Exception as e:
-        print(f"發票通知信寄送失敗（order_id={order_id}）: {e}")
-
-    create_notification(
-        user=order.user,
-        category="order",
-        title="發票已開立",
-        body=f"您的訂單發票號碼為 {invoice_number}。",
-        reference_type="order",
-        reference_id=order.order_id,
-    )
-
+    """已停用：銷售發票已改由平台開立給消費者，廠商不需要上傳發票"""
     return Response({
-        "success": True,
-        "err": "",
-        "order_id": str(order.order_id),
-        "invoice_number": order.invoice_number
-    }, status=status.HTTP_200_OK)
+        "success": False,
+        "err": "銷售發票已改由平台開立給消費者，廠商不需要上傳發票",
+    }, status=status.HTTP_410_GONE)
 
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@hide_platform_finance
 def vendor_coupon_get_usage_list(request):
     sync_expired_promoting_missions()
 
@@ -4024,6 +4400,9 @@ def vendor_coupon_get_usage_list(request):
         coupons = coupons.filter(status=status_filter)
 
     coupons = list(coupons)
+
+    # 每張優惠碼最新一筆停用申請（審核中／已核准／已退回），前端顯示審核狀態用
+    disable_requests = latest_coupon_disable_requests(coupon.coupon_id for coupon in coupons)
 
     # 折扣/分潤設定要看 CampaignProduct，不是 coupon 自己的欄位；
     # total_commission 也不用 coupon 上的快取欄位，直接從 Earnings 帳本算。
@@ -4075,6 +4454,7 @@ def vendor_coupon_get_usage_list(request):
             "status": coupon.status,
             "usage_count": coupon.usage_count,
             "total_commission": commission_by_kocmission_id.get(mission.kocmission_id, 0),
+            "disable_request": serialize_coupon_disable_request(disable_requests.get(coupon.coupon_id)),
 
             "kocmission_id": mission.kocmission_id,
             "koc_id": mission.koc_id,
@@ -4119,72 +4499,86 @@ def vendor_coupon_get_usage_list(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_coupon_update_status(request):
-    vendor_id = request.data.get("vendor_id")
-    coupon_id = request.data.get("coupon_id")
-    coupon_status = request.data.get("status")
+    """
+    已停用：廠商不能再直接停用／啟用 KOC 優惠碼（等於單方面終止合作）。
+    要停用請走 vendor/coupon/disableRequest 填理由送平台審核（見下方 vendor_coupon_disable_request）；
+    啟用不需要廠商操作，核准接案時就會自動啟用。route 保留，舊前端呼叫會拿到明確的錯誤訊息。
+    """
+    return Response({
+        "success": False,
+        "err": "廠商不能直接變更優惠碼狀態，停用請填寫理由送平台確認",
+    }, status=status.HTTP_403_FORBIDDEN)
+
+
+# 廠商停用 KOC 優惠碼：填理由送平台審核（審核在 platform.py 的 admin_coupon_disable_review）
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def vendor_coupon_disable_request(request):
+    vendor_id = request.data.get('vendor_id')
+    coupon_id = request.data.get('coupon_id')
+    reason = (request.data.get('reason') or '').strip()
 
     if not vendor_id:
-        return Response({
-            "success": False,
-            "err": "vendor_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
+        return Response({'success': False, 'err': 'vendor_id is required'}, status=status.HTTP_400_BAD_REQUEST)
     if not coupon_id:
+        return Response({'success': False, 'err': 'coupon_id is required'}, status=status.HTTP_400_BAD_REQUEST)
+    if len(reason) < COUPON_DISABLE_REASON_MIN:
         return Response({
-            "success": False,
-            "err": "coupon_id is required"
+            'success': False,
+            'err': f'請填寫停用理由（至少 {COUPON_DISABLE_REASON_MIN} 個字），平台會依理由確認',
+        }, status=status.HTTP_400_BAD_REQUEST)
+    if len(reason) > COUPON_DISABLE_REASON_MAX:
+        return Response({
+            'success': False,
+            'err': f'停用理由最多 {COUPON_DISABLE_REASON_MAX} 個字',
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    if not coupon_status:
-        return Response({
-            "success": False,
-            "err": "status is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
+    vendor = Vendor.objects.filter(vendor_id=vendor_id).first()
+    if not vendor:
+        return Response({'success': False, 'err': 'Vendor not found'}, status=status.HTTP_404_NOT_FOUND)
 
-    valid_status = ["active", "inactive", "expired", "disabled"]
+    with transaction.atomic():
+        coupon = (
+            CouponNew.objects
+            .select_for_update()
+            .select_related('kocmission__application__campaign', 'kocmission__koc__user')
+            .filter(coupon_id=coupon_id)
+            .first()
+        )
+        if not coupon:
+            return Response({'success': False, 'err': 'Coupon not found'}, status=status.HTTP_404_NOT_FOUND)
 
-    if coupon_status not in valid_status:
-        return Response({
-            "success": False,
-            "err": "Invalid status"
-        }, status=status.HTTP_400_BAD_REQUEST)
+        campaign = coupon.kocmission.application.campaign
+        if str(campaign.vendor_id) != str(vendor.vendor_id):
+            return Response({
+                'success': False,
+                'err': 'This coupon does not belong to this vendor',
+            }, status=status.HTTP_403_FORBIDDEN)
 
-    try:
-        coupon = CouponNew.objects.select_related(
-            "kocmission__application__campaign"
-        ).get(coupon_id=coupon_id)
-    except CouponNew.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "Coupon not found"
-        }, status=status.HTTP_404_NOT_FOUND)
+        if coupon.status != 'active':
+            return Response({
+                'success': False,
+                'err': '只有啟用中的優惠碼可以申請停用',
+            }, status=status.HTTP_400_BAD_REQUEST)
 
-    campaign = coupon.kocmission.application.campaign
+        if CouponDisableRequest.objects.filter(coupon=coupon, status='pending').exists():
+            return Response({
+                'success': False,
+                'err': '這張優惠碼已經有停用申請在確認中',
+            }, status=status.HTTP_400_BAD_REQUEST)
 
-    if str(campaign.vendor_id) != str(vendor_id):
-        return Response({
-            "success": False,
-            "err": "This coupon does not belong to this vendor"
-        }, status=status.HTTP_403_FORBIDDEN)
-
-    # 只有「啟用中」的優惠碼才能被停用；尚未啟用/已過期/已停用
-    # 都不該再被改成 disabled，避免狀態轉換不合理
-    if coupon_status == "disabled" and coupon.status != "active":
-        return Response({
-            "success": False,
-            "err": f"Cannot disable a coupon with status '{coupon.status}'"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    coupon.status = coupon_status
-    coupon.save()
+        req = CouponDisableRequest.objects.create(
+            coupon=coupon,
+            vendor=vendor,
+            reason=reason,
+        )
 
     return Response({
-        "success": True,
-        "err": "",
-        "coupon_id": coupon.coupon_id,
-        "promotion_code": coupon.promotion_code,
-        "status": coupon.status
-    }, status=status.HTTP_200_OK)
+        'success': True,
+        'err': '',
+        'coupon_id': coupon.coupon_id,
+        'disable_request': serialize_coupon_disable_request(req),
+    }, status=status.HTTP_201_CREATED)
 
 # ==============================================================================
 # KOC 合作成效（計算邏輯見 api/koc_performance.py）。廠商端只看銷售成效，
@@ -4199,6 +4593,7 @@ def _vendor_koc_performance(vendor_id):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@hide_platform_finance
 def vendor_analytics_overview(request):
     vendor_id = request.GET.get("vendor_id")
 
@@ -4277,11 +4672,17 @@ def vendor_analytics_overview(request):
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@hide_platform_finance
 def vendor_product_performance(request):
+    """
+    成效分析：各商品銷售與 KOC 優惠碼成效
+    URL: /vendor/analytics/productPerformance?vendor_id=&campaign_id=&start_date=&end_date=
+
+    銷售量、訂單數、銷售額跟報表（vendor_reports.py）共用同一套定義：
+    已取消的訂單不算、退款要扣掉，total_sales 是淨銷售額。
+    total_commission 只算日期區間內、這些訂單實際產生的 KOC 分潤，依小計攤到各商品。
+    """
     vendor_id = request.GET.get("vendor_id")
-    campaign_id = request.GET.get("campaign_id")
-    start_date = request.GET.get("start_date")
-    end_date = request.GET.get("end_date")
 
     if not vendor_id:
         return Response({
@@ -4289,82 +4690,23 @@ def vendor_product_performance(request):
             "err": "vendor_id is required"
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    order_items = OrderItem.objects.filter(
-        product__vendor_id=vendor_id,
-        order__payment_status__in=["paid", "completed"]
-    ).select_related("order", "product")
-
-    if start_date:
-        order_items = order_items.filter(order__created_at__date__gte=start_date)
-
-    if end_date:
-        order_items = order_items.filter(order__created_at__date__lte=end_date)
-
-    if campaign_id:
-        campaign_product_ids = CampaignProduct.objects.filter(
-            campaign_id=campaign_id
-        ).values_list("product_id", flat=True)
-
-        order_items = order_items.filter(
-            product_id__in=campaign_product_ids
+    try:
+        start_dt, end_dt = parse_optional_date_range(
+            request.GET.get("start_date"),
+            request.GET.get("end_date"),
         )
+    except ValueError as exc:
+        return Response({
+            "success": False,
+            "err": str(exc)
+        }, status=status.HTTP_400_BAD_REQUEST)
 
-    product_data = (
-        order_items
-        .values(
-            "product__product_id",
-            "product__product_name"
-        )
-        .annotate(
-            quantity_sold=Sum("quantity"),
-            total_sales=Sum("subtotal"),
-            total_orders=Count("order", distinct=True),
-        )
-        .order_by("-total_sales")
+    products = build_product_performance(
+        vendor_id,
+        start_dt=start_dt,
+        end_dt=end_dt,
+        campaign_id=request.GET.get("campaign_id") or None,
     )
-
-    products = []
-
-    for item in product_data:
-        product_id = item["product__product_id"]
-
-        product_order_items = order_items.filter(
-            product__product_id=product_id
-        )
-
-        coupon_codes = product_order_items.filter(
-            order__promotion_code__isnull=False
-        ).exclude(
-            order__promotion_code=""
-        ).values_list(
-            "order__promotion_code",
-            flat=True
-        ).distinct()
-
-        coupon_orders = product_order_items.filter(
-            order__promotion_code__in=coupon_codes
-        ).values(
-            "order_id"
-        ).distinct().count()
-
-        # 不用 coupon.total_commission 這個快取欄位，直接從 Earnings 帳本算才準
-        kocmission_ids_for_coupons = CouponNew.objects.filter(
-            promotion_code__in=coupon_codes
-        ).values_list("kocmission_id", flat=True)
-
-        commission_result = Earnings.objects.filter(
-            kocmission_id__in=kocmission_ids_for_coupons
-        ).aggregate(total=Sum("amount"))
-
-        products.append({
-            "product_id": str(product_id),
-            "product_name": item["product__product_name"],
-            "quantity_sold": item["quantity_sold"] or 0,
-            "total_sales": int(item["total_sales"] or 0),
-            "total_orders": item["total_orders"] or 0,
-            "coupon_orders": coupon_orders,
-            "total_commission": commission_result["total"] or 0
-        })
 
     return Response({
         "success": True,
@@ -4373,401 +4715,6 @@ def vendor_product_performance(request):
     }, status=status.HTTP_200_OK)
 
 
-@api_view(["POST"])
-@permission_classes([AllowAny])
-def vendor_chatroom_create(request):
-    """
-    建立聊天室
-    URL: /vendor/chatroom/create
-
-    Request:
-    {
-        "vendor_id": "V00001",
-        "kocmission_id": 1
-    }
-    """
-    vendor_id = request.data.get("vendor_id")
-    kocmission_id = request.data.get("kocmission_id")
-
-    if not vendor_id:
-        return Response({
-            "success": False,
-            "err": "vendor_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    if not kocmission_id:
-        return Response({
-            "success": False,
-            "err": "kocmission_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    try:
-        mission = (
-            KOCMissionNew.objects
-            .select_related(
-                "application__campaign",
-                "koc__user"
-            )
-            .get(
-                kocmission_id=kocmission_id
-            )
-        )
-    except KOCMissionNew.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "KOC mission not found"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    campaign = mission.application.campaign
-
-    if str(campaign.vendor_id) != str(vendor_id):
-        return Response({
-            "success": False,
-            "err": "This mission does not belong to this vendor"
-        }, status=status.HTTP_403_FORBIDDEN)
-
-    chatroom, created = ChatRoom.objects.get_or_create(
-        kocmission=mission
-    )
-
-    return Response({
-        "success": True,
-        "err": "",
-        "created": created,
-        "room_id": chatroom.room_id,
-        "kocmission_id": mission.kocmission_id,
-        "koc_id": mission.koc_id,
-        "campaign_id": str(campaign.campaign_id),
-        "campaign_name": campaign.name,
-        "created_at": chatroom.created_at,
-    }, status=(
-        status.HTTP_201_CREATED
-        if created
-        else status.HTTP_200_OK
-    ))
-    
-
-@api_view(["GET"])
-@permission_classes([AllowAny])
-def vendor_chatroom_getlist(request):
-    """
-    取得廠商聊天室清單
-    URL: /vendor/chatroom/getlist
-    """
-    sync_expired_promoting_missions()
-
-    vendor_id = request.GET.get("vendor_id")
-
-    if not vendor_id:
-        return Response({
-            "success": False,
-            "err": "vendor_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    chatrooms = (
-        ChatRoom.objects
-        .filter(
-            kocmission__application__campaign__vendor_id=vendor_id
-        )
-        .select_related(
-            "kocmission",
-            "kocmission__koc",
-            "kocmission__koc__user",
-            "kocmission__application__campaign"
-        )
-        .prefetch_related("messages")
-        .order_by("-created_at")
-    )
-
-    chatroom_list = []
-
-    for chatroom in chatrooms:
-        mission = chatroom.kocmission
-        campaign = mission.application.campaign
-
-        koc_name = ""
-        if mission.koc and mission.koc.user:
-            koc_name = (
-                mission.koc.user.display_name
-                or mission.koc.user.name
-            )
-
-        # 用 prefetch 好的訊息在記憶體裡算，不要每個聊天室再各查兩次資料庫
-        room_messages = list(chatroom.messages.all())
-        last_message = max(
-            room_messages,
-            key=lambda m: (m.created_at, m.pk),
-            default=None,
-        )
-        unread_count = sum(
-            1 for m in room_messages
-            if m.sender_role == "koc" and not m.is_read
-        )
-
-        chatroom_list.append({
-            "room_id": chatroom.room_id,
-            "kocmission_id": mission.kocmission_id,
-            "koc_id": mission.koc_id,
-            "koc_name": koc_name,
-            "campaign_id": str(campaign.campaign_id),
-            "campaign_name": campaign.name,
-            "mission_stage": mission.stage,
-            "last_message": (
-                last_message.content
-                if last_message
-                else ""
-            ),
-            "last_message_time": (
-                last_message.created_at
-                if last_message
-                else chatroom.created_at
-            ),
-            "last_sender_role": (
-                last_message.sender_role
-                if last_message
-                else None
-            ),
-            "unread_count": unread_count,
-            "created_at": chatroom.created_at,
-        })
-
-    chatroom_list.sort(
-        key=lambda room: room["last_message_time"],
-        reverse=True
-    )
-
-    return Response({
-        "success": True,
-        "err": "",
-        "chatrooms": chatroom_list
-    }, status=status.HTTP_200_OK)
-
-@api_view(["GET"])
-@permission_classes([AllowAny])
-def vendor_chatroom_get_messages(request):
-    """
-    取得聊天室訊息
-    URL: /vendor/chatroom/getMessages
-    """
-    sync_expired_promoting_missions()
-
-    vendor_id = request.GET.get("vendor_id")
-    room_id = request.GET.get("room_id")
-
-    if not vendor_id:
-        return Response({
-            "success": False,
-            "err": "vendor_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    if not room_id:
-        return Response({
-            "success": False,
-            "err": "room_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    try:
-        chatroom = (
-            ChatRoom.objects
-            .select_related(
-                "kocmission__application__campaign",
-                "kocmission__koc__user"
-            )
-            .get(room_id=room_id)
-        )
-    except ChatRoom.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "Chat room not found"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    campaign = chatroom.kocmission.application.campaign
-
-    if str(campaign.vendor_id) != str(vendor_id):
-        return Response({
-            "success": False,
-            "err": "This chat room does not belong to this vendor"
-        }, status=status.HTTP_403_FORBIDDEN)
-
-    messages = chatroom.messages.all()
-
-    message_list = []
-
-    for message in messages:
-        message_list.append({
-            "message_id": message.message_id,
-            "room_id": chatroom.room_id,
-            "sender_role": message.sender_role,
-            "sender_id": message.sender_id,
-            "content": message.content,
-            "is_read": message.is_read,
-            "created_at": message.created_at,
-        })
-
-    mission = chatroom.kocmission
-
-    koc_name = ""
-    if mission.koc and mission.koc.user:
-        koc_name = (
-            mission.koc.user.display_name
-            or mission.koc.user.name
-        )
-
-    return Response({
-        "success": True,
-        "err": "",
-        "chatroom": {
-            "room_id": chatroom.room_id,
-            "kocmission_id": mission.kocmission_id,
-            "koc_id": mission.koc_id,
-            "koc_name": koc_name,
-            "campaign_id": str(campaign.campaign_id),
-            "campaign_name": campaign.name,
-            "mission_stage": mission.stage,
-        },
-        "messages": message_list
-    }, status=status.HTTP_200_OK)
-
-@api_view(["POST"])
-@permission_classes([AllowAny])
-def vendor_chatroom_send_message(request):
-    """
-    廠商發送訊息
-    URL: /vendor/chatroom/sendMessage
-
-    Request:
-    {
-        "vendor_id": "V00001",
-        "room_id": 1,
-        "content": "您好，請修改文案內容"
-    }
-    """
-    vendor_id = request.data.get("vendor_id")
-    room_id = request.data.get("room_id")
-    content = request.data.get("content", "").strip()
-
-    if not vendor_id:
-        return Response({
-            "success": False,
-            "err": "vendor_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    if not room_id:
-        return Response({
-            "success": False,
-            "err": "room_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    if not content:
-        return Response({
-            "success": False,
-            "err": "content is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    try:
-        chatroom = (
-            ChatRoom.objects
-            .select_related(
-                "kocmission__application__campaign__vendor",
-                "kocmission__koc__user",
-            )
-            .get(room_id=room_id)
-        )
-    except ChatRoom.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "Chat room not found"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    campaign = chatroom.kocmission.application.campaign
-
-    if str(campaign.vendor_id) != str(vendor_id):
-        return Response({
-            "success": False,
-            "err": "This chat room does not belong to this vendor"
-        }, status=status.HTTP_403_FORBIDDEN)
-
-    message = Message.objects.create(
-        room=chatroom,
-        sender_role="vendor",
-        sender_id=str(vendor_id),
-        content=content,
-        is_read=False
-    )
-
-    # 傳訊息當下不發通知；KOC 超過 24 小時沒讀才補通知（見 notifications.sync_stale_chat_notifications），
-    # 通知的 reference_type='koc_chat' 帶 kocmission_id，前端點了會打開對應的聊天室。
-
-    return Response({
-        "success": True,
-        "err": "",
-        "message": {
-            "message_id": message.message_id,
-            "room_id": chatroom.room_id,
-            "sender_role": message.sender_role,
-            "sender_id": message.sender_id,
-            "content": message.content,
-            "is_read": message.is_read,
-            "created_at": message.created_at,
-        }
-    }, status=status.HTTP_201_CREATED)
-
-@api_view(["POST"])
-@permission_classes([AllowAny])
-def vendor_chatroom_mark_read(request):
-    """
-    廠商開啟聊天室後，將 KOC 訊息標記為已讀
-    URL: /vendor/chatroom/markRead
-    """
-    vendor_id = request.data.get("vendor_id")
-    room_id = request.data.get("room_id")
-
-    if not vendor_id:
-        return Response({
-            "success": False,
-            "err": "vendor_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    if not room_id:
-        return Response({
-            "success": False,
-            "err": "room_id is required"
-        }, status=status.HTTP_400_BAD_REQUEST)
-
-    try:
-        chatroom = (
-            ChatRoom.objects
-            .select_related(
-                "kocmission__application__campaign"
-            )
-            .get(room_id=room_id)
-        )
-    except ChatRoom.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "Chat room not found"
-        }, status=status.HTTP_404_NOT_FOUND)
-
-    campaign = chatroom.kocmission.application.campaign
-
-    if str(campaign.vendor_id) != str(vendor_id):
-        return Response({
-            "success": False,
-            "err": "This chat room does not belong to this vendor"
-        }, status=status.HTTP_403_FORBIDDEN)
-
-    updated_count = chatroom.messages.filter(
-        sender_role="koc",
-        is_read=False
-    ).update(is_read=True)
-
-    return Response({
-        "success": True,
-        "err": "",
-        "room_id": chatroom.room_id,
-        "updated_count": updated_count
-    }, status=status.HTTP_200_OK)
-    
 def _vendor_upload_image_impl(request):
     """
     上傳商品圖片到 R2，回傳圖片網址
@@ -4798,6 +4745,31 @@ def _vendor_upload_image_impl(request):
 @permission_classes([AllowAny])
 def vendor_upload_image(request):
     return _vendor_upload_image_impl(request)
+
+
+def _upload_description_file_impl(request):
+    """
+    上傳商品簡介附件（說明圖或型錄 PDF）到 R2，回傳 {url, name, kind, size}；
+    存檔要等活動精靈送出時，跟著 product_description_files 一起寫回商品。
+    URL: /vendor/product/upload-description-file（multipart，欄位 file）
+    """
+    try:
+        file_info = upload_description_file(request.FILES.get("file"))
+    except DescriptionFileError as error:
+        return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception:
+        logger.exception("商品簡介附件上傳失敗")
+        return Response({
+            "success": False,
+            "err": internal_error_message("檔案上傳失敗")
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    return Response({"success": True, "err": "", "file": file_info}, status=status.HTTP_200_OK)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def vendor_upload_description_file(request):
+    return _upload_description_file_impl(request)
 
 # ==============================================================================
 # Vendor 月結財務
@@ -5015,6 +4987,28 @@ def get_vendor_receivable_overview(request):
     }, status=status.HTTP_200_OK)
 
 
+def _vendor_receivable_items(receivable):
+    """
+    一筆貨款的計算明細：這張訂單裡屬於該廠商的每個品項 件數 × 成本價。
+    廠商用來核對每月撥款；成本價是訂單完成當下的快照（OrderItem.unit_cost）。
+    """
+    rows = []
+    for item in receivable.order.items.all():
+        if not item.product or item.product.vendor_id != receivable.vendor_id:
+            continue
+        refunded = _refunded_quantity(item)
+        quantity = max(0, (item.quantity or 0) - refunded)
+        unit_cost = item.unit_cost
+        rows.append({
+            "product_name": item_display_name(item),
+            "quantity": item.quantity or 0,
+            "refunded_quantity": refunded,
+            "unit_cost": float(unit_cost) if unit_cost is not None else None,
+            "line_amount": float(unit_cost * quantity) if unit_cost is not None else None,
+        })
+    return rows
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def get_vendor_receivables(request):
@@ -5046,7 +5040,8 @@ def get_vendor_receivables(request):
         VendorPayoutBatch.objects
         .filter(vendor=vendor)
         .prefetch_related(
-            'receivables__order'
+            'receivables__order__items__product',
+            'receivables__order__items__return_requests',
         )
         .order_by(
             '-period_start',
@@ -5089,6 +5084,7 @@ def get_vendor_receivables(request):
                 "status": (
                     receivable.status
                 ),
+                "items": _vendor_receivable_items(receivable),
             })
 
         batch_rows.append({
@@ -5149,6 +5145,8 @@ def get_vendor_receivables(request):
             ),
             "created_at": batch.created_at,
             "receivables": detail_rows,
+            # 這期扣了哪些（退貨扣回貨款、退貨運費、金流手續費）與手續費發票
+            **{key.lower(): value for key, value in payout_batch_deductions(batch).items()},
         })
 
     # 尚未納入月結的逐訂單貨款
@@ -5159,7 +5157,11 @@ def get_vendor_receivables(request):
             payout_batch__isnull=True,
         )
         .select_related('order')
-        .prefetch_related('payouts')
+        .prefetch_related(
+            'payouts',
+            'order__items__product',
+            'order__items__return_requests',
+        )
         .order_by('-created_at')
     )
 
@@ -5215,7 +5217,19 @@ def get_vendor_receivables(request):
             "created_at": (
                 receivable.created_at
             ),
+            "items": _vendor_receivable_items(receivable),
         })
+
+    # 還沒扣的調整項：會在下一張月結單扣除
+    pending_adjustments = [
+        serialize_adjustment(adjustment)
+        for adjustment in (
+            VendorPayoutAdjustment.objects
+            .filter(vendor=vendor, applied_batch__isnull=True)
+            .select_related('return_request')
+            .order_by('created_at')
+        )
+    ]
 
     return Response({
         "success": True,
@@ -5223,6 +5237,7 @@ def get_vendor_receivables(request):
         "monthly_payout_enabled": True,
         "batches": batch_rows,
         "receivables": receivable_rows,
+        "pending_adjustments": pending_adjustments,
     }, status=status.HTTP_200_OK)
 
 

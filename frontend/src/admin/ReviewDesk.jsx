@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  AlarmClock, ArrowRight, ClipboardCheck, Headset, Loader2, RefreshCw, Store, UserCheck,
+  AlarmClock, ArrowRight, Loader2, RefreshCw, Store, Ban, UserCheck,
 } from 'lucide-react'
 import { getReviewDashboard } from '../api/platform'
 import { getErrorMessage } from '../errorMessage'
@@ -42,7 +42,7 @@ export default function ReviewDesk() {
       const response = await getReviewDashboard()
       setData(response.data)
     } catch (err) {
-      setError(getErrorMessage(err, '審核工作台載入失敗'))
+      setError(getErrorMessage(err, '待辦工作台載入失敗'))
     } finally {
       setLoading(false)
     }
@@ -74,27 +74,13 @@ export default function ReviewDesk() {
       title: '待審 KOC',
       hint: '註冊成為 KOC、等待核准',
       icon: UserCheck,
-      path: '/admin/koc/pending',
+      path: '/admin/koc?tab=pending',
       rows: (data?.pending_kocs || []).map(item => ({
         id: item.koc_id,
         main: item.name,
         sub: `${dateText(item.since)} 註冊`,
         tag: waitingText(item.since),
-        path: '/admin/koc/pending',
-      })),
-    },
-    {
-      key: 'pending_applications',
-      title: '待審接案申請',
-      hint: 'KOC 報名廠商活動，等待審核',
-      icon: ClipboardCheck,
-      path: '/admin/applications',
-      rows: (data?.pending_applications || []).map(item => ({
-        id: item.application_id,
-        main: item.koc_name || '—',
-        sub: `${item.vendor_name || item.vendor_id}・${item.campaign_name || '—'}`,
-        tag: waitingText(item.since),
-        path: `/admin/applications?vendor_id=${encodeURIComponent(item.vendor_id)}`,
+        path: '/admin/koc?tab=pending',
       })),
     },
     {
@@ -112,12 +98,18 @@ export default function ReviewDesk() {
       })),
     },
     {
-      key: 'unread_support',
-      title: '客服未讀訊息',
-      hint: '廠商與消費者傳來、還沒讀的訊息',
-      icon: Headset,
-      path: '/admin/support',
-      rows: [],
+      key: 'pending_coupon_disables',
+      title: '停用優惠碼申請',
+      hint: '廠商申請停用 KOC 優惠碼，等待確認',
+      icon: Ban,
+      path: '/admin/missions?tab=coupon_disable',
+      rows: (data?.pending_coupon_disables || []).map(item => ({
+        id: item.request_id,
+        main: item.promotion_code,
+        sub: `${item.vendor_name || '—'}・${item.koc_name || '—'}`,
+        tag: waitingText(item.since),
+        path: '/admin/missions?tab=coupon_disable',
+      })),
     },
   ]
 
@@ -127,7 +119,7 @@ export default function ReviewDesk() {
     <section className="bg-white border border-edge rounded-[1.5rem] p-4 sm:p-6 shadow-sm">
       <div className="flex items-start justify-between gap-3 mb-4 sm:mb-5">
         <div>
-          <h2 className="text-base sm:text-lg font-display font-bold text-ink">審核工作台</h2>
+          <h2 className="text-base sm:text-lg font-display font-bold text-ink">待辦工作台</h2>
           <p className="text-[11px] sm:text-xs text-muted mt-1">
             {loading
               ? '待辦事項載入中...'
@@ -150,7 +142,8 @@ export default function ReviewDesk() {
       {error ? (
         <p className="py-8 text-center text-xs font-bold text-red-600">{error}</p>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 sm:gap-4">
+        // 四類待辦等寬排列：手機一欄、平板兩欄（2×2）、寬螢幕一排四個；同一排的框高度一致
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
           {sections.map(section => {
             const Icon = section.icon
             const count = counts[section.key] || 0

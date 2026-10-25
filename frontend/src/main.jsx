@@ -2,6 +2,12 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import './index.css'
 import App from './App.jsx'
+import { installAuthFetch } from './authSession'
+import { ToastProvider } from './vendor/components/ui/Toast'
+import { ConfirmProvider } from './vendor/components/ui/ConfirmDialog'
+
+// 所有 API 請求依網址自動帶上登入 token（廠商／平台管理員／消費者），見 authSession.js
+installAuthFetch()
 
 // GTM/GA4 只做行銷維度（流量來源、裝置、地區）的輔助呈現，戰報上的
 // 點擊數/EPC 一律以後端 CouponNew.click_count 為準，兩套資料源不要混用
@@ -18,6 +24,11 @@ if (gtmId) {
 
 createRoot(document.getElementById('root')).render(
   <BrowserRouter>
-    <App />
+    {/* 全站共用的提示訊息與確認彈窗（取代瀏覽器內建的 alert／confirm） */}
+    <ToastProvider>
+      <ConfirmProvider>
+        <App />
+      </ConfirmProvider>
+    </ToastProvider>
   </BrowserRouter>,
 )

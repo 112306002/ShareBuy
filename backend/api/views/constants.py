@@ -116,6 +116,58 @@ def sync_expired_koc_suspensions():
     ).update(is_suspended=False, suspended_until=None)
 
 
+# 退貨還沒有結果的狀態：退款完成（refunded）、被拒絕（rejected）、取消（cancelled）以外都算
+ACTIVE_RETURN_STATUSES = ('requested', 'approved', 'disputed', 'returning', 'received', 'refunding')
+
+
+def _missions_with_active_koc_return(missions):
+    """
+    回傳「KOC 把申請任務用的訂單拿去退貨、退貨還在進行中」的任務 id。
+
+    任務要等退款完成才會被終止（platform.close_missions_for_koc_return），退貨期間
+    任務還開著；如果這段期間活動剛好到期，不能當成 KOC 逾期未完成而記違規。
+    比對規則跟 close_missions_for_koc_return 一致：整張訂單退貨都算，
+    單一品項退貨只有退的是這個活動的商品才算。
+    """
+    from api.models import CampaignProduct, ReturnRequest
+
+    missions = [m for m in missions if m.application and m.application.order_id]
+    if not missions:
+        return set()
+
+    returns = list(
+        ReturnRequest.objects.filter(
+            order_id__in={m.application.order_id for m in missions},
+            status__in=ACTIVE_RETURN_STATUSES,
+        ).select_related('order_item')
+    )
+    if not returns:
+        return set()
+
+    campaign_product_ids = {}
+    for campaign_id, product_id in CampaignProduct.objects.filter(
+        campaign_id__in={m.application.campaign_id for m in missions}
+    ).values_list('campaign_id', 'product_id'):
+        campaign_product_ids.setdefault(campaign_id, set()).add(product_id)
+
+    result = set()
+    for mission in missions:
+        application = mission.application
+        for return_request in returns:
+            if return_request.order_id != application.order_id:
+                continue
+            # 退貨要是 KOC 本人的訂單（跟 close_missions_for_koc_return 一樣用訂單的買家比對）
+            if mission.koc and return_request.user_id != mission.koc.user_id:
+                continue
+            if (
+                not return_request.order_item_id
+                or return_request.order_item.product_id in campaign_product_ids.get(application.campaign_id, set())
+            ):
+                result.add(mission.kocmission_id)
+                break
+    return result
+
+
 def record_koc_violation(koc):
     """
     記一次 KOC 違規：任務被放到過期還沒完成該做的事
@@ -183,6 +235,9 @@ def _sync_expired_promoting_missions():
        （算「已取消」，跟正常跑完整個推廣期的情況要分開），同時記一次
        KOC 違規（見 record_koc_violation）——沒交文案/連結、放到過期，
        跟 KOC 自己主動取消一樣，都算沒履行任務。
+       申請任務用的訂單正在退貨中的任務先跳過，等退貨有結果再判斷
+       （見 _missions_with_active_koc_return）：退款完成會改成「KOC 退貨終止」
+       不記違規；退貨被拒絕或取消，下次呼叫時才照常算逾期。
     2. 把所屬 Campaign.end_date 已過期、狀態仍是 'active' 的優惠碼，
        改成 'expired'。這一步跟任務目前的 stage 無關（不論任務是
        promoting 還是早已 completed，只要活動過期、優惠碼還 active
@@ -235,6 +290,9 @@ def _sync_expired_promoting_missions():
             + timedelta(days=mission.application.campaign.promo_days or 0)
         ).date()
     ]
+
+    returning_mission_ids = _missions_with_active_koc_return(stuck_missions)
+    stuck_missions = [m for m in stuck_missions if m.kocmission_id not in returning_mission_ids]
 
     for mission in stuck_missions:
         mission.stage = 'completed'
@@ -364,6 +422,27 @@ def sync_submission_deadline_reminders():
 #   = min(組成商品 stock // 所需數量)，任一組成商品下架則為 0。
 #   商城列表、商品頁、加入購物車讀的都是 product.stock，所以這個快取要在
 #   組成商品庫存或狀態變動後呼叫 resync_bundle_stock() 更新。
+#
+# 有選項的商品（ProductOption）：每個選項各自記庫存，product.stock 是選項庫存加總。
+# 下單／取消時選項跟商品的庫存一起扣、一起加回，兩邊維持一致。
+# 有選項的商品不能放進組合商品（組合不知道要扣哪個選項）。
+# lines 裡每一筆可以是 (Product, 數量) 或 (Product, 數量, option_id)。
+
+
+def _line_parts(line):
+    product, quantity = line[0], line[1]
+    option_id = line[2] if len(line) > 2 else None
+    return product, quantity, option_id
+
+
+def expand_option_demand(lines):
+    """回傳 {option_id: 需要的總數量}，只算有選項的品項。"""
+    demand = {}
+    for line in lines:
+        _product, quantity, option_id = _line_parts(line)
+        if option_id:
+            demand[option_id] = demand.get(option_id, 0) + quantity
+    return demand
 
 
 def expand_stock_demand(lines):
@@ -374,6 +453,7 @@ def expand_stock_demand(lines):
     """
     from api.models import ProductBundleItem
 
+    lines = [_line_parts(line)[:2] for line in lines]
     bundle_ids = [product.product_id for product, _ in lines if product.is_bundle]
     components = {}
 
@@ -396,16 +476,23 @@ def expand_stock_demand(lines):
 
 
 def find_stock_shortage(lines):
-    """回傳庫存不足的實體商品名稱清單；都夠的話回傳空清單。"""
-    from api.models import Product
+    """回傳庫存不足的實體商品名稱清單（有選項的寫成「商品（選項）」）；都夠的話回傳空清單。"""
+    from api.models import Product, ProductOption
 
     demand = expand_stock_demand(lines)
+    option_demand = expand_option_demand(lines)
 
-    return [
+    shortages = [
         product.product_name
         for product in Product.objects.filter(product_id__in=list(demand))
         if product.stock < demand[product.product_id]
     ]
+    shortages += [
+        f'{option.product.product_name}（{option.name}）'
+        for option in ProductOption.objects.filter(option_id__in=list(option_demand)).select_related('product')
+        if not option.is_active or option.stock < option_demand[option.option_id]
+    ]
+    return shortages
 
 
 def resync_bundle_stock(component_ids=None, bundle_ids=None):
@@ -462,7 +549,10 @@ def deduct_stock_for_lines(lines):
     """
     from api.models import Product
 
+    from api.models import ProductOption
+
     demand = expand_stock_demand(lines)
+    option_demand = expand_option_demand(lines)
 
     if not demand:
         return
@@ -472,6 +562,10 @@ def deduct_stock_for_lines(lines):
         product.stock = max(0, product.stock - demand[product.product_id])
         product.save(update_fields=['stock'])
 
+    for option in ProductOption.objects.select_for_update().filter(option_id__in=list(option_demand)):
+        option.stock = max(0, option.stock - option_demand[option.option_id])
+        option.save(update_fields=['stock'])
+
     resync_bundle_stock(component_ids=demand.keys())
 
 
@@ -480,11 +574,12 @@ def restore_order_stock(order):
     訂單取消時（不論是消費者直接取消還是廠商核准取消申請）把商品庫存加回去，
     對稱於 consumer.create_order 下單當下扣庫存的邏輯；組合商品加回組成商品。
     """
-    from api.models import OrderItem, Product
+    from api.models import OrderItem, Product, ProductOption
 
     items = OrderItem.objects.filter(order=order).select_related('product')
-    lines = [(item.product, item.quantity) for item in items if item.product]
+    lines = [(item.product, item.quantity, item.option_id) for item in items if item.product]
     demand = expand_stock_demand(lines)
+    option_demand = expand_option_demand(lines)
 
     if not demand:
         return
@@ -492,6 +587,10 @@ def restore_order_stock(order):
     for product in Product.objects.select_for_update().filter(product_id__in=list(demand)):
         product.stock = product.stock + demand[product.product_id]
         product.save(update_fields=['stock'])
+
+    for option in ProductOption.objects.select_for_update().filter(option_id__in=list(option_demand)):
+        option.stock = option.stock + option_demand[option.option_id]
+        option.save(update_fields=['stock'])
 
     resync_bundle_stock(component_ids=demand.keys())
 
@@ -704,3 +803,134 @@ AI_CHECK_TERMS = [
     '您送出檢測的文案會傳送至 AI 服務（可能包含第三方服務，例如 Google Gemini）進行分析。'
     '本平台不會保存檢測的文案與結果，也不會提供給廠商。',
 ]
+
+# ==============================================================================
+# KOC 申請推廣任務：《分享夥伴推廣任務申請暨內容責任確認條款》
+# （每次申請任務都要勾選同意，見 models.MissionApplyTermsConsent、koc.apply_mission）
+# ==============================================================================
+# 條款內容（含重點提醒、勾選文字）有任何修改時，一定要同時更新版本號：
+# 前端拿到的版本跟後端不同時，申請會被擋下（409）並請 KOC 重新確認。
+# 每筆同意紀錄另外存條款內容的 SHA-256（MISSION_APPLY_TERMS_HASH），
+# 就算忘了改版本號，日後也查得出當時同意的是哪一份文字。
+MISSION_APPLY_TERMS_VERSION = '1.0'
+MISSION_APPLY_TERMS_TITLE = 'ShareBuy 分享夥伴推廣任務申請暨內容責任確認條款'
+
+# 申請視窗上方的重點提醒（完整條款收合在下方）
+MISSION_APPLY_TERMS_SUMMARY = [
+    '廠商對其提供之商品資訊及廣告素材負責。',
+    '分享夥伴須自行確認發布內容真實、合法，並以清楚易辨識的方式揭露合作或分潤關係。',
+    'AI 文案檢測僅供輔助參考，不代表平台保證內容合法。',
+    '須於活動期限內發布並提交作品連結，且維持內容公開可查閱。',
+]
+
+# 申請時必須全部勾選的確認項目
+MISSION_APPLY_TERMS_ACKS = [
+    '我了解須對自行發布的推廣內容依法負責。',
+    '我已閱讀並同意完整的分享任務申請條款。',
+]
+
+MISSION_APPLY_TERMS_PREAMBLE = [
+    '本《ShareBuy 分享夥伴推廣任務申請暨內容責任確認條款》（以下簡稱「本條款」）適用於使用者透過 '
+    'ShareBuy 平台（以下簡稱「本平台」）申請參與推廣任務之行為。',
+    '申請人（以下稱「分享夥伴」）於申請前應詳閱本條款，確認理解並同意後，始得提交任務申請。',
+]
+
+MISSION_APPLY_TERMS = [
+    {
+        'title': '第一條 任務申請與參與資格',
+        'items': [
+            '分享夥伴須完成平台規定之身分及資格審核，並符合各推廣活動之申請條件。',
+            '分享夥伴須先購買指定商品，並於訂單完成後，始得申請該商品之推廣任務。',
+            '推廣任務依廠商設定採人工審核或平台自動審核。人工審核期限為72小時，逾期未處理之申請由系統自動通過。',
+            '申請通過後，本平台將依活動設定提供專屬優惠碼、推廣連結及相關任務資訊。',
+        ],
+    },
+    {
+        'title': '第二條 廣告文案與素材使用',
+        'items': [
+            '推廣活動之商品資訊、廣告文案、圖片及其他推廣素材由合作廠商提供，廠商應對其提供內容之真實性、'
+            '正確性、合法性及授權權利負責。',
+            '分享夥伴得參考廠商提供之素材，自行撰寫、編輯及發布推廣內容，惟不得擅自增加無事實依據之商品功效、'
+            '使用效果或其他宣傳主張。',
+            '分享夥伴應自行確認最終發布內容之正確性及合法性，不得因使用廠商提供之素材而免除自身依法應負之責任。',
+            '廠商提供素材中如有疑似不實、誤導或違法內容，分享夥伴應停止使用相關內容，並得向平台反映。',
+        ],
+    },
+    {
+        'title': '第三條 推廣內容與法律責任',
+        'items': [
+            '分享夥伴應以真實使用經驗為基礎進行分享，不得發布虛偽不實、引人錯誤、誇大宣傳或侵害第三人權利之內容。',
+            '分享夥伴發布涉及商品推薦、優惠碼、推廣連結或其他具有商業合作性質之內容時，應依相關法令及發布平台規範，'
+            '以清楚且易於辨識之方式揭露合作或分潤關係。',
+            '分享夥伴應自行確認發布之文字、圖片、影片及其他素材未侵害他人著作權、商標權、肖像權及其他合法權益。',
+            '分享夥伴因自行撰寫、修改或發布之內容違反法令或侵害第三人權益時，應依其實際行為及可歸責事由承擔相關法律責任。',
+            '廠商仍應對其提供之商品資訊、廣告素材及依法應負之廣告主責任負責，不因分享夥伴同意本條款而免除。',
+        ],
+    },
+    {
+        'title': '第四條 平台服務與責任範圍',
+        'items': [
+            '本平台主要提供推廣活動媒合、任務管理、優惠碼、推廣連結及成效追蹤等技術服務。',
+            '本平台不負責逐篇預先審核分享夥伴自行發布之推廣內容，亦不保證廠商提供之素材或分享夥伴發布之內容完全正確、合法。',
+            '平台提供之 AI 文案檢測僅供輔助參考，檢測結果不構成法律意見、廣告審核通過或內容合法性之保證。',
+            '如平台發現推廣內容涉嫌違反法令、侵害第三人權益或違反本平台規範，得要求相關人員說明、修正、移除內容，'
+            '或依情節暫停相關推廣任務。',
+            '本條款不排除或限制本平台、廠商及分享夥伴依法不得免除之責任，各方應依實際行為及可歸責事由承擔相應責任。',
+        ],
+    },
+    {
+        'title': '第五條 任務履行與作品提交',
+        'items': [
+            '分享夥伴應於推廣活動規定期限內完成內容發布，並透過本平台提交正確且可供查閱之作品連結。',
+            '推廣內容應符合活動要求及本條款規範，分享夥伴不得提交虛假、無效或與任務無關之作品連結。',
+            '分享夥伴應依活動規定維持推廣內容之公開或可查閱狀態，不得無故刪除或隱藏。',
+            '未於期限內完成任務或違反活動規範者，本平台得依違規情節記錄違規情形，並依相關合作條款處理。',
+        ],
+    },
+    {
+        'title': '第六條 推廣成效與分潤',
+        'items': [
+            '本平台依專屬優惠碼、推廣連結及符合條件之有效訂單記錄推廣成效。',
+            '分享夥伴之分潤依平台公告之計算規則，以同一推廣任務每月完成之有效銷售件數進行累進制分段計算。',
+            '分潤金額應以平台最終確認之有效交易資料為準，取消、退貨、退款或其他不符合認列條件之訂單，不計入有效分潤。',
+            '分享夥伴應依平台規定完成必要之勞務報酬單申報及相關資料確認，經平台審核後，由平台依批次撥款作業辦理。',
+            '分享夥伴不得以不實交易、虛假訂單、濫用優惠碼或其他不正當方式取得分潤。',
+        ],
+    },
+    {
+        'title': '第七條 違規處理與爭議申訴',
+        'items': [
+            '分享夥伴如違反本條款、推廣活動規範或相關法令，平台得視情節要求改善、暫停任務或限制後續接案資格。',
+            '涉及不實廣告、智慧財產權侵害、消費爭議或其他法律問題時，平台得要求分享夥伴及廠商提供必要說明與證明資料。',
+            '分享夥伴對於違規認定或任務處理結果有異議時，得透過平台客服提出申訴，由平台依相關資料進行查核。',
+            '因推廣內容產生之爭議，應依各方實際行為、契約約定及相關法令認定責任。',
+        ],
+    },
+    {
+        'title': '第八條 條款確認與效力',
+        'items': [
+            '分享夥伴應於每次申請推廣任務前，確認已閱讀並同意本條款及該次活動之推廣要求。',
+            '分享夥伴完成線上勾選並提交申請後，即表示同意遵守本條款。',
+            '平台應保存本次申請所適用之條款版本、同意時間及相關紀錄，以供後續查詢。',
+            '本條款與平台其他合作條款共同適用；如涉及個別活動之特殊規定，應以合法且經分享夥伴明確同意之約定為準。',
+        ],
+    },
+]
+
+
+def _mission_apply_terms_hash():
+    import hashlib
+    import json
+    payload = {
+        'version': MISSION_APPLY_TERMS_VERSION,
+        'title': MISSION_APPLY_TERMS_TITLE,
+        'summary': MISSION_APPLY_TERMS_SUMMARY,
+        'acks': MISSION_APPLY_TERMS_ACKS,
+        'preamble': MISSION_APPLY_TERMS_PREAMBLE,
+        'sections': MISSION_APPLY_TERMS,
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+
+MISSION_APPLY_TERMS_HASH = _mission_apply_terms_hash()

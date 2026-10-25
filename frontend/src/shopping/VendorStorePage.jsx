@@ -5,6 +5,7 @@ import { API_BASE_URL } from '../config';
 import { formatApiError } from '../errorMessage';
 import { ProductCard, formatNTD } from './ShopPage';
 import { addProductToCart } from './cartApi';
+import { trackAddToCart } from '../analytics';
 
 const SORT_OPTIONS = [
   { value: 'latest', label: '最新上架' },
@@ -82,7 +83,7 @@ export default function VendorStorePage({ userRole, onAddToCart }) {
     setTimeout(() => setToastMsg(''), 3000);
   };
 
-  const handleAdd = async (productId) => {
+  const handleAdd = async (productId, product) => {
     if (userRole === 'guest') {
       showToast('需先登入或註冊才能加入購物車喔！');
       return;
@@ -90,6 +91,9 @@ export default function VendorStorePage({ userRole, onAddToCart }) {
     try {
       if (await addProductToCart(productId)) {
         showToast('✓ 已成功加入購物車！');
+        if (product) {
+          trackAddToCart({ id: productId, name: product.Product_name, price: product.discounted_price || product.price });
+        }
         onAddToCart?.();
       } else {
         showToast('加入購物車失敗，請再試一次');
@@ -232,7 +236,7 @@ export default function VendorStorePage({ userRole, onAddToCart }) {
                     price={formatNTD(p.discounted_price || p.price)}
                     stock={p.stock}
                     imageUrl={p.image_url}
-                    onAdd={() => handleAdd(p.Product_id)}
+                    onAdd={() => (p.option_label ? openProduct(p) : handleAdd(p.Product_id, p))}
                     onClick={() => openProduct(p)}
                   />
                 ))}

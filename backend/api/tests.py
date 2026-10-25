@@ -1,9 +1,11 @@
+import hashlib
 import uuid
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
 import requests
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.mail import EmailMessage
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
@@ -17,6 +19,21 @@ from api.models import (
 from payments.models import PaymentTransaction
 
 
+
+from api.test_auth_helpers import AuthClient, auth_header, with_auth_client
+
+
+def _vendor_client(vendor_id="V00001"):
+    """帶廠商登入 token 的 Client：廠商 API 會經過 AuthTokenMiddleware 檢查（見 api/auth_tokens.py）。"""
+    from api.auth_tokens import issue_vendor_token
+
+    vendor = Vendor.objects.filter(vendor_id=vendor_id).first() or Vendor.objects.create(
+        vendor_id=vendor_id, company_name="測試廠商", contact_name="廠商聯絡人",
+        email=f"{vendor_id.lower()}@vendor-client.test", password="x", tax_id="12345678",
+    )
+    return Client(HTTP_AUTHORIZATION=f"Bearer {issue_vendor_token(vendor)}")
+
+@with_auth_client
 class VendorPlatformPaymentReadTests(TestCase):
     """
     vendor.py / platform.py 改成直接讀 Order + PaymentTransaction（不再讀舊版 Payment model）
@@ -25,7 +42,7 @@ class VendorPlatformPaymentReadTests(TestCase):
     """
 
     def setUp(self):
-        self.client = Client()
+        self.client = _vendor_client()
         self.user = User.objects.create(
             role="consumer", name="測試用戶", email="vendor-read-test@example.com",
             password="x", phone="0900000000",
@@ -63,7 +80,8 @@ class VendorPlatformPaymentReadTests(TestCase):
         self.assertIsNotNone(payment)  # 有 PaymentTransaction 時一定要有值，不能是 None
         self.assertEqual(payment["payment_status"], "paid")
         self.assertEqual(payment["payment_method"], "信用卡")
-        self.assertEqual(payment["transaction_id"], "2026081900000001")
+        # 綠界交易編號屬於平台的付款資訊，廠商端不提供（平台買進再賣）
+        self.assertNotIn("transaction_id", payment)
 
     def test_vendor_detail_falls_back_to_order_payment_status_without_transaction(self):
         # 模擬舊版轉帳/貨到付款流程：只有 Order.payment_status 被寫成 paid，沒有 PaymentTransaction
@@ -175,6 +193,7 @@ class VendorPlatformPaymentReadTests(TestCase):
         self.assertEqual(resp.status_code, 404)
 
 
+@with_auth_client
 class ConsumerOrderViewFailedPaymentTests(TestCase):
     """
     GET /api/consumer/order/view —— 付款失敗的訂單不該出現在消費者的「我的訂單」列表/詳情裡，
@@ -249,6 +268,7 @@ class ConsumerOrderViewFailedPaymentTests(TestCase):
         self.assertIn(str(order.order_id), order_ids)
 
 
+@with_auth_client
 class CreateOrderShippingFeeTests(TestCase):
     """
     POST /api/consumer/order/create —— total_amount 之前只算商品小計，漏掉運費，
@@ -324,6 +344,7 @@ class CreateOrderShippingFeeTests(TestCase):
         self.assertIn("運費", fields["ItemName"].split("#"))
 
 
+@with_auth_client
 class CancelOrderTests(TestCase):
     """
     消費者取消訂單：
@@ -337,7 +358,7 @@ class CancelOrderTests(TestCase):
     """
 
     def setUp(self):
-        self.client = Client()
+        self.client = _vendor_client()
         self.user = User.objects.create(
             role="consumer", name="測試用戶", email="cancel-order-test@example.com",
             password="x", phone="0900000000",
@@ -631,7 +652,8 @@ class CancelOrderTests(TestCase):
     def test_vendor_respond_for_order_not_belonging_to_vendor_is_not_found(self):
         order = self.make_order(shipping_status="preparing", order_status="cancel_requested")
 
-        resp = self.client.post(
+        # 用另一個廠商自己的 token 登入（拿別人的 vendor_id 會先被 middleware 擋成 403）
+        resp = _vendor_client("V99999").post(
             "/api/vendor/order/respondCancelRequest",
             data={"vendor_id": "V99999", "order_id": str(order.order_id), "approve": True},
             content_type="application/json",
@@ -884,6 +906,7 @@ class SendGridEmailBackendTests(TestCase):
         self.assertEqual(sent, 0)
 
 
+@with_auth_client
 class SupportChatTests(TestCase):
     """
     客服聊天室：廠商/消費者(含 KOC)各自只有一間持續使用的聊天室，
@@ -892,19 +915,19 @@ class SupportChatTests(TestCase):
     """
 
     def setUp(self):
-        self.client = Client()
         self.vendor = Vendor.objects.create(
             vendor_id="V00001", company_name="測試廠商", contact_name="廠商聯絡人",
             email="support-vendor@example.com", password="x", tax_id="12345678",
         )
+        self.client = _vendor_client()
         self.user = User.objects.create(
             role="consumer", name="測試消費者", email="support-user@example.com",
             password="x", phone="0900000000",
         )
-        # 平台客服端 API 需要帶審核員（或 super_admin）的 Admin_id
+        # 平台客服端 API 需要帶平台客服（或 super_admin）的 Admin_id
         self.support_admin = Admins.objects.create(
             name="客服", email="support-admin@example.com", password="x",
-            role="reviewer", status="active",
+            role="support", status="active",
         )
 
     # ── 廠商端 ──
@@ -1097,6 +1120,7 @@ class SupportChatTests(TestCase):
         self.assertEqual(resp.status_code, 404)
 
 
+@with_auth_client
 class KocMissionExpiryTests(TestCase):
     """
     GET /api/koc/mission/getlist —— 任務是否過期的判斷：不管卡在哪個階段，
@@ -1179,11 +1203,12 @@ class KocMissionExpiryTests(TestCase):
         self.assertFalse(mission["is_expired"])
 
 
+@with_auth_client
 class TaxFormTests(TestCase):
     """
     勞務報酬單（勞報單）：不綁定單一案件，KOC 把「目前所有還沒申報過的分潤」
-    （RemunerationForm.koc，可能來自好幾個不同案件）彙總成一張單，送出雲端
-    連結，平台/財務審核通過或退回。
+    （RemunerationForm.koc，可能來自好幾個不同案件）彙總成一張單，上傳簽好的
+    勞報單檔案（存 R2 私有空間，這裡 mock 掉），平台/財務審核通過或退回。
     """
 
     def setUp(self):
@@ -1202,6 +1227,26 @@ class TaxFormTests(TestCase):
             vendor_id="V00001", company_name="測試廠商", contact_name="廠商聯絡人",
             email="tax-form-vendor@example.com", password="x", tax_id="12345678",
         )
+        # 平台審核 API 要帶管理員登入 token，token 裡的編號要跟參數的 admin_id "1" 一致
+        self.admin = Admins.objects.create(
+            admin_id=1, name="財務", email="tax-form-admin@example.com", password="x",
+            role="finance", status="active",
+        )
+        # R2 不連線：上傳只回假的 key，讀取回傳上傳時的內容
+        self.stored_files = {}
+
+        def fake_store(data, ext, koc_id):
+            key = f"remuneration-forms/{koc_id}/{uuid.uuid4().hex}.{ext}"
+            self.stored_files[key] = data
+            return {"key": key, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+
+        for target, kwargs in [
+            ("api.views.koc.store_tax_form_file", {"side_effect": fake_store}),
+            ("api.tax_form_files.download_private_bytes", {"side_effect": lambda key: self.stored_files[key]}),
+        ]:
+            patcher = patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def make_mission(self, stage="completed"):
         now = timezone.now()
@@ -1219,11 +1264,10 @@ class TaxFormTests(TestCase):
         mission = self.make_mission(stage="completed")
         return Earnings.objects.create(user=self.user, kocmission=mission, amount=amount, status="withdrawable")
 
-    def submit_link(self, url="https://drive.google.com/file/d/abc123/view", user_id=None):
+    def submit_file(self, name="signed.pdf", content=b"%PDF-1.4 signed tax form", user_id=None):
         return self.client.post(
-            "/api/koc/mission/submitTaxFormLink",
-            data={"User_id": user_id or self.user.user_id, "url": url},
-            content_type="application/json",
+            "/api/koc/mission/submitTaxFormFile",
+            data={"User_id": user_id or self.user.user_id, "file": SimpleUploadedFile(name, content)},
         )
 
     # ── 勞報單資料（給前端渲染/列印用） ──
@@ -1243,7 +1287,7 @@ class TaxFormTests(TestCase):
     def test_get_tax_form_data_by_form_id_for_owner(self):
         # 帶 form_id：查看某一張已經送出過的勞報單，金額是申報當下固定住的
         self.make_undeclared_earning(amount=2000)
-        self.submit_link()
+        self.submit_file()
         form = RemunerationForm.objects.get(koc=self.koc)
 
         resp = self.client.get(
@@ -1256,7 +1300,7 @@ class TaxFormTests(TestCase):
 
     def test_get_tax_form_data_by_non_owner_is_forbidden(self):
         self.make_undeclared_earning(amount=2000)
-        self.submit_link()
+        self.submit_file()
         form = RemunerationForm.objects.get(koc=self.koc)
 
         resp = self.client.get(
@@ -1274,13 +1318,13 @@ class TaxFormTests(TestCase):
 
         self.assertEqual(resp.status_code, 404)
 
-    # ── KOC 提交連結 ──
+    # ── KOC 上傳勞報單檔案 ──
 
-    def test_submit_link_aggregates_undeclared_earnings_into_pending_review_form(self):
+    def test_submit_file_aggregates_undeclared_earnings_into_pending_review_form(self):
         self.make_undeclared_earning(amount=1200)
         self.make_undeclared_earning(amount=800)
 
-        resp = self.submit_link()
+        resp = self.submit_file()
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["tax_form_status"], "pending_review")
@@ -1289,49 +1333,65 @@ class TaxFormTests(TestCase):
         form = RemunerationForm.objects.get(koc=self.koc)
         self.assertEqual(form.status, "pending_review")
         self.assertEqual(form.amount, 2000)
-        self.assertEqual(form.cloud_link_url, "https://drive.google.com/file/d/abc123/view")
+        self.assertEqual(form.cloud_link_url, "")
+        file_record = form.files.get()
+        self.assertEqual((file_record.file_name, file_record.content_type, file_record.amount),
+                         ("signed.pdf", "application/pdf", 2000))
+        self.assertEqual(resp.json()["tax_form_file"]["file_id"], file_record.file_id)
         self.assertIsNotNone(form.submitted_at)
         # 被納入的分潤都要標記上這張單，之後才不會被下一張單重複計入
         self.assertEqual(Earnings.objects.filter(user=self.user, remuneration_form__isnull=True).count(), 0)
 
-    def test_submit_link_with_no_undeclared_earnings_is_rejected(self):
-        resp = self.submit_link()
+    def test_submit_file_with_no_undeclared_earnings_is_rejected(self):
+        resp = self.submit_file()
 
         self.assertEqual(resp.status_code, 400)
         self.assertFalse(RemunerationForm.objects.filter(koc=self.koc).exists())
 
-    def test_submit_invalid_url_format_is_rejected(self):
+    def test_submit_rejects_wrong_file_types(self):
         self.make_undeclared_earning(amount=2000)
 
-        resp = self.submit_link(url="not-a-real-url")
+        # 副檔名不在允許清單、內容跟副檔名不符、沒附檔案都擋下，也不會開單
+        for name, content in [("form.docx", b"PK\x03\x04"), ("form.pdf", b"not a pdf"), ("form.png", b"%PDF-1.4")]:
+            resp = self.submit_file(name=name, content=content)
+            self.assertEqual(resp.status_code, 400, name)
+        resp = self.client.post("/api/koc/mission/submitTaxFormFile", data={"User_id": self.user.user_id})
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(RemunerationForm.objects.filter(koc=self.koc).exists())
+
+    def test_submit_rejects_oversized_file(self):
+        self.make_undeclared_earning(amount=2000)
+
+        resp = self.submit_file(content=b"%PDF-" + b"0" * (10 * 1024 * 1024))
 
         self.assertEqual(resp.status_code, 400)
 
-    def test_submit_with_unknown_user_id_is_not_found(self):
-        resp = self.submit_link(user_id=999999)
+    def test_submit_with_unknown_user_id_is_forbidden(self):
+        # 參數的 User_id 跟登入 token 不是同一人，middleware 直接擋下
+        resp = self.submit_file(user_id=999999)
 
-        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(resp.status_code, 403)
 
     def test_cannot_submit_new_form_while_one_is_pending_review(self):
         self.make_undeclared_earning(amount=2000)
-        self.submit_link()
+        self.submit_file()
 
         # 上一張單還在審核中，這之後新增的分潤先不計入，要等下一次開單
         self.make_undeclared_earning(amount=500)
-        resp = self.submit_link(url="https://drive.google.com/file/d/another/view")
+        resp = self.submit_file()
 
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(RemunerationForm.objects.filter(koc=self.koc).count(), 1)
 
     def test_resubmit_after_rejection_clears_reject_reason_and_reopens_review(self):
         self.make_undeclared_earning(amount=2000)
-        self.submit_link()
+        self.submit_file()
         form = RemunerationForm.objects.get(koc=self.koc)
         form.status = "rejected"
-        form.reject_reason = "連結權限未開放"
+        form.reject_reason = "簽名不清楚"
         form.save(update_fields=["status", "reject_reason"])
 
-        resp = self.submit_link(url="https://drive.google.com/file/d/newlink/view")
+        resp = self.submit_file(name="signed-again.jpg", content=b"\xff\xd8\xff\xe0 photo")
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["tax_form_status"], "pending_review")
@@ -1339,31 +1399,32 @@ class TaxFormTests(TestCase):
         form.refresh_from_db()
         self.assertEqual(form.status, "pending_review")
         self.assertIsNone(form.reject_reason)
-        self.assertEqual(form.cloud_link_url, "https://drive.google.com/file/d/newlink/view")
+        # 重新提交是新增一筆檔案，第一次提交的檔案還留著
+        self.assertEqual(list(form.files.values_list("file_name", flat=True)), ["signed-again.jpg", "signed.pdf"])
         # 金額維持退回當時的原始金額，不會因為重新提交而悄悄改變
         self.assertEqual(form.amount, 2000)
 
     def test_submit_after_approval_with_no_new_earnings_is_rejected(self):
         self.make_undeclared_earning(amount=2000)
-        self.submit_link()
+        self.submit_file()
         form = RemunerationForm.objects.get(koc=self.koc)
         form.status = "approved"
         form.save(update_fields=["status"])
 
-        resp = self.submit_link(url="https://drive.google.com/file/d/another/view")
+        resp = self.submit_file()
 
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(RemunerationForm.objects.filter(koc=self.koc).count(), 1)
 
     def test_submit_after_approval_with_new_earnings_opens_new_form(self):
         self.make_undeclared_earning(amount=2000)
-        self.submit_link()
+        self.submit_file()
         form = RemunerationForm.objects.get(koc=self.koc)
         form.status = "approved"
         form.save(update_fields=["status"])
 
         self.make_undeclared_earning(amount=900)
-        resp = self.submit_link(url="https://drive.google.com/file/d/second/view")
+        resp = self.submit_file()
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["amount"], 900)
@@ -1383,7 +1444,7 @@ class TaxFormTests(TestCase):
 
     def test_admin_get_tax_forms_filters_by_status_and_includes_amount(self):
         self.make_undeclared_earning(amount=1500)
-        self.submit_link()
+        self.submit_file()
 
         resp = self.client.get("/api/platform/taxForms/getlist", {"status": "pending_review"})
 
@@ -1402,7 +1463,7 @@ class TaxFormTests(TestCase):
 
     def test_admin_approve_tax_form(self):
         self.make_undeclared_earning(amount=2000)
-        self.submit_link()
+        self.submit_file()
         form = RemunerationForm.objects.get(koc=self.koc)
 
         resp = self.client.post(
@@ -1419,9 +1480,54 @@ class TaxFormTests(TestCase):
         self.assertEqual(form.reviewed_by_admin_id, "1")
         self.assertIsNotNone(form.reviewed_at)
 
+    def test_review_result_is_recorded_on_the_submitted_file(self):
+        self.make_undeclared_earning(amount=2000)
+        self.submit_file()
+        form = RemunerationForm.objects.get(koc=self.koc)
+
+        self.client.post(
+            "/api/platform/taxForms/review",
+            data={"form_id": form.form_id, "admin_id": "1", "action": "reject", "reject_reason": "簽名不清楚"},
+            content_type="application/json",
+        )
+        self.submit_file(name="signed-again.pdf")
+
+        files = list(form.files.order_by("file_id"))
+        self.assertEqual([(f.review_status, f.reject_reason) for f in files],
+                         [("rejected", "簽名不清楚"), ("pending_review", None)])
+        # 財務列表帶出每次提交，新到舊
+        listed = self.client.get("/api/platform/taxForms/getlist", {"admin_id": "1"}).json()["forms"][0]["files"]
+        self.assertEqual([f["file_name"] for f in listed], ["signed-again.pdf", "signed.pdf"])
+
+    def test_file_can_be_viewed_by_owner_and_finance_only(self):
+        self.make_undeclared_earning(amount=2000)
+        file_id = self.submit_file().json()["tax_form_file"]["file_id"]
+
+        resp = self.client.get("/api/koc/mission/taxFormFile", {"User_id": self.user.user_id, "file_id": file_id})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.content, b"%PDF-1.4 signed tax form")
+        self.assertEqual(resp["Content-Type"], "application/pdf")
+        self.assertEqual(resp["Cache-Control"], "private, no-store")
+        self.assertEqual(resp["X-File-Intact"], "true")
+
+        # 別的 KOC 看不到
+        other = AuthClient(user=self.other_user)
+        resp = other.get("/api/koc/mission/taxFormFile", {"User_id": self.other_user.user_id, "file_id": file_id})
+        self.assertEqual(resp.status_code, 403)
+
+        # 財務看得到；審核員（reviewer）看不到
+        resp = self.client.get("/api/platform/taxForms/file", {"admin_id": "1", "file_id": file_id})
+        self.assertEqual(resp.status_code, 200)
+        reviewer = Admins.objects.create(name="審核員", email="tax-form-reviewer@example.com", password="x",
+                                         role="reviewer", status="active")
+        resp = AuthClient(admin=reviewer).get(
+            "/api/platform/taxForms/file", {"admin_id": reviewer.admin_id, "file_id": file_id}
+        )
+        self.assertEqual(resp.status_code, 403)
+
     def test_admin_reject_tax_form_requires_reason(self):
         self.make_undeclared_earning(amount=2000)
-        self.submit_link()
+        self.submit_file()
         form = RemunerationForm.objects.get(koc=self.koc)
 
         resp = self.client.post(
@@ -1437,7 +1543,7 @@ class TaxFormTests(TestCase):
     @patch("api.views.platform.send_tax_form_rejected_email")
     def test_admin_reject_tax_form_sends_notification(self, mock_send_email):
         self.make_undeclared_earning(amount=2000)
-        self.submit_link()
+        self.submit_file()
         form = RemunerationForm.objects.get(koc=self.koc)
 
         resp = self.client.post(
@@ -1457,7 +1563,7 @@ class TaxFormTests(TestCase):
 
     def test_admin_cannot_review_already_approved_form(self):
         self.make_undeclared_earning(amount=2000)
-        self.submit_link()
+        self.submit_file()
         form = RemunerationForm.objects.get(koc=self.koc)
         form.status = "approved"
         form.save(update_fields=["status"])

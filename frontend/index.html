@@ -1,8 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-Hant">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <!-- 網站圖示：ShareBuy logo（由 src/assets/logo.jpg 產生的各尺寸） -->
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ShareBuy</title>
 
@@ -16,7 +20,9 @@
       window.dataLayer = window.dataLayer || [];
       function gtag(){dataLayer.push(arguments);}
       gtag('js', new Date());
-      gtag('config', 'G-4QXT32YR47');
+      // 不自動送 page_view：React 換頁由 App.jsx 每次手動送一次，兩邊都送會重複計算瀏覽量。
+      // GA4 後台的「加強型評估 → 依據瀏覽器記錄事件判斷網頁變更」也要關掉，否則換頁還是會多算一次。
+      gtag('config', 'G-4QXT32YR47', { send_page_view: false });
     </script>
   </head>
   <body>

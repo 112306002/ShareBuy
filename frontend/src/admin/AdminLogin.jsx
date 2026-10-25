@@ -160,7 +160,8 @@ export default function AdminLogin() {
         return;
       }
 
-      localStorage.setItem('admin_token', `admin-session-${data.Admin_id}`);
+      // 後端簽發的登入 token，之後每個平台 API 都會帶上（見 authSession.js）
+      localStorage.setItem('admin_token', data.token);
       localStorage.setItem('admin_email', data.Email);
       localStorage.setItem('admin_id', String(data.Admin_id));
       localStorage.setItem('admin_role', data.Role);
@@ -209,7 +210,7 @@ export default function AdminLogin() {
           </h2>
           <div className="space-y-3">
             <p className="text-brand-dark/80 text-sm lg:text-base leading-relaxed font-medium">
-              管理平台營運、審核 KOC 資格、追蹤專案成效。一切盡在掌握之中。
+              管理平台營運、確認 KOC 資格、追蹤專案成效。一切盡在掌握之中。
             </p>
           </div>
         </div>

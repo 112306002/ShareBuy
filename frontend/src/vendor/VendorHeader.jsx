@@ -8,6 +8,7 @@ import { API_BASE_URL } from '../config';
 import { ICON_BADGE } from '../badgeStyle';
 import LogoIcon from '../assets/logo.jpg';
 import LogoText from '../assets/ShareBuy.png';
+import { checkVendorUnauthorized, clearVendorSession, vendorAuthHeaders } from '../vendorSession';
 
 // 通知的 reference_type 對應到要導去的頁面
 const NOTIFICATION_PATH_MAP = {
@@ -15,14 +16,16 @@ const NOTIFICATION_PATH_MAP = {
   vendor_return: '/vendor/orders',
   vendor_finance: '/vendor/finance',
   vendor_order: '/vendor/orders',
+  vendor_koc: '/vendor/koc',
 };
 
 // 聊天訊息通知：直接打開統一聊天室裡對應的對話
 const CHAT_NOTIFICATION_PATH = {
   // 舊的訂單訊息通知：訂單訊息已併入「顧客訊息」，直接開那個分頁
-  vendor_order_chat: () => '/vendor/chat?tab=inquiry',
-  vendor_inquiry: id => `/vendor/chat?tab=inquiry&room=${encodeURIComponent(id)}`,
-  vendor_koc_chat: id => `/vendor/chat?room=${encodeURIComponent(id)}`,
+  vendor_order_chat: () => '/vendor/chat',
+  vendor_inquiry: id => `/vendor/chat?room=${encodeURIComponent(id)}`,
+  // 舊的 KOC 任務聊天通知：任務聊天已停用，點了改開客服聊天
+  vendor_koc_chat: () => '/vendor/support',
 };
 
 const notificationPath = (n) =>
@@ -53,8 +56,11 @@ export default function VendorHeader() {
 
   const loadNotifications = async (vendorId) => {
     try {
-      const res = await fetch(`${API_BASE_URL}/api/notifications/list?vendor_id=${vendorId}`);
+      const res = await fetch(`${API_BASE_URL}/api/notifications/list?vendor_id=${vendorId}`, {
+        headers: vendorAuthHeaders(),
+      });
       const data = await res.json();
+      if (checkVendorUnauthorized(res, data)) return;
       if (data.success) {
         setNotifData(data);
       }
@@ -89,7 +95,7 @@ export default function VendorHeader() {
       try {
         await fetch(`${API_BASE_URL}/api/notifications/markRead`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...vendorAuthHeaders() },
           body: JSON.stringify({ vendor_id: vendorId, notification_id: n.notification_id }),
         });
         loadNotifications(vendorId);
@@ -103,7 +109,7 @@ export default function VendorHeader() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('vendor_id');
+    clearVendorSession();
     navigate('/vendor-login');
   };
 
@@ -117,7 +123,7 @@ export default function VendorHeader() {
     { label: '活動管理', path: '/vendor/campaigns' },
     { label: '商品管理', path: '/vendor/products' },
     { label: '訂單管理', path: '/vendor/orders' },
-    { label: '審核管理', path: '/vendor/review' },
+    { label: '申請確認', path: '/vendor/review' },
     { label: 'KOC管理', path: '/vendor/koc' },
     { label: '成效分析', path: '/vendor/analytics' },
     { label: '金流管理', path: '/vendor/finance' }

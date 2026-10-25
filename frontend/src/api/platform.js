@@ -87,11 +87,6 @@ export const reviewAdminVendor = (data) => {
   return api.patch('/platform/vendor/review', data)
 }
 
-// 手動新增廠商操作紀錄
-export const createVendorAuditLog = (data) => {
-  return api.post('/platform/vendor/audit', data)
-}
-
 // ======================================================
 // 商品管理（admin 代操任一廠商的商品／組合商品）
 // ======================================================
@@ -170,43 +165,6 @@ export const deleteAdminCampaign = (data) => {
   return api.post('/platform/campaign/delete', data)
 }
 
-export const getAdminApplicationList = (
-  adminId,
-  vendorId,
-  campaignId = '',
-  applicationStatus = ''
-) => {
-  const params = {
-    Admin_id: adminId,
-    vendor_id: vendorId,
-  }
-
-  if (campaignId) {
-    params.campaign_id = campaignId
-  }
-
-  if (applicationStatus) {
-    params.status = applicationStatus
-  }
-
-  return api.get('/platform/application/getlist', { params })
-}
-
-export const reviewAdminApplication = (data) => {
-  return api.post('/platform/application/review', data)
-}
-
-// 審核接案申請時查看 KOC 的過往接案紀錄
-export const getAdminVendorKocHistory = (adminId, vendorId, kocId) => {
-  return api.get('/platform/vendor/koc/history', {
-    params: {
-      Admin_id: adminId,
-      vendor_id: vendorId,
-      koc_id: kocId,
-    },
-  })
-}
-
 // ======================================================
 // 平台資料查詢
 // ======================================================
@@ -214,6 +172,60 @@ export const getAdminVendorKocHistory = (adminId, vendorId, kocId) => {
 // 取得平台總覽
 export const getAdminOverview = () => {
   return api.get('/platform/overview')
+}
+
+// ======================================================
+// 平台客服：退貨處理（退貨由平台處理，商品寄回廠商或平台門市）
+// ======================================================
+
+// 客服工作台：待確認收貨、待退款、待人工退款、逆物流失敗、發票失敗、未讀訊息
+export const getSupportDashboard = () => {
+  return api.get('/platform/support/dashboard')
+}
+
+// 退貨列表；params: { status: 'received' 或 'approved,returning', method: 'home' | 'cvs' }
+export const getPlatformReturns = (params = {}) => {
+  return api.get('/platform/returns', { params })
+}
+
+// 確認退款（帳務＋手續費＋綠界退刷；沒開自動退款時變成待人工退款）
+export const refundPlatformReturn = (data) => {
+  return api.post('/platform/returns/refund', data)
+}
+
+// 人工退款完成後回填綠界退款單號 { return_id, ecpay_refund_trade_no }
+export const markPlatformReturnRefunded = (data) => {
+  return api.post('/platform/returns/manual-refunded', data)
+}
+
+// 商品有問題、不予退款 { return_id, note }
+export const rejectPlatformReturn = (data) => {
+  return api.post('/platform/returns/reject', data)
+}
+
+// 重新建立逆物流 { return_id }
+export const retryPlatformReturnLogistics = (data) => {
+  return api.post('/platform/returns/retry-logistics', data)
+}
+
+// 訂單管理：{ tab, q, page, page_size } → { orders, counts, total }
+export const getPlatformOrders = (params) => {
+  return api.get('/platform/orders', { params })
+}
+
+// 銷售發票開立失敗的訂單
+export const getFailedInvoices = (params = {}) => {
+  return api.get('/platform/orders/invoice/failed', { params })
+}
+
+// 重開銷售發票 { order_id }
+export const retryOrderInvoice = (data) => {
+  return api.post('/platform/orders/invoice/retry', data)
+}
+
+// 重開手續費發票 { batch_id }
+export const retryFeeInvoice = (data) => {
+  return api.post('/platform/vendor/fee-invoice/retry', data)
 }
 
 // 審核工作台：各類待處理事項的數量與等最久的前幾筆（審核員／super_admin）
@@ -229,6 +241,17 @@ export const getAdminAuditLogs = (params = {}) => {
 // 取得優惠碼使用狀況
 export const getAdminCouponUsage = (params = {}) => {
   return api.get('/platform/coupons', { params })
+}
+
+// 廠商停用優惠碼申請（super_admin / reviewer）
+// status：pending / approved / rejected / all
+export const getCouponDisableRequests = (status = 'pending') => {
+  return api.get('/platform/coupon/disableRequests', { params: { status } })
+}
+
+// 審核停用申請；data: { request_id, action: 'approve' | 'reject', review_note }（退回時 review_note 必填）
+export const reviewCouponDisableRequest = (data) => {
+  return api.post('/platform/coupon/disableRequests/review', data)
 }
 
 // 取得成效分析
@@ -306,6 +329,16 @@ export const getAdminKocPayouts = (params = {}) => {
   return api.get('/platform/koc/payouts', { params })
 }
 
+// KOC 分潤摘要：可產生撥款、勞報單審核中、被退回、尚未申報的金額
+export const getKocPayoutSummary = (params = {}) => {
+  return api.get('/platform/koc/payouts/summary', { params })
+}
+
+// 產生本期 KOC 撥款：勞報單都核准、金額達最低撥款金額的 KOC 各產生一筆待撥款
+export const generateKocPayouts = (data = {}) => {
+  return api.post('/platform/koc/payouts/generate', data)
+}
+
 // Admin 確認 KOC 撥款結果
 export const confirmAdminKocPayout = (data) => {
   return api.post('/platform/koc/payout/confirm', data)
@@ -345,6 +378,13 @@ export const getAdminSupportRooms = (participantType) => {
   })
 }
 
+// 客服點開訊息上的問題主題，看那個任務／活動／訂單的資料（任務會附上舊的廠商-KOC 聊天紀錄）
+export const getAdminSupportTopicContext = (roomId, topic) => {
+  return api.get('/platform/support/topicContext', {
+    params: { room_id: roomId, topic_type: topic.type, topic_id: topic.id },
+  })
+}
+
 // 取得聊天室訊息
 export const getAdminSupportMessages = (roomId) => {
   return api.get('/platform/support/getMessages', {
@@ -360,9 +400,11 @@ export const sendAdminSupportMessage = (data) => {
 }
 
 // 標記已讀
-export const markAdminSupportRead = (roomId) => {
+// thread 有給就只標那個對話分頁
+export const markAdminSupportRead = (roomId, thread) => {
   return api.post('/platform/support/markRead', {
     room_id: roomId,
+    ...(thread ? { thread } : {}),
   })
 }
 

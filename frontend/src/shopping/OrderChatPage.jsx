@@ -2,7 +2,6 @@ import { API_BASE_URL } from '../config';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, MessageCircle, Loader2, Send, Package } from 'lucide-react';
 import { getErrorMessage } from '../errorMessage';
-import { OrderTag, showsOrderTag } from '../chatTags';
 import { InquiryProductCard } from './InquiryChatPage';
 import usePolling, { CHAT_POLL_INTERVAL_MS, hasNewMessages } from '../usePolling';
 
@@ -33,6 +32,8 @@ export default function OrderChatPage({ orderId, onBack }) {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
   const [orderSummary, setOrderSummary] = useState(null);
+  // 訂單結束（取消、或完成且過了退貨期）後對話就關閉，不能再傳
+  const [closed, setClosed] = useState(false);
 
   const bottomRef = useRef(null);
   const userId = localStorage.getItem('userId');
@@ -76,6 +77,7 @@ export default function OrderChatPage({ orderId, onBack }) {
         throw new Error(data.err || '訊息載入失敗');
       }
 
+      setClosed(Boolean(data.closed));
       const nextMessages = data.messages || [];
       if (!silent || hasNewMessages(messagesRef.current, nextMessages)) {
         setMessages(nextMessages);
@@ -228,7 +230,6 @@ export default function OrderChatPage({ orderId, onBack }) {
                     )}
                   >
                     {/* 這裡是跟這家廠商的完整對話，標出每段是在講哪張訂單、哪個商品 */}
-                    {showsOrderTag(messages, index) && <OrderTag order={message.order} inverted={isMine} />}
                     <InquiryProductCard product={message.product} inverted={isMine} />
                     {message.content}
                     <div
@@ -246,8 +247,12 @@ export default function OrderChatPage({ orderId, onBack }) {
           ) : (
             <div className="flex flex-col items-center justify-center h-full py-20 text-muted">
               <MessageCircle size={28} className="mb-3 text-edge" />
-              <p className="text-sm font-bold">尚無對話紀錄</p>
-              <p className="text-xs mt-2">有任何關於這筆訂單的問題都可以在這裡詢問廠商</p>
+              <p className="text-sm font-bold">{closed ? '這筆訂單的對話已關閉' : '尚無對話紀錄'}</p>
+              <p className="text-xs mt-2 text-center px-4">
+                {closed
+                  ? '訂單已經結束，如果還有問題，可以從廠商頁詢問廠商或聯絡平台客服'
+                  : '有任何關於這筆訂單的問題都可以在這裡詢問廠商，訂單結束後這個對話會自動關閉'}
+              </p>
             </div>
           )}
 
@@ -259,6 +264,9 @@ export default function OrderChatPage({ orderId, onBack }) {
             <div className="mb-3 text-xs font-bold text-brand">{sendError}</div>
           )}
 
+          {closed ? (
+            <div className="py-2 text-center text-xs font-bold text-muted">這筆訂單已經結束，對話已關閉</div>
+          ) : (
           <div className="flex items-center gap-3">
             <textarea
               rows={1}
@@ -279,6 +287,7 @@ export default function OrderChatPage({ orderId, onBack }) {
               {sending ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}
             </button>
           </div>
+          )}
         </div>
       </div>
     </div>

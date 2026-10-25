@@ -1,13 +1,15 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react'
-import { Plus, Calendar, Users, TrendingUp, Check, ChevronRight, ChevronLeft, Upload, Package, X, Eye, FileText, ArrowRight, Instagram, CheckCircle2, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown } from 'lucide-react'
+import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, ArrowRight, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, Search } from 'lucide-react'
 import { formatCurrency, budgetUsedPct, cn } from './lib/utils'
 import { getVendorProducts, getVendorBundles, createVendorBundle, getVendorCampaigns, createVendorCampaign, updateVendorCampaign, deleteVendorCampaign, getVendorApplications, reviewVendorApplication} from '../api/vendor'
 import { useToast } from './components/ui/Toast'
 import KocHistoryPanel from './KocHistoryPanel'
-import { commissionModeHint, commissionTiersText } from '../commissionText'
 import { useConfirm } from './components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
+import { vendorAuthHeaders } from '../vendorSession'
+import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
+import DescriptionFilesEditor from '../DescriptionFilesEditor'
 
 
 // 取得今天的日期字串 (YYYY-MM-DD)，用於防呆與排程判斷
@@ -117,7 +119,7 @@ function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }) {
   )
 }
 
-const STEPS = ['任務與時程', '推廣商品', '分潤與折扣', '確認發佈']
+const STEPS = ['任務與時程', '推廣商品', '折扣設定', '確認發佈']
 
 // ─── 發佈任務精靈 ────────────────────────────────────────────────────────
 // 組合內容的一列：商品 + 數量
@@ -127,20 +129,7 @@ const newBundleRow = () => ({
   quantity: '1'
 })
 
-// ── KOC 分潤：平台統一的累進制，廠商不能自訂 ──
-// 後端沒回傳時用的預設顯示；實際以後端 platform_commission 為準
-const DEFAULT_PLATFORM_COMMISSION = {
-  mode: 'progressive',
-  label: '累進制 3%–7%',
-  base_rate: '3',
-  tiers: [
-    { name: '第 1 層', min_quantity: 1, max_quantity: 10, rate: '3' },
-    { name: '第 2 層', min_quantity: 11, max_quantity: 50, rate: '5' },
-    { name: '第 3 層', min_quantity: 51, max_quantity: null, rate: '7' },
-  ],
-}
-
-function CampaignWizard({ open, onClose, onComplete, initialData, existingProducts, existingBundles = [], onBundleCreated, platformCommission = DEFAULT_PLATFORM_COMMISSION }) {
+function CampaignWizard({ open, onClose, onComplete, initialData, existingProducts, existingBundles = [], onBundleCreated }) {
   const { toast } = useToast()
   const [step, setStep] = useState(0)
   const [prodMode, setProdMode] = useState('existing')
@@ -152,6 +141,8 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     name: '',
     description: '',
     promoCopy: '',
+    promoCopyFromDescription: false,
+    promoCopyFiles: [],
     budget: '',
 
     startDate: getTodayString(),
@@ -162,6 +153,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     prodId: '',
     prodName: '',
     prodDescription: '',
+    prodDescriptionFiles: [],
     prodPrice: '',
     prodDiscountedPrice: '',
     prodStock: '',
@@ -171,9 +163,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
     discountType: 'percentage',
     discountValue: '',
-    kocCommissionRate: '',
-    // 既有活動的分潤設定（後端的 commission）；新活動用平台設定
-    commission: null,
 
     status: 'draft',
     couponUsed: false,
@@ -237,6 +226,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     try {
       const res = await fetch(`${API_BASE_URL}/api/vendor/product/upload-image`, {
         method: "POST",
+        headers: vendorAuthHeaders(),
         body: formData,
       })
       const data = await res.json()
@@ -290,12 +280,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
   // 就以優惠價為基準去算折扣後金額，而不是用原價。
   const originalPrice = channelDiscountedPrice ?? listPrice
   const discountValue = Number(form.discountValue) || 0
-  // KOC 分潤由平台統一決定：既有活動顯示它建立時存的設定，新活動顯示目前的平台設定
-  const shownCommission = form.commission || platformCommission
-  const commissionRates = (shownCommission.tiers || []).map(tier => Number(tier.rate) || 0)
-  const commissionRate = commissionRates[0] || 0
-  const maxCommissionRate = commissionRates[commissionRates.length - 1] || 0
-
   const estimatedPrice =
     form.discountType === 'percentage'
       ? originalPrice * (1 - discountValue / 100)
@@ -303,10 +287,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
   const safeEstimatedPrice = Math.max(estimatedPrice, 0)
 
-  const estimatedCommission =
-    safeEstimatedPrice * (commissionRate / 100)
-  const maxEstimatedCommission =
-    safeEstimatedPrice * (maxCommissionRate / 100)
 
 
   // ── 同一商品同一時間只能綁一個活動 ──
@@ -388,10 +368,12 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
   // 新組合在送出活動前才真正建立；建立後把 id 記回表單，重送時不會重複建立。
   // 組合內容不完整時回傳 null，呼叫端直接中止。
-  const ensureBundleProductId = async () => {
+  // forDraft=true：組合還沒搭配完整時不擋存草稿，只是這次先不綁商品（回傳 ''）。
+  const ensureBundleProductId = async ({ forDraft = false } = {}) => {
     if (!isNewBundle) return form.prodId
 
     if (bundleError) {
+      if (forDraft) return ''
       toast.error(bundleError)
       return null
     }
@@ -423,6 +405,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       prodId: '',
       prodName: '',
       prodDescription: '',
+      prodDescriptionFiles: [],
       prodPrice: '',
       prodDiscountedPrice: '',
       prodStock: '',
@@ -453,6 +436,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         prodId: '',
         prodName: '',
         prodDescription: '',
+        prodDescriptionFiles: [],
         prodPrice: '',
         prodDiscountedPrice: '',
         prodStock: '',
@@ -469,6 +453,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       prodId: selected.product_id,
       prodName: selected.product_name,
       prodDescription: selected.description || '',
+      prodDescriptionFiles: selected.description_files || [],
       prodPrice: selected.price,
       prodDiscountedPrice:
         selected.discounted_price ?? '',
@@ -483,9 +468,8 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     setIsSaving(true)
 
     try {
-      const productId = await ensureBundleProductId()
-      if (productId === null) return
-      const payload = buildPayload('draft', productId)
+      const productId = await ensureBundleProductId({ forDraft: true })
+      const payload = buildDraftPayload(productId)
 
       let response
 
@@ -508,13 +492,20 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       const savedProductId =
         response.data?.product_id ||
         response.product_id ||
-        form.prodId
+        productId ||
+        ''
+
+      if (response.data?.product_skipped || (isNewBundle && bundleError)) {
+        toast.success('草稿已儲存（商品資料還沒填完整，這次先不綁商品）')
+      } else {
+        toast.success('草稿已儲存')
+      }
 
       onComplete({
         ...form,
         id: savedCampaignId,
         prodId: savedProductId,
-        isBundle: prodMode === 'bundle',
+        isBundle: prodMode === 'bundle' && Boolean(savedProductId),
         status: 'draft',
         spent: form.spent || 0,
         kocCount: form.kocCount || 0,
@@ -580,24 +571,86 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
   
 
+  // 草稿：沒填的欄位送 null（不要 Number('') 變成 0 被後端當成有填），
+  // 沒選商品就不送 product_id，新商品沒填完整就不送 product。
+  const buildDraftPayload = productId => {
+    const numberOrNull = value =>
+      value === '' || value === null || value === undefined || Number.isNaN(Number(value))
+        ? null
+        : Number(value)
+
+    const payload = {
+      vendor_id: localStorage.getItem('vendor_id'),
+      name: form.name.trim(),
+      description: (form.description || '').trim(),
+      promo_copy: (form.promoCopy || '').trim(),
+      promo_copy_from_description: Boolean(form.promoCopyFromDescription),
+      promo_copy_files: form.promoCopyFiles || [],
+      budget: numberOrNull(form.budget),
+      reward_type: 'commission',
+      discount_type: form.discountType || 'percentage',
+      discount_value: numberOrNull(form.discountValue),
+      ...(commissionLocked ? {} : commissionPayload(form)),
+      promo_days: numberOrNull(form.promoDays),
+      start_date: form.startDate || null,
+      end_date: form.recruitEndDate || null,
+      recruit_limit: null,
+      product_description_files: form.prodDescriptionFiles || [],
+      status: 'draft'
+    }
+
+    if (prodMode === 'existing' || prodMode === 'bundle') {
+      if (productId) {
+        payload.product_id = Number(productId)
+        payload.product_description = (form.prodDescription || '').trim()
+      }
+      return payload
+    }
+
+    const newProductComplete =
+      form.prodName.trim() !== '' &&
+      numberOrNull(form.prodPrice) !== null &&
+      numberOrNull(form.prodStock) !== null
+
+    if (newProductComplete) {
+      payload.product = {
+        product_name: form.prodName.trim(),
+        description: (form.prodDescription || '').trim(),
+        price: Number(form.prodPrice),
+        discounted_price: numberOrNull(form.prodDiscountedPrice),
+        stock: Number(form.prodStock),
+        category: (form.prodCategory || '').trim(),
+        image_url: (form.prodImageUrl || '').trim()
+      }
+    } else if (form.prodName.trim()) {
+      // 讓後端回 product_skipped，前端顯示提示
+      payload.product = { product_name: form.prodName.trim() }
+    }
+
+    return payload
+  }
+
   const buildPayload = (campaignStatus, productId = form.prodId) => {
     const basePayload = {
       vendor_id: localStorage.getItem('vendor_id'),
       name: form.name.trim(),
       description: form.description.trim(),
       promo_copy: form.promoCopy.trim(),
+      promo_copy_from_description: Boolean(form.promoCopyFromDescription),
+      promo_copy_files: form.promoCopyFiles || [],
       budget: Number(form.budget),
       reward_type: 'commission',
 
       discount_type: form.discountType,
       discount_value: Number(form.discountValue),
-      // 分潤方式由廠商決定；已有 KOC 接案時設定已鎖定，不送，後端會維持原本的設定
 
       promo_days: Number(form.promoDays),
       start_date: form.startDate,
       end_date: form.recruitEndDate,
       // 活動不再設定招募人數上限（欄位已從表單拿掉），新活動一律不限制
       recruit_limit: null,
+      // 商品簡介附件：新舊商品都帶在最外層，後端寫回活動綁定的商品
+      product_description_files: form.prodDescriptionFiles || [],
       status: campaignStatus
     }
 
@@ -982,12 +1035,12 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
             </>
           )}
 
-          {/* ── 給 KOC 的文案素材 ── */}
+          {/* ── 商品簡介與給 KOC 的推廣文案 ── */}
           <div className="pt-4 mt-2 border-t border-edge flex flex-col gap-4">
             <div>
-              <div className="text-sm font-bold text-ink">給 KOC 的文案素材</div>
+              <div className="text-sm font-bold text-ink">商品簡介與推廣文案</div>
               <p className="text-[11px] text-muted mt-0.5">
-                KOC 接案後會看到這兩段內容，可以參考或直接引用來發文。
+                商品簡介顯示在商城商品頁；推廣文案是給 KOC 接案後參考或直接引用來發文。
               </p>
             </div>
 
@@ -1009,6 +1062,13 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                   ? '會存成這個商品的介紹，商城商品頁也會顯示。'
                   : '選擇商品後會帶入目前的介紹；修改會同步更新商城商品頁。'}
               </p>
+              <DescriptionFilesEditor
+                files={form.prodDescriptionFiles || []}
+                onChange={files => setForm(previous => ({ ...previous, prodDescriptionFiles: files }))}
+                uploadPath="/vendor/product/upload-description-file"
+                extraFields={{}}
+                hint="可上傳商品說明圖或型錄 PDF，會跟上方文字一起顯示在商城商品頁"
+              />
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -1032,17 +1092,56 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                   <span className="text-[10px] text-muted">{form.promoCopy.length} / 5000</span>
                 </div>
               </div>
-              <textarea
-                value={form.promoCopy}
-                onChange={set('promoCopy')}
-                maxLength={5000}
-                rows={7}
-                placeholder={'例：\n☀️ 夏天出門最怕曬黑又黏膩？\n這瓶防曬我已經用了一整個月，清爽到幾乎感覺不到有擦！\n✔ SPF50+ PA++++\n✔ 敏感肌也能用\n👉 用我的專屬折扣碼下單再折 15%'}
-                className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all resize-y placeholder:text-muted/50 whitespace-pre-wrap"
-              />
-              <p className="text-[10px] text-muted ml-1">
-                選填。可直接貼上，或匯入純文字檔；換行與 emoji 都會保留。
-              </p>
+              <label className="flex items-start gap-2 bg-mist border border-edge rounded-xl px-3.5 py-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.promoCopyFromDescription)}
+                  onChange={e => setForm(previous => ({ ...previous, promoCopyFromDescription: e.target.checked }))}
+                  className="mt-0.5 w-4 h-4 accent-brand shrink-0"
+                />
+                <span className="text-xs text-ink">
+                  <span className="font-bold">不另外撰寫，直接使用商品簡介</span>
+                  <span className="block text-[10px] text-muted mt-0.5">KOC 會看到上方的商品簡介（含說明圖／PDF）當作推廣文案，之後修改商品簡介也會同步。</span>
+                </span>
+              </label>
+              {form.promoCopyFromDescription ? (
+                <div className="rounded-xl border border-dashed border-edge bg-white px-4 py-3">
+                  <div className="text-[10px] font-bold text-muted mb-1.5">KOC 會看到的推廣文案</div>
+                  {(form.prodDescription || '').trim() || (form.prodDescriptionFiles || []).length ? (
+                    <>
+                      {(form.prodDescription || '').trim() && (
+                        <p className="text-xs text-ink whitespace-pre-wrap line-clamp-6">{form.prodDescription.trim()}</p>
+                      )}
+                      {(form.prodDescriptionFiles || []).length > 0 && (
+                        <p className="text-[10px] text-muted mt-1.5">另附 {form.prodDescriptionFiles.length} 個說明圖／PDF</p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-xs font-bold text-red-600">商品簡介目前是空的，請先在上方填寫商品簡介或上傳說明圖／PDF。</p>
+                  )}
+                </div>
+              ) : (
+                <>
+                <textarea
+                  value={form.promoCopy}
+                  onChange={set('promoCopy')}
+                  maxLength={5000}
+                  rows={7}
+                  placeholder={'例：\n☀️ 夏天出門最怕曬黑又黏膩？\n這瓶防曬我已經用了一整個月，清爽到幾乎感覺不到有擦！\n✔ SPF50+ PA++++\n✔ 敏感肌也能用\n👉 用我的專屬折扣碼下單再折 15%'}
+                  className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all resize-y placeholder:text-muted/50 whitespace-pre-wrap"
+                />
+                <p className="text-[10px] text-muted ml-1">
+                  選填。可直接貼上，或匯入純文字檔；換行與 emoji 都會保留。
+                </p>
+                <DescriptionFilesEditor
+                  files={form.promoCopyFiles || []}
+                  onChange={files => setForm(previous => ({ ...previous, promoCopyFiles: files }))}
+                  uploadPath="/vendor/product/upload-description-file"
+                  extraFields={{}}
+                  hint="可附上給 KOC 的素材圖或 PDF，KOC 接案後會在推廣文案下方看到"
+                />
+                </>
+              )}
             </div>
           </div>
         </>}
@@ -1092,22 +1191,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
               </div>
             </div>
 
-            <div className="flex flex-col gap-2 w-full">
-              <label className="text-xs font-bold text-muted uppercase tracking-wider">KOC 分潤方式</label>
-
-              <div className="w-full bg-cream border border-edge rounded-xl px-4 py-3">
-                <div className="text-sm font-bold text-ink">{shownCommission.label || '—'}</div>
-                {commissionTiersText(shownCommission) && (
-                  <div className="mt-1 text-xs font-bold text-muted">{commissionTiersText(shownCommission)}</div>
-                )}
-                <div className="mt-1 text-[11px] font-medium text-muted">{commissionModeHint(shownCommission)}</div>
-                <div className="mt-2 flex items-start gap-1.5 text-[11px] font-bold text-muted">
-                  <Lock size={12} className="shrink-0 mt-0.5" />
-                  KOC 分潤由平台統一設定並全部由平台負擔，無法修改
-                </div>
-              </div>
-            </div>
-
             <div className="bg-mist border border-edge rounded-xl p-4 sm:p-5 mt-4 space-y-3">
               <div className="flex justify-between items-center text-sm">
                 <span className="text-muted font-bold">商品原價</span>
@@ -1126,22 +1209,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 <span className="font-black text-ink text-lg">
                   {originalPrice > 0 && form.discountValue !== '' ? formatCurrency(safeEstimatedPrice) : '—'}
                 </span>
-              </div>
-              <div className="flex justify-between items-center text-sm">
-                <span className="text-muted font-bold">每件 KOC 預估分潤</span>
-                <span className="font-black text-brand text-lg">
-                  {originalPrice > 0 && form.discountValue !== ''
-                    ? (maxEstimatedCommission > estimatedCommission
-                        ? `${formatCurrency(estimatedCommission)} ~ ${formatCurrency(maxEstimatedCommission)}`
-                        : formatCurrency(estimatedCommission))
-                    : '—'}
-                </span>
-              </div>
-              {/* KOC 分潤全部由平台負擔，廠商不用另外付費 */}
-              <div className="pt-3 border-t border-edge">
-                <p className="text-[10px] sm:text-[11px] text-muted leading-relaxed">
-                  KOC 分潤全部由平台負擔，您不用另外支付；平台每月依商品收貨成本價撥付貨款給您。
-                </p>
               </div>
             </div>
           </>
@@ -1245,6 +1312,8 @@ export default function Campaigns() {
   const [historyRowId, setHistoryRowId] = useState(null)
   // 已結案的活動獨立放在下方一區，可以收合
   const [showClosed, setShowClosed] = useState(true)
+  // 依活動名稱搜尋
+  const [keyword, setKeyword] = useState('')
   const [kocLoading, setKocLoading] = useState(false)
   const [kocError, setKocError] = useState('')
   const vendorId = localStorage.getItem('vendor_id')
@@ -1254,8 +1323,6 @@ export default function Campaigns() {
   const [productLoading, setProductLoading] = useState(true)
   const [error, setError] = useState('')
   const [items, setItems] = useState([])
-  // 廠商設定分潤時的上下限與最多幾層（後端回傳）
-  const [platformCommission, setPlatformCommission] = useState(DEFAULT_PLATFORM_COMMISSION)
   const [campaignLoading, setCampaignLoading] = useState(true)
   const [wizardOpen, setWizardOpen] = useState(false)
   const [editingDraft, setEditingDraft] = useState(null)
@@ -1351,7 +1418,7 @@ export default function Campaigns() {
           gmv: 0,
           avatar: '👤',
           violationCount: application.koc_violation_count || 0,
-          avgSalesAmount: application.koc_avg_sales_amount
+          avgOrders: application.koc_avg_orders
         }))
       )
     } catch (error) {
@@ -1410,7 +1477,7 @@ export default function Campaigns() {
 
       if (response.data?.success === false) {
         throw new Error(
-          response.data.err || '審核失敗'
+          response.data.err || '確認失敗'
         )
       }
 
@@ -1439,7 +1506,7 @@ export default function Campaigns() {
 
 
       setKocError(
-        getErrorMessage(error, '審核失敗')
+        getErrorMessage(error, '確認失敗')
       )
     } finally {
       setReviewingApplicationId(null)
@@ -1454,6 +1521,8 @@ export default function Campaigns() {
       name: campaign.name,
       description: campaign.description || '',
       promoCopy: campaign.promo_copy || '',
+      promoCopyFromDescription: Boolean(campaign.promo_copy_from_description),
+      promoCopyFiles: campaign.promo_copy_files || [],
       budget: Number(campaign.budget || 0),
 
       startDate: campaign.start_date || '',
@@ -1471,23 +1540,29 @@ export default function Campaigns() {
           ? String(product.discount_value)
           : '',
 
-      kocCommissionRate:
-        product.koc_commission_rate !== undefined
-          ? String(product.koc_commission_rate)
-          : '',
-      // 分潤方式（後端的 commission：mode / label / tiers）與編輯表單用的欄位
-      commission: campaign.commission || null,
 
       prodId: product.product_id || '',
       isBundle: Boolean(product.is_bundle),
       prodName: product.product_name || '',
       prodDescription: product.description || '',
+      prodDescriptionFiles: product.description_files || [],
       prodPrice: product.price || '',
       prodDiscountedPrice: product.discounted_price ?? '',
       prodStock: product.stock ?? '',
       prodCategory: product.category || '',
       prodImageUrl: product.image_url || '',
       thumbnail: product.image_url || '📦',
+
+      // 草稿存檔時沒填的預算 / 折扣，後端會存成 0；讀回來當成沒填
+      ...(campaign.status === 'draft'
+        ? {
+            budget: Number(campaign.budget || 0) > 0 ? Number(campaign.budget) : '',
+            discountValue:
+              product.discount_value !== undefined && Number(product.discount_value) > 0
+                ? String(product.discount_value)
+                : '',
+          }
+        : {}),
 
       status: campaign.status || 'draft',
       couponUsed: Boolean(campaign.coupon_used),
@@ -1499,28 +1574,34 @@ export default function Campaigns() {
   }
 
 
-  useEffect(() => {
-    async function loadCampaigns() {
-      if (!vendorId) {
-        setError('尚未登入廠商帳號')
-        setCampaignLoading(false)
-        return
-      }
+  // silent：背景同步用（平台端代為上架、修改的活動會自動出現），不顯示載入中與錯誤
+  async function loadCampaigns({ silent = false } = {}) {
+    if (!vendorId) {
+      setError('尚未登入廠商帳號')
+      setCampaignLoading(false)
+      return
+    }
 
-      try {
+    try {
+      if (!silent) {
         setCampaignLoading(true)
         setError('')
-        const response = await getVendorCampaigns(vendorId)
-        setItems((response.data.campaigns || []).map(mapCampaignFromApi))
-        if (response.data.platform_commission) setPlatformCommission(response.data.platform_commission)
-      } catch (error) {
-        setError(getErrorMessage(error, '任務資料載入失敗'))
-      } finally {
-        setCampaignLoading(false)
       }
+      const response = await getVendorCampaigns(vendorId)
+      setItems((response.data.campaigns || []).map(mapCampaignFromApi))
+    } catch (error) {
+      if (!silent) setError(getErrorMessage(error, '任務資料載入失敗'))
+    } finally {
+      if (!silent) setCampaignLoading(false)
     }
+  }
+
+  useEffect(() => {
     loadCampaigns()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vendorId])
+
+  usePolling(() => loadCampaigns({ silent: true }), CATALOG_SYNC_INTERVAL_MS, Boolean(vendorId))
 
   useEffect(() => {
       async function loadProducts() {
@@ -1557,11 +1638,16 @@ export default function Campaigns() {
     )
   }
 
-  const openItems = items.filter(c => c.status !== 'closed')
-  const closedItems = items.filter(c => c.status === 'closed')
+  const searchText = keyword.trim().toLowerCase()
+  const shownItems = searchText
+    ? items.filter(c => (c.name || '').toLowerCase().includes(searchText))
+    : items
+  const openItems = shownItems.filter(c => c.status !== 'closed')
+  const closedItems = shownItems.filter(c => c.status === 'closed')
   const campaignSections = [
     { key: 'open', items: openItems, show: true },
-    { key: 'closed', items: closedItems, show: showClosed },
+    // 搜尋時已結案的也直接展開，才看得到搜尋結果
+    { key: 'closed', items: closedItems, show: showClosed || Boolean(searchText) },
   ].filter(section => section.items.length > 0)
 
   return (
@@ -1573,7 +1659,18 @@ export default function Campaigns() {
           推廣活動與商品總覽
         </h2>
 
-        <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:w-auto">
+          <div className="relative w-full sm:w-56">
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
+            <input
+              type="text"
+              value={keyword}
+              onChange={e => setKeyword(e.target.value)}
+              placeholder="搜尋活動名稱..."
+              className="w-full pl-10 pr-4 py-2.5 bg-white border border-edge rounded-full text-xs sm:text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all shadow-sm"
+            />
+          </div>
+        <div className="flex items-center gap-3 justify-between sm:justify-end">
           {/* 視圖切換 */}
           <div className="flex bg-white border border-edge rounded-full overflow-hidden shadow-sm p-1">
             <button
@@ -1598,7 +1695,14 @@ export default function Campaigns() {
             <Plus size={16} /> 發佈 KOC 推廣活動
           </Button>
         </div>
+        </div>
       </div>
+
+      {items.length > 0 && searchText && shownItems.length === 0 && (
+        <div className="py-10 text-center text-sm font-bold text-muted">
+          找不到名稱包含「{keyword.trim()}」的活動
+        </div>
+      )}
 
       {items.length === 0 && (
         <div className="py-20 text-center text-sm font-bold text-muted">
@@ -1606,7 +1710,7 @@ export default function Campaigns() {
         </div>
       )}
 
-      {items.length > 0 && openItems.length === 0 && (
+      {items.length > 0 && !searchText && openItems.length === 0 && (
         <div className="py-10 text-center text-sm font-bold text-muted">
           目前沒有進行中的活動
         </div>
@@ -1779,7 +1883,6 @@ export default function Campaigns() {
         existingProducts={existingProducts}
         existingBundles={existingBundles}
         onBundleCreated={() => setProductsVersion(version => version + 1)}
-        platformCommission={platformCommission}
       />
 
       {/* 任務詳細資料 Modal */}
@@ -1827,9 +1930,6 @@ export default function Campaigns() {
                       {selectedTask.discountType === 'fixed'
                         ? `直接折價 ${formatCurrency(Number(selectedTask.discountValue || 0))}`
                         : `折扣優惠 ${selectedTask.discountValue || 0}%`}
-                    </span>
-                    <span className="text-brand">
-                      KOC 分潤 {selectedTask.commission?.label || `${selectedTask.kocCommissionRate || 0}%`}
                     </span>
                   </div>
                 </div>
@@ -1891,7 +1991,7 @@ export default function Campaigns() {
             <table className="w-full text-left border-collapse min-w-[800px]">
               <thead>
                 <tr className="bg-mist border-b border-edge sticky top-0 z-10">
-                  {['KOC 資訊', '審核狀態', '歷史違規', '平均接案銷售額', '帶來訂單', '創造 GMV', '審核'].map(h => (
+                  {['KOC 資訊', '確認狀態', '歷史違規', '平均接案訂單', '帶來訂單', '創造 GMV', '確認'].map(h => (
                     <th
                       key={h}
                       className={cn(
@@ -1958,7 +2058,7 @@ export default function Campaigns() {
                             koc.status === 'approved' ? 'bg-green-50 text-green-700' : 
                             koc.status === 'rejected' ? 'bg-red-50 text-red-600' : 'bg-brand-soft text-brand'
                           )}>
-                          {{ pending: '待審核', approved: '已通過', rejected: '已拒絕' }[koc.status] || koc.status}
+                          {{ pending: '待確認', approved: '已確認合作', rejected: '已婉拒' }[koc.status] || koc.status}
                         </span>
                       </td>
 
@@ -1976,7 +2076,7 @@ export default function Campaigns() {
                       </td>
 
                       <td className="p-4 sm:p-5 text-sm font-bold text-ink">
-                        {koc.avgSalesAmount != null ? formatCurrency(koc.avgSalesAmount) : '—'}
+                        {koc.avgOrders != null ? `${koc.avgOrders.toFixed(1)} 筆` : '—'}
                       </td>
 
                       <td className="p-4 sm:p-5 text-sm font-black text-ink">{koc.orders}</td>
@@ -2004,7 +2104,7 @@ export default function Campaigns() {
                           </div>
                         ) : (
                           <span className="text-xs font-bold text-muted whitespace-nowrap">
-                            已完成審核
+                            已確認
                           </span>
                         )}
                       </td>

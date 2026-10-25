@@ -5,7 +5,7 @@ KOC / 廠商的核准、退回只有 super_admin / reviewer 能做；finance 帳
 from django.test import TestCase, RequestFactory
 
 from api.models import Admins, KOC, User, Vendor
-from api.views.platform import admin_vendor_audit, admin_vendor_review, koc_approve, koc_reject
+from api.views.platform import admin_vendor_review, koc_approve, koc_reject
 
 
 class AdminReviewRoleTest(TestCase):
@@ -32,8 +32,6 @@ class AdminReviewRoleTest(TestCase):
             (koc_approve, {'koc_id': self.koc.koc_id, 'admin_id': self.finance.admin_id}, 'post'),
             (koc_reject, {'koc_id': self.koc.koc_id, 'admin_id': self.finance.admin_id,
                           'reject_reason': '資料不完整'}, 'post'),
-            (admin_vendor_audit, {'Admin_id': self.finance.admin_id, 'Vendor_id': self.vendor.vendor_id,
-                                  'Action_type': 'approve_vendor'}, 'post'),
             (admin_vendor_review, {'Admin_id': self.finance.admin_id, 'Vendor_id': self.vendor.vendor_id,
                                    'Status': 'approved'}, 'patch'),
         ]
@@ -76,12 +74,19 @@ class ReviewerReadApiRoleTest(TestCase):
     def test_review_only_apis(self):
         v = self.views
         for view in (v.admin_vendor_detail, v.koc_get_pending_list, v.koc_get_list, v.koc_get_detail,
-                     v.get_consumers, v.get_consumer_orders, v.get_all_missions, v.get_earnings_tracking,
-                     self.support.admin_support_get_rooms):
+                     v.get_consumers, v.get_consumer_orders, v.get_all_missions, v.get_earnings_tracking):
             for admin in (self.finance, self.catalog):
                 self.assertEqual(self._get(view, admin).status_code, 403, view.__name__)
             self.assertEqual(self._get(view).status_code, 400, view.__name__)  # 沒帶 Admin_id
             self.assertNotEqual(self._get(view, self.reviewer).status_code, 403, view.__name__)
+
+    def test_support_chat_is_for_support_role(self):
+        support_admin = Admins.objects.create(
+            name='客服', email='support@roles.test', password='x', role='support', status='active')
+        for admin in (self.reviewer, self.finance, self.catalog):
+            self.assertEqual(self._get(self.support.admin_support_get_rooms, admin).status_code, 403)
+        res = self._get(self.support.admin_support_get_rooms, support_admin, participant_type='vendor')
+        self.assertEqual(res.status_code, 200)
 
     def test_vendor_list_allows_catalog(self):
         self.assertEqual(self._get(self.views.admin_vendor_list, self.catalog).status_code, 200)
@@ -138,12 +143,10 @@ class ReviewDashboardTest(TestCase):
         self.assertEqual(res.data['counts'], {
             'pending_vendors': 1,
             'pending_kocs': 1,
-            'pending_applications': 1,
             'overdue_missions': 1,
-            'unread_support': 1,
+            'pending_coupon_disables': 0,
         })
         self.assertEqual(res.data['pending_vendors'][0]['name'], '待審廠商')
-        self.assertEqual(res.data['pending_applications'][0]['vendor_id'], 'V00010')
 
     def test_catalog_cannot_open_dashboard(self):
         from api.views.platform import admin_review_dashboard

@@ -1,7 +1,11 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Heart, ShoppingBag, Star, Store, ChevronRight, MessageCircle } from 'lucide-react';
+import { ArrowLeft, Heart, ShoppingBag, Store, ChevronLeft, ChevronRight, MessageCircle, Lock } from 'lucide-react';
+import api from '../api/index';
+import { trackAddToCart } from '../analytics';
+import ProductBriefFiles from '../ProductBriefFiles';
+import CollapsibleContent from '../CollapsibleContent';
 
 export default function ProductDetailPage({
   onBack, onGoCart, onBuyNow, onAddToCart, userRole, onNavigate, product,
@@ -10,12 +14,23 @@ export default function ProductDetailPage({
   const [toastMsg, setToastMsg] = useState("");
   const [quantity, setQuantity] = useState(1);
   const [activeTab, setActiveTab] = useState('description');
-  const [isLoading, setIsLoading] = useState(false);
   const [relatedProducts, setRelatedProducts] = useState([]);
   const [campaignData, setCampaignData] = useState(null);
   const [isFavorited, setIsFavorited] = useState(false);
 
   const [productDetail, setProductDetail] = useState(null);
+  // 商品頁輪播照片與選項（例如顏色）：從商品詳情 API 拿，列表傳進來的資料沒有這些
+  const [images, setImages] = useState([]);
+  const [activeImage, setActiveImage] = useState(0);
+  const [optionLabel, setOptionLabel] = useState("");
+  const [options, setOptions] = useState([]);
+  const [selectedOptionId, setSelectedOptionId] = useState(null);
+  const selectedOption = options.find(option => option.option_id === selectedOptionId) || null;
+  const hasOptions = options.length > 0;
+  // 有選項時，庫存看選到的那個選項；還沒選就看全部加總
+  const availableStock = hasOptions
+    ? (selectedOption ? selectedOption.stock : options.reduce((sum, option) => sum + option.stock, 0))
+    : (productDetail?.stock ?? 0);
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -49,9 +64,7 @@ export default function ProductDetailPage({
         price: `NTD$ ${product.discounted_price || product.price}`,
         rawPrice: Number(product.discounted_price || product.price) || 0,
         stock: Number(product.stock ?? 0),
-        rating: 4.8,
         description: product.description || "",
-        reviewsCount: 0,
         vendorId: product.Vendor_id || "",
         vendorName: product.Vendor_name || product.Vendor_id || "",
         promoDesc: "",
@@ -61,6 +74,46 @@ export default function ProductDetailPage({
       });
     }
   }, [product]);
+
+  useEffect(() => {
+    setImages(product?.image_url ? [product.image_url] : []);
+    setActiveImage(0);
+    setQuantity(1);
+    setOptions([]);
+    setOptionLabel("");
+    setSelectedOptionId(null);
+    if (!product?.Product_id) return;
+
+    let cancelled = false;
+    fetch(`${API_BASE_URL}/api/consumer/product/detail?Product_id=${product.Product_id}`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (cancelled || !data) return;
+        if (Array.isArray(data.image_urls) && data.image_urls.length) setImages(data.image_urls);
+        setOptions(Array.isArray(data.options) ? data.options : []);
+        setOptionLabel(data.option_label || "");
+        setProductDetail(prev => (prev ? {
+          ...prev,
+          stock: Number(data.stock ?? prev.stock),
+          description: data.description ?? prev.description,
+          descriptionFiles: Array.isArray(data.description_files) ? data.description_files : [],
+        } : prev));
+      })
+      .catch(() => { });
+    return () => { cancelled = true; };
+  }, [product?.Product_id, product?.image_url]);
+
+  const requireOption = () => {
+    if (hasOptions && !selectedOption) {
+      showToast(`請先選擇${optionLabel || "商品選項"}`);
+      return false;
+    }
+    if (selectedOption && selectedOption.stock < (Number(quantity) || 1)) {
+      showToast(`${selectedOption.name} 庫存只剩 ${selectedOption.stock} 件`);
+      return false;
+    }
+    return true;
+  };
 
   // 依實際登入的使用者，向後端查詢這個商品是否已在收藏清單內
   useEffect(() => {
@@ -89,15 +142,11 @@ export default function ProductDetailPage({
 
     const fetchCampaign = async () => {
       try {
-        const res = await fetch(
-          `${API_BASE_URL}/api/consumer/product/campaign?Product_id=${product.Product_id}`
-        );
-
-        if (!res.ok) {
-          throw new Error("取得商品活動失敗");
-        }
-
-        const data = await res.json();
+        // 用帶登入 token 的 api 呼叫：後端依登入者判斷能不能看優惠折扣
+        const res = await api.get('/consumer/product/campaign', {
+          params: { Product_id: product.Product_id },
+        });
+        const data = res.data;
         if (!cancelled) {
           setCampaignData(data?.campaign_id ? data : null);
         }
@@ -112,7 +161,7 @@ export default function ProductDetailPage({
     return () => {
       cancelled = true;
     };
-  }, [product?.Product_id]);
+  }, [product?.Product_id, userRole]);
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -129,6 +178,8 @@ export default function ProductDetailPage({
       showToast("此商品已下架，無法加入購物車");
       return;
     }
+
+    if (!requireOption()) return;
 
     const userId = localStorage.getItem("userId");
 
@@ -147,7 +198,8 @@ export default function ProductDetailPage({
         body: JSON.stringify({
           Cart_id: cartId,
           Product_id: productDetail.id,
-          Quantity: 1,
+          Quantity: Number(quantity) || 1,
+          Option_id: selectedOption?.option_id || null,
         }),
       });
 
@@ -156,18 +208,13 @@ export default function ProductDetailPage({
         showToast("✓ 已成功加入購物車！");
 
         // GA4：加入購物車事件，用於計算「有多少人對商品產生興趣」
-        if (typeof window.gtag === 'function') {
-          window.gtag('event', 'add_to_cart', {
-            currency: 'TWD',
-            value: productDetail.rawPrice || 0,
-            items: [{
-              item_id: String(productDetail.id),
-              item_name: productDetail.name,
-              price: productDetail.rawPrice || 0,
-              quantity: 1,
-            }],
-          });
-        }
+        trackAddToCart({
+          id: productDetail.id,
+          name: productDetail.name,
+          price: productDetail.rawPrice || 0,
+          quantity: Number(quantity) || 1,
+          variant: selectedOption?.name,
+        });
       } else {
         showToast("加入購物車失敗，請再試一次");
       }
@@ -201,9 +248,14 @@ export default function ProductDetailPage({
       return;
     }
 
+    if (!requireOption()) return;
+
     onBuyNow?.({
       productId,
-      name: productDetail.name,
+      optionId: selectedOption?.option_id || null,
+      optionName: selectedOption?.name || '',
+      productName: productDetail.name,
+      name: selectedOption ? `${productDetail.name}（${selectedOption.name}）` : productDetail.name,
       price,
       qty,
       imageUrl: productDetail.imageUrl || "",
@@ -211,28 +263,11 @@ export default function ProductDetailPage({
     });
   };
 
+  // 推薦商品直接換到那個商品的網址，照片、選項、活動、收藏狀態才會跟著重新載入
+  // （以前只在這頁換文字，照片和選項還停在上一個商品）
   const handleRecommendClick = (p) => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    setIsLoading(true);
-
-    setTimeout(() => {
-      const rawPrice = Number(p.discounted_price ?? p.price) || 0;
-
-      setProductDetail((prev) => ({
-        ...prev,
-        id: p.Product_id,
-        name: p.Product_name,
-        price: `NTD$ ${rawPrice}`,
-        rawPrice,
-        description: p.description || "",
-        vendorId: p.Vendor_id || "",
-        vendorName: p.Vendor_name || p.Vendor_id || "",
-        imageUrl: p.image_url || "",
-      }));
-      setCampaignData(null);
-      setQuantity(1);
-      setIsLoading(false);
-    }, 400);
+    onNavigate?.('product_detail', p);
   };
 
   const handleContactVendor = () => {
@@ -297,13 +332,49 @@ export default function ProductDetailPage({
           返回商品列表
         </button>
 
-        <div className={`flex flex-col md:flex-row gap-5 md:gap-12 lg:gap-16 mb-10 md:mb-16 transition-opacity duration-300 ${isLoading ? 'opacity-30' : 'opacity-100'}`}>
+        <div className={`flex flex-col md:flex-row gap-5 md:gap-12 lg:gap-16 mb-10 md:mb-16`}>
 
-          <div className="w-full md:w-[45%] aspect-square rounded-2xl md:rounded-3xl flex items-center justify-center shadow-sm relative overflow-hidden transition-all duration-500" style={productDetail.imageUrl ? undefined : { background: productDetail.gradient }}>
-            {productDetail.imageUrl ? (
-              <img src={productDetail.imageUrl} alt={productDetail.name} className="w-full h-full object-cover" />
-            ) : (
-              <svg className="h-16 w-16 md:h-24 md:w-24 text-black/10" fill="currentColor" viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 4c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zm-3 8.5h9V19H5l5.5-7 3.5 4.5z" /></svg>
+          <div className="w-full md:w-[45%] flex flex-col gap-2 md:gap-3">
+            <div className="w-full aspect-square rounded-2xl md:rounded-3xl flex items-center justify-center shadow-sm relative overflow-hidden transition-all duration-500" style={images[activeImage] ? undefined : { background: productDetail.gradient }}>
+              {images[activeImage] ? (
+                <img src={images[activeImage]} alt={productDetail.name} className="w-full h-full object-cover" />
+              ) : (
+                <svg className="h-16 w-16 md:h-24 md:w-24 text-black/10" fill="currentColor" viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-5 4c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zm-3 8.5h9V19H5l5.5-7 3.5 4.5z" /></svg>
+              )}
+              {images.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveImage((activeImage - 1 + images.length) % images.length)}
+                    className="absolute left-2 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-full bg-white/80 text-ink shadow hover:bg-white"
+                    aria-label="上一張"
+                  >
+                    <ChevronLeft size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveImage((activeImage + 1) % images.length)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-full bg-white/80 text-ink shadow hover:bg-white"
+                    aria-label="下一張"
+                  >
+                    <ChevronRight size={18} />
+                  </button>
+                </>
+              )}
+            </div>
+            {images.length > 1 && (
+              <div className="flex gap-2 overflow-x-auto hide-scrollbar">
+                {images.map((url, index) => (
+                  <button
+                    key={url}
+                    type="button"
+                    onClick={() => setActiveImage(index)}
+                    className={`h-14 w-14 md:h-16 md:w-16 shrink-0 overflow-hidden rounded-lg md:rounded-xl border-2 ${index === activeImage ? 'border-ink' : 'border-transparent opacity-70 hover:opacity-100'}`}
+                  >
+                    <img src={url} alt={`${productDetail.name} ${index + 1}`} className="h-full w-full object-cover" />
+                  </button>
+                ))}
+              </div>
             )}
           </div>
 
@@ -340,12 +411,41 @@ export default function ProductDetailPage({
 
             <div className="font-black text-xl md:text-2xl text-ink mb-4 md:mb-6">{productDetail.price}</div>
 
+            {hasOptions && (
+              <div className="mb-4 md:mb-6">
+                <label className="block text-[11px] md:text-xs font-bold text-muted mb-2 uppercase">
+                  {optionLabel || "選項"}{selectedOption ? `：${selectedOption.name}` : ""}
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {options.map(option => {
+                    const soldOut = option.stock <= 0;
+                    const active = option.option_id === selectedOptionId;
+                    return (
+                      <button
+                        key={option.option_id}
+                        type="button"
+                        disabled={soldOut}
+                        onClick={() => { setSelectedOptionId(option.option_id); setQuantity(1); }}
+                        className={`rounded-full border px-4 py-2 text-xs md:text-sm font-bold transition-colors ${
+                          active ? 'border-ink bg-ink text-white'
+                            : soldOut ? 'border-edge bg-mist text-muted/60 line-through cursor-not-allowed'
+                              : 'border-edge bg-white text-ink hover:border-ink'
+                        }`}
+                      >
+                        {option.name}{soldOut ? '（售完）' : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="mb-6 md:mb-8">
               <label className="block text-[11px] md:text-xs font-bold text-muted mb-2 uppercase">數量</label>
               <div className="flex items-center bg-white border border-edge rounded-full w-fit overflow-hidden h-10 md:h-12">
                 <button onClick={() => setQuantity(Math.max(1, quantity - 1))} className="w-10 md:w-12 h-full text-muted hover:bg-cream hover:text-ink transition-colors flex items-center justify-center font-bold text-base md:text-lg">-</button>
                 <span className="w-8 md:w-10 text-center font-bold text-ink text-sm md:text-base">{quantity}</span>
-                <button onClick={() => setQuantity(quantity + 1)} className="w-10 md:w-12 h-full text-muted hover:bg-cream hover:text-ink transition-colors flex items-center justify-center font-bold text-base md:text-lg">+</button>
+                <button onClick={() => setQuantity(Math.min(Math.max(availableStock, 1), quantity + 1))} className="w-10 md:w-12 h-full text-muted hover:bg-cream hover:text-ink transition-colors flex items-center justify-center font-bold text-base md:text-lg">+</button>
               </div>
             </div>
 
@@ -354,7 +454,7 @@ export default function ProductDetailPage({
                 <div className="flex-1 bg-gray-200 text-gray-500 py-3.5 md:py-4 rounded-xl md:rounded-full font-bold tracking-wide text-center text-sm md:text-base">
                   此商品已下架
                 </div>
-              ) : productDetail.stock <= 0 ? (
+              ) : availableStock <= 0 ? (
                 <div className="flex-1 bg-gray-200 text-gray-500 py-3.5 md:py-4 rounded-xl md:rounded-full font-bold tracking-wide text-center text-sm md:text-base">
                   已售完
                 </div>
@@ -380,7 +480,7 @@ export default function ProductDetailPage({
                 <h3 className="font-bold text-ink mb-1 md:mb-2">廠商</h3>
                 {productDetail.vendorId ? (
                   <Link to={`/store/${productDetail.vendorId}`} className="text-brand font-bold hover:underline">
-                    {productDetail.vendorName}（查看這個廠商的所有商品）
+                    {productDetail.vendorName}
                   </Link>
                 ) : (
                   <p>{productDetail.vendorName}</p>
@@ -392,18 +492,24 @@ export default function ProductDetailPage({
                     <h3 className="font-bold text-ink mb-1 md:mb-2">活動名稱</h3>
                     <p>{campaignData.name}</p>
                   </div>
-                  <div>
-                    <h3 className="font-bold text-ink mb-1 md:mb-2">活動描述</h3>
-                    <p>{campaignData.description || "暫無描述"}</p>
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-ink mb-1 md:mb-2">優惠折扣</h3>
-                    <p className="text-brand font-medium">
-                      {campaignData.discount_type === 'percentage'
-                        ? `${campaignData.discount_value}% off`
-                        : `折 $${campaignData.discount_value}`}
-                    </p>
-                  </div>
+                  {/* 優惠折扣只給這個活動接案成功的 KOC 看（後端決定）；還沒接案的 KOC 顯示解鎖提示，消費者不顯示 */}
+                  {campaignData.discount_unlocked ? (
+                    <div>
+                      <h3 className="font-bold text-ink mb-1 md:mb-2">優惠折扣</h3>
+                      <p className="text-brand font-medium">
+                        {campaignData.discount_type === 'percentage'
+                          ? `${campaignData.discount_value}% off`
+                          : `折 $${campaignData.discount_value}`}
+                      </p>
+                    </div>
+                  ) : userRole === 'koc' && (
+                    <div>
+                      <h3 className="font-bold text-ink mb-1 md:mb-2">優惠折扣</h3>
+                      <p className="inline-flex items-center gap-1.5 text-muted">
+                        <Lock size={13} className="shrink-0" /> 接案成功後解鎖
+                      </p>
+                    </div>
+                  )}
                   <div>
                     <h3 className="font-bold text-ink mb-1 md:mb-2">活動期間</h3>
                     <p>{new Date(campaignData.start_date).toLocaleDateString("zh-TW")} ~ {new Date(campaignData.end_date).toLocaleDateString("zh-TW")}</p>
@@ -415,9 +521,17 @@ export default function ProductDetailPage({
             </div>
           )}
           {activeTab === 'description' && (
-            <div className="text-xs md:text-sm text-muted leading-relaxed whitespace-pre-line">
-              {productDetail.description || "暫無詳細描述"}
+            <CollapsibleContent maxHeight={640}>
+            <div className="space-y-4">
+              {(productDetail.description || !productDetail.descriptionFiles?.length) && (
+                <div className="text-xs md:text-sm text-muted leading-relaxed whitespace-pre-line">
+                  {productDetail.description || "暫無詳細描述"}
+                </div>
+              )}
+              {/* 廠商提供的商品說明圖、型錄 PDF，跟文字介紹一起顯示 */}
+              <ProductBriefFiles files={productDetail.descriptionFiles} />
             </div>
+            </CollapsibleContent>
           )}
         </div>
 
@@ -436,10 +550,6 @@ export default function ProductDetailPage({
                 <div className="px-1">
                   <div className="text-xs md:text-sm font-medium text-ink mb-1 line-clamp-2 leading-snug">{p.name}</div>
                   <div className="font-black text-sm md:text-base text-ink">{p.price}</div>
-                  <div className="mt-0.5 md:mt-1 flex items-center gap-1 md:gap-1.5 text-[10px] md:text-xs text-muted">
-                    <span className="text-gold tracking-widest text-[8px] md:text-[10px]">★★★★★</span>
-                    <span>(120)</span>
-                  </div>
                 </div>
               </div>
             ))}

@@ -1,5 +1,5 @@
 import logging
-import random
+import secrets
 from datetime import timedelta
 
 from django.contrib.auth.hashers import check_password
@@ -10,7 +10,6 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework import status
 from api.models import User, PasswordResetCode, EmailVerificationCode, LoginHistory
-from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth.hashers import make_password, check_password
 from api.emails import send_password_reset_email, send_email_verification_email
 
@@ -25,7 +24,8 @@ PHONE_PLACEHOLDER_EMAIL_SUFFIX = '@phone.local'
 
 
 def _generate_verification_code():
-    return f"{random.randint(0, 999999):06d}"
+    # 驗證碼要用 secrets：random 是可預測的亂數，不能拿來產生驗證用的密碼
+    return f"{secrets.randbelow(1_000_000):06d}"
 
 
 ## 使用者註冊
@@ -236,19 +236,8 @@ def user_login(request):
             status=status.HTTP_403_FORBIDDEN
         )
 
-    # 產生 JWT token（用 user_id 當作識別）
-    # 因為我們用自訂 User model 不是 Django 內建 auth.User
-    # 所以手動產生 token
-    from rest_framework_simplejwt.tokens import AccessToken
-    import uuid
-
-    # 用 Django 內建 auth.User 來產生 token（暫時方案）
-    from django.contrib.auth.models import User as AuthUser
-    auth_user, created = AuthUser.objects.get_or_create(
-        username=user.user_id,
-        defaults={'email': user.email}
-    )
-    refresh = RefreshToken.for_user(auth_user)
+    # 登入 token：自己簽發、記著 user_id（見 api/auth_tokens.py），不再借用 Django 內建 auth.User
+    from api.auth_tokens import issue_user_token
 
     # 記錄登入紀錄
     try:
@@ -269,7 +258,8 @@ def user_login(request):
         'success': True,
         'userId': user.user_id,
         'role': int(user.role),
-        'token': str(refresh.access_token),
+        # 之後每個需要登入的 API 都要帶 Authorization: Bearer <token>（見 api/auth_tokens.py）
+        'token': issue_user_token(user),
     }, status=status.HTTP_200_OK)
 
 
@@ -294,7 +284,7 @@ def forgot_password(request):
             status=status.HTTP_404_NOT_FOUND
         )
 
-    code = f"{random.randint(0, 999999):06d}"
+    code = _generate_verification_code()
     PasswordResetCode.objects.create(
         user=user,
         code=code,
@@ -438,7 +428,11 @@ def change_password(request):
     user.password_updated_at = timezone.now()
     user.save()
 
+    from api.auth_tokens import issue_user_token
+
     return Response({
         'success': True,
         'message': '密碼已更新',
+        # 改密碼後舊的 token 全部失效（其他裝置會被登出），這台換成新 token 繼續使用
+        'token': issue_user_token(user),
     }, status=status.HTTP_200_OK)

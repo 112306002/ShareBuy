@@ -3,13 +3,18 @@ import { commissionTiersText } from '../commissionText';
 import { Image as ImageIcon, CheckCircle2, PackageCheck, Info } from 'lucide-react';
 import api from '../api/index';
 import { formatApiError } from '../errorMessage';
+import { useToast } from '../vendor/components/ui/Toast';
+import MissionApplyTermsModal from './MissionApplyTermsModal';
 
 export default function ApplyPage() {
+  const { toast } = useToast();
   const user_id = localStorage.getItem('userId');
   const koc_id = localStorage.getItem('kocId');
   const [activeTab, setActiveTab] = useState('pending');
   const [showModal, setShowModal] = useState(false);
   const [currentTask, setCurrentTask] = useState(null);
+  // 正在確認申請條款的活動（null 代表條款視窗關閉）
+  const [termsProduct, setTermsProduct] = useState(null);
   const [pendingProducts, setPendingProducts] = useState([]);
   const [appliedProducts, setAppliedProducts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -73,34 +78,39 @@ export default function ApplyPage() {
     return () => controller.abort();
   }, [user_id]);
 
-  const handleApply = async (product) => {
+  // 點「申請」先開條款確認視窗，勾選同意後才真的送出（submitApply）
+  const handleApply = (product) => {
     if (!koc_id) {
-      alert('找不到 KOC 身分資訊，請重新登入或重新切換 KOC 身分後再試');
+      toast.error('找不到 KOC 身分資訊，請重新登入或重新切換 KOC 身分後再試');
       return;
     }
+    setTermsProduct(product);
+  };
 
-    try {
-      const res = await api.post('/koc/application/applyMission', {
-        koc_id: koc_id,
-        campaign_id: product.id,
-        order_id: product.order_id,
-      });
+  // 由 MissionApplyTermsModal 呼叫：成功時關閉視窗，失敗時 throw 讓視窗顯示錯誤
+  // （409 條款已更新會由視窗重新讀取條款）
+  const submitApply = async (termsVersion) => {
+    const product = termsProduct;
+    const res = await api.post('/koc/application/applyMission', {
+      koc_id: koc_id,
+      campaign_id: product.id,
+      order_id: product.order_id,
+      terms_version: termsVersion,
+      terms_agreed: true,
+    });
 
-      if (res.data.success) {
-        setCurrentTask(product);
-        setPendingProducts(prev => prev.filter(p => p.id !== product.id));
-        setAppliedProducts(prev => [
-          { ...product, status: '審核中' },
-          ...prev
-        ]);
-        setShowModal(true);
-      } else {
-        alert(formatApiError(res.data.err) || '申請失敗');
-      }
-    } catch (err) {
-      console.error(err);
-      alert('申請失敗，請稍後再試');
+    if (!res.data.success) {
+      throw new Error(formatApiError(res.data.err) || '申請失敗');
     }
+
+    setTermsProduct(null);
+    setCurrentTask(product);
+    setPendingProducts(prev => prev.filter(p => p.id !== product.id));
+    setAppliedProducts(prev => [
+      { ...product, status: '確認中' },
+      ...prev
+    ]);
+    setShowModal(true);
   };
 
   const currentList = activeTab === 'pending' ? pendingProducts : appliedProducts;
@@ -262,6 +272,14 @@ export default function ApplyPage() {
       </div>
 
       {/* 申請成功彈窗 */}
+      {termsProduct && (
+        <MissionApplyTermsModal
+          campaign={termsProduct}
+          onClose={() => setTermsProduct(null)}
+          onSubmit={submitApply}
+        />
+      )}
+
       {showModal && currentTask && (
         <div className="fixed inset-0 bg-ink/40 backdrop-blur-sm flex items-center justify-center z-[100] animate-in fade-in duration-300 p-4">
           <div className="bg-white rounded-2xl md:rounded-[2rem] p-8 md:p-12 max-w-md w-full shadow-2xl text-center animate-in zoom-in-95 duration-300 border border-edge">

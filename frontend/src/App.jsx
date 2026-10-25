@@ -15,7 +15,6 @@ import EarningsDetailPage from './koc/EarningsDetailPage';
 import ProductDetailPage from './koc/ProductDetailPage';
 import ApplyKOCPage from './koc/ApplyKOCPage';
 import KocIntroPage from './shopping/KocIntroPage';
-import ChatPage from './koc/ChatPage';
 import TaxFormPrintView from './koc/TaxFormPrintView';
 
 // === Shopping 相關頁面 ===
@@ -27,6 +26,7 @@ import CartPage from './shopping/CartPage';
 import CheckoutPage from './shopping/CheckoutPage';
 import PaymentResultPage from './shopping/PaymentResultPage';
 import ECPayStoreResult from './shopping/ECPayStoreResult';
+import ErpApiDocs from './developers/ErpApiDocs';
 import OrdersPage from './shopping/OrdersPage';
 import OrderChatPage from './shopping/OrderChatPage';
 import InquiryChatPage from './shopping/InquiryChatPage';
@@ -54,7 +54,8 @@ const VIEW_TO_PATH = {
   shop: '/shop',
   cart: '/cart',
   checkout: '/checkout',
-  chat: '/chat',
+  // 以前的「接案聊天」頁已停用，任務問題改找客服
+  chat: '/support',
   home: '/home',
   task_detail: '/task',
   profile: '/profile',
@@ -96,15 +97,16 @@ function getViewKeyFromPath(pathname) {
 function Sidebar({ currentView, onNavigate, userRole }) {
   const [expandedMenu, setExpandedMenu] = useState('home');
 
+  // group：KOC 工作（接案、收益）／購物／帳號設定，不同組之間畫分隔線（手機版選單 koc/Header.jsx 同樣分組）
   const allMenuItems = [
-    { icon: <Briefcase size={18} />, label: '我的接案', view: 'home', role: 'koc' },
-    { icon: <Sparkles size={18} />, label: '申請成為KOC', view: 'applyKoc', role: 'shopper' },
-    { icon: <FileText size={18} />, label: '我的訂單', view: 'orders' },
-    { icon: <MessageCircle size={18} />, label: '我的訊息', view: 'messages' },
-    { icon: <Heart size={18} />, label: '我的收藏', view: 'favorites' },
-    { icon: <TrendingUp size={18} />, label: '我的收益', view: 'earnings', role: 'koc' },
-    { icon: <User size={18} />, label: '個人資訊', view: 'profile' },
-    { icon: <Lock size={18} />, label: '登入與安全', view: 'security' },
+    { icon: <Briefcase size={18} />, label: '我的接案', view: 'home', role: 'koc', group: 'koc' },
+    { icon: <TrendingUp size={18} />, label: '我的收益', view: 'earnings', role: 'koc', group: 'koc' },
+    { icon: <Sparkles size={18} />, label: '申請成為KOC', view: 'applyKoc', role: 'shopper', group: 'shop' },
+    { icon: <FileText size={18} />, label: '我的訂單', view: 'orders', group: 'shop' },
+    { icon: <MessageCircle size={18} />, label: '我的訊息', view: 'messages', group: 'shop' },
+    { icon: <Heart size={18} />, label: '我的收藏', view: 'favorites', group: 'shop' },
+    { icon: <User size={18} />, label: '個人資訊', view: 'profile', group: 'account' },
+    { icon: <Lock size={18} />, label: '登入與安全', view: 'security', group: 'account' },
   ];
 
   const menuItems = allMenuItems.filter(item => {
@@ -119,9 +121,11 @@ function Sidebar({ currentView, onNavigate, userRole }) {
         {menuItems.map((item, index) => {
           const isActive = currentView === item.view || (item.subItems && item.subItems.some(sub => sub.view === currentView));
           const isExpanded = expandedMenu === item.view;
+          const startsNewGroup = index > 0 && menuItems[index - 1].group !== item.group;
 
           return (
             <div key={index} className="flex flex-col">
+              {startsNewGroup && <div className="mx-3 mb-2 border-t border-edge" />}
               <div
                 onClick={() => {
                   if (item.subItems) {
@@ -166,6 +170,12 @@ function Sidebar({ currentView, onNavigate, userRole }) {
 
 // 商品詳細頁：從網址拿 productId，優先用路由 state 帶來的完整商品資料（點擊進入時最快），
 // 沒有的話（例如重新整理）就用 id 重新打 API 拿。
+function LegacyKocChatRedirect() {
+  const location = useLocation();
+  const mission = new URLSearchParams(location.search).get('mission');
+  return <Navigate to={mission ? `/support?topic_type=mission&topic_id=${encodeURIComponent(mission)}` : '/support'} replace />;
+}
+
 function ProductDetailRoute({ userRole, onAddToCart, onBuyNow, favorites, onToggleFavorite }) {
   const { id } = useParams();
   const location = useLocation();
@@ -414,7 +424,9 @@ function MainSystem() {
   // 所以每次路由變化時手動送出一次 page_view 事件給 GA4。
   useEffect(() => {
     if (typeof window.gtag === 'function') {
+      // GA4 的 page_view 看 page_location（完整網址）；page_path 是舊版 Universal Analytics 的參數
       window.gtag('event', 'page_view', {
+        page_location: window.location.href,
         page_path: location.pathname + location.search,
         page_title: document.title,
       });
@@ -505,9 +517,9 @@ function MainSystem() {
       return;
     }
 
-    // KOC 接案聊天室：帶 kocmission_id 讓 ChatPage 自動選中該任務的對話
+    // 舊的 KOC 接案聊天通知：接案聊天已停用，改開客服聊天並預先選好這個任務當問題主題
     if (targetView === 'koc_chat') {
-      navigate(`/chat?mission=${data}`);
+      navigate(`/support?topic_type=mission&topic_id=${encodeURIComponent(data)}`);
       return;
     }
 
@@ -645,6 +657,9 @@ function MainSystem() {
 
               const checkoutItem = {
                 productId: item.productId,
+                optionId: item.optionId || null,
+                optionName: item.optionName || '',
+                productName: item.productName || item.name,
                 name: item.name,
                 price,
                 qty,
@@ -700,7 +715,8 @@ function MainSystem() {
           element={<ECPayStoreResult />}
         />
 
-        <Route path="/chat" element={<ChatPage />} />
+        {/* 舊的接案聊天網址：接案聊天已停用，帶任務的話直接進客服聊天並選好這個任務 */}
+        <Route path="/chat" element={<LegacyKocChatRedirect />} />
 
         <Route path="/tax-form-print" element={<TaxFormPrintView />} />
         <Route path="/tax-form-print/:formId" element={<TaxFormPrintView />} />
@@ -887,6 +903,8 @@ export default function App() {
       <Route path="/*" element={<MainSystem />} />
       <Route path="/vendor-login" element={<VendorLogin />} />
       <Route path="/vendor/*" element={<VendorApp />} />
+      {/* 廠商 ERP 串接 API 說明（公開頁面，給廠商的工程師看） */}
+      <Route path="/developers/erp" element={<ErpApiDocs />} />
 
       <Route path="/admin-login" element={<AdminLogin />} />
       <Route path="/admin/*" element={<AdminApp />} />

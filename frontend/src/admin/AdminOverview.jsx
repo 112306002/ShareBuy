@@ -12,7 +12,9 @@ import { getErrorMessage } from '../errorMessage';
 import SiteTrafficChart from './SiteTrafficChart';
 import RecentActivity from './RecentActivity';
 import ReviewDesk from './ReviewDesk';
+import SupportDesk from './SupportDesk';
 import { exportOverviewReport } from './overviewReport';
+import { useToast } from '../vendor/components/ui/Toast';
 
 function InputField({ label, ...props }) {
   return (
@@ -30,11 +32,13 @@ function InputField({ label, ...props }) {
 const ADMIN_ROLE_LABELS = {
   super_admin: '超級管理員',
   finance: '財務管理',
-  reviewer: '審核員',
+  reviewer: '營運專員',
   catalog: '上架人員',
+  support: '平台客服',
 };
 
 export default function AdminOverview({ currentRole }) {
+  const { toast } = useToast();
   
   // 平台數據狀態 (對應 API: GET /admin/overview)
   const [stats, setStats] = useState({
@@ -122,7 +126,7 @@ export default function AdminOverview({ currentRole }) {
     try {
       await exportOverviewReport({ canViewFinance });
     } catch (err) {
-      alert(getErrorMessage(err, '報表匯出失敗，請稍後再試'));
+      toast.error(getErrorMessage(err, '報表匯出失敗，請稍後再試'));
     } finally {
       setExporting(false);
     }
@@ -147,7 +151,7 @@ export default function AdminOverview({ currentRole }) {
         Password: newAdmin.password,
         Role: newAdmin.role,
       });
-      alert(`已建立管理員帳號：${response.data.Name}（${response.data.Email}）`);
+      toast.success(`已建立管理員帳號：${response.data.Name}（${response.data.Email}）`);
       setShowAddAdminModal(false);
       setNewAdmin(EMPTY_ADMIN);
     } catch (err) {
@@ -216,11 +220,12 @@ export default function AdminOverview({ currentRole }) {
 
       {/* 審核員（與 super_admin）的待辦清單 */}
       {(currentRole === 'reviewer' || currentRole === 'super_admin') && <ReviewDesk />}
+      {(currentRole === 'support' || currentRole === 'super_admin') && <SupportDesk />}
 
       {/* =========================================
           數據卡片區 
       ========================================== */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-6">
         
         <div className="bg-white p-5 sm:p-6 rounded-[1.5rem] shadow-sm border border-edge hover:border-gold transition-all group">
           <div className="flex justify-between items-start mb-2">
@@ -294,7 +299,7 @@ export default function AdminOverview({ currentRole }) {
       {/* =========================================
           下方佈局：圖表 (左) 與 系統動態 (右)
       ========================================== */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 pt-4 sm:pt-6 md:pt-8">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 sm:gap-6 pt-4 sm:pt-6 md:pt-8">
         
         {/* 左側：網站流量趨勢（GA4） */}
         <SiteTrafficChart />
@@ -356,9 +361,10 @@ export default function AdminOverview({ currentRole }) {
                   onChange={(e) => setNewAdmin({...newAdmin, role: e.target.value})}
                   className="w-full rounded-xl border border-edge bg-mist px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-bold text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 appearance-none cursor-pointer"
                 >
-                  <option value="reviewer">審核員 (Reviewer) - 審核廠商、KOC 與接案申請</option>
+                  <option value="reviewer">營運專員 (Reviewer) - 確認廠商、KOC 與接案申請</option>
                   <option value="finance">財務管理 (Finance) - 月結對帳與撥款簽核</option>
                   <option value="catalog">上架人員 (Catalog) - 上架商品、組合與活動</option>
+                  <option value="support">平台客服 (Support) - 退貨處理與客服聊天室</option>
                   <option value="super_admin">超級管理員 (Super Admin) - 系統最高權限</option>
                 </select>
               </div>

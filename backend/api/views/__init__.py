@@ -5,6 +5,7 @@ from .koc import (
     get_available_campaign_list,
     get_applied_campaign_list,
     apply_mission,
+    mission_apply_terms,
     mission_submit,
     get_application_list,
     mission_get_detail,
@@ -21,12 +22,8 @@ from .koc import (
     koc_link_redirect,
     save_draft,
     koc_apply,
-    get_or_create_chat_room,
-    get_chat_history,
-    send_chat_message,
-    koc_chatroom_getlist,
-    koc_chatroom_mark_read,
-    submit_tax_form_link,
+    submit_tax_form_file,
+    koc_tax_form_file,
     get_tax_form_data,
 )
 # 有新寫的 function 就要補進來
@@ -52,6 +49,8 @@ from .platform import (
     admin_revert_mission_stage,
     admin_list_return_disputes,
     admin_resolve_return_dispute,
+    admin_coupon_disable_list,
+    admin_coupon_disable_review,
 )
 
 from .admin_auth import (

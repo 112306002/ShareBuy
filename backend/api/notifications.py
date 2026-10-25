@@ -58,7 +58,7 @@ def _stale_chat_groups(user_id=None, vendor_id=None):
     """
     from datetime import timedelta
     from django.utils import timezone
-    from api.models import InquiryMessage, Message
+    from api.models import InquiryMessage
 
     cutoff = timezone.now() - timedelta(hours=CHAT_UNREAD_NOTIFY_AFTER_HOURS)
     groups = {}
@@ -69,9 +69,15 @@ def _stale_chat_groups(user_id=None, vendor_id=None):
         })
         group['body'] = message.content  # 訊息依時間由舊到新，最後留下的是最新一則
 
+    def stale(queryset):
+        # 已結束訂單的對話兩邊都看不到了，不再提醒
+        from api.views.inquiry import open_messages
+
+        return open_messages(list(queryset))[0]
+
     if vendor_id:
         # 顧客訊息（商品詢問、訂單訊息都在同一個對話）
-        for m in (
+        for m in stale(
             InquiryMessage.objects
             .filter(room__vendor_id=vendor_id, sender_role='user', is_read=False, created_at__lte=cutoff)
             .select_related('room__user')
@@ -79,22 +85,9 @@ def _stale_chat_groups(user_id=None, vendor_id=None):
         ):
             add(('vendor_inquiry', str(m.room_id)), 'order',
                 f'{_display_name(m.room.user)} 的訊息已超過 {CHAT_UNREAD_NOTIFY_AFTER_HOURS} 小時未讀', m)
-        # KOC 任務聊天
-        for m in (
-            Message.objects
-            .filter(
-                room__kocmission__application__campaign__vendor_id=vendor_id,
-                sender_role='koc', is_read=False, created_at__lte=cutoff,
-            )
-            .select_related('room__kocmission__application__campaign')
-            .order_by('created_at', 'message_id')
-        ):
-            campaign = m.room.kocmission.application.campaign
-            add(('vendor_koc_chat', str(m.room_id)), 'koc',
-                f'KOC 在「{campaign.name}」的訊息已超過 {CHAT_UNREAD_NOTIFY_AFTER_HOURS} 小時未讀', m)
     elif user_id:
         # 廠商回覆（商品詢問、訂單訊息都在同一個對話），點通知會打開跟這家廠商的對話
-        for m in (
+        for m in stale(
             InquiryMessage.objects
             .filter(room__user_id=user_id, sender_role='vendor', is_read=False, created_at__lte=cutoff)
             .select_related('room__vendor')
@@ -102,20 +95,6 @@ def _stale_chat_groups(user_id=None, vendor_id=None):
         ):
             add(('inquiry', str(m.room.vendor_id)), 'order',
                 f'{m.room.vendor.company_name} 的訊息已超過 {CHAT_UNREAD_NOTIFY_AFTER_HOURS} 小時未讀', m)
-        # KOC 接案聊天：reference_id 帶 kocmission_id，前端點通知會打開該任務的對話
-        for m in (
-            Message.objects
-            .filter(
-                room__kocmission__koc__user_id=user_id,
-                sender_role='vendor', is_read=False, created_at__lte=cutoff,
-            )
-            .select_related('room__kocmission__application__campaign__vendor')
-            .order_by('created_at', 'message_id')
-        ):
-            campaign = m.room.kocmission.application.campaign
-            vendor_name = campaign.vendor.company_name if campaign.vendor_id else '廠商'
-            add(('koc_chat', str(m.room.kocmission_id)), 'koc',
-                f'{vendor_name} 的訊息已超過 {CHAT_UNREAD_NOTIFY_AFTER_HOURS} 小時未讀', m)
 
     return groups
 

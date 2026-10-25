@@ -5,6 +5,21 @@ import api from '../api/index';
 // Earnings.status 對外的 integer code：0=待轉帳(withdrawable), 1=已轉帳(transferred)
 const STATUS_LABEL = { 0: '待轉帳', 1: '已轉帳' };
 
+// 分潤比例：顯示這筆實際套用的級距（累進制跨層時拆開，例如「3% × 2 件、5% × 2 件」）；
+// 後端拿不到級距（舊資料）時才用金額換算的比例
+function rateText(item) {
+  const segments = item.breakdown?.segments || [];
+  if (segments.length === 1) return `${segments[0].rate}%`;
+  if (segments.length > 1) return segments.map(s => `${s.rate}% × ${s.quantity} 件`).join('、');
+  return item.commissionRate ? `${item.commissionRate}%` : '—';
+}
+
+function unitRangeText(item) {
+  const { first_unit: first, last_unit: last } = item.breakdown || {};
+  if (!first) return '';
+  return first === last ? `本月第 ${first} 件` : `本月第 ${first}–${last} 件`;
+}
+
 export default function EarningsDetailPage({ onBack }) {
   const user_id = localStorage.getItem('userId'); // 每次渲染重新讀取，避免登入前就被凍結
   const [loading, setLoading] = useState(true);
@@ -22,6 +37,7 @@ export default function EarningsDetailPage({ onBack }) {
             task: item.campaign_name || '-',
             status: STATUS_LABEL[item.status],
             commissionRate: item.commission_rate,
+            breakdown: item.commission_breakdown,
           })));
         }
       } catch (err) {
@@ -77,10 +93,11 @@ export default function EarningsDetailPage({ onBack }) {
                   </div>
                   <div className="flex justify-between items-end mt-1">
                     <div className="flex flex-col gap-1">
-                      {item.commissionRate && (
-                        <span className="text-[10px] text-muted font-medium">
-                          分潤比例 {item.commissionRate}%
-                        </span>
+                      <span className="text-[10px] text-muted font-medium">
+                        分潤比例 {rateText(item)}
+                      </span>
+                      {unitRangeText(item) && (
+                        <span className="text-[10px] text-muted/70">{unitRangeText(item)}</span>
                       )}
                     </div>
                     <div className={`text-[10px] font-bold px-2 py-1 rounded-md ${
@@ -96,7 +113,12 @@ export default function EarningsDetailPage({ onBack }) {
                   {/* 金額使用焦糖橘色強調 */}
                   <div className="font-bold text-brand text-base">{item.amount}</div>
                   <div className="font-bold text-ink truncate pr-4">{item.task}</div>
-                  <div className="text-muted font-medium">{item.commissionRate ? `${item.commissionRate}%` : '—'}</div>
+                  <div className="text-muted font-medium">
+                    <div>{rateText(item)}</div>
+                    {unitRangeText(item) && (
+                      <div className="text-[11px] text-muted/70 mt-0.5">{unitRangeText(item)}</div>
+                    )}
+                  </div>
                   {/* 根據狀態變色 */}
                   <div className={`font-bold ${item.status === '待轉帳' ? 'text-brand' : 'text-ink'}`}>
                     {item.status}

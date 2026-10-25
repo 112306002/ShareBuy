@@ -7,6 +7,8 @@ import {
   getPostalCode,
 } from "../taiwanAddress";
 import { formatApiError, getErrorMessage } from '../errorMessage';
+import { gaItem, trackEvent, trackSelectPromotionOnce } from '../analytics';
+import { useToast } from "../vendor/components/ui/Toast";
 
 function CheckIcon({ className = "" }) {
   return (
@@ -52,36 +54,6 @@ function CardIcon() {
   );
 }
 
-function TransferIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-4 w-4"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-    >
-      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z" />
-      <path d="M7 10h10M7 14h6" />
-    </svg>
-  );
-}
-
-function CodIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-4 w-4"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-    >
-      <circle cx="12" cy="12" r="10" />
-      <path d="M12 6v6l4 2" />
-    </svg>
-  );
-}
-
 function ShieldIcon() {
   return (
     <svg
@@ -96,10 +68,11 @@ function ShieldIcon() {
   );
 }
 
+// 目前只開放信用卡（綠界）：付款結果由綠界伺服器通知後端，前端不能自己宣告「已付款」。
+// 轉帳、貨到付款以前是前端直接把訂單標成已付款，但平台沒有收款流程
+// （沒有匯款帳號與對帳、物流也沒有代收貨款），等這些流程做好再加回來。
 const METHODS = [
   { key: "card", label: "信用卡", Icon: CardIcon },
-  { key: "transfer", label: "轉帳", Icon: TransferIcon },
-  { key: "cod", label: "貨到付款", Icon: CodIcon },
 ];
 
 function digitsOnly(s) {
@@ -114,6 +87,17 @@ function formatNTD(amount) {
       ? Math.round(value).toLocaleString("zh-TW")
       : "0"
   }`;
+}
+
+// 欄位缺漏／格式錯誤的紅色樣式（品牌色是紫色，錯誤要用紅色才看得出來）
+const FIELD_ERROR_CLASS = "border-[#D93025] bg-[#FFF5F5]";
+
+function FieldError({ children }) {
+  return (
+    <p className="mt-1.5 md:mt-2 text-[10px] md:text-[11px] font-bold text-[#D93025]">
+      {children}
+    </p>
+  );
 }
 
 function isValidReceiverName(name) {
@@ -152,11 +136,11 @@ function submitEcpayForm({ action, method, fields }) {
 }
 
 export default function CheckoutPage({
-  onPaid,
   onBack,
   onGoToLogin,
   cartItems = [],
 }) {
+  const { toast } = useToast();
   const userId = localStorage.getItem("userId");
   const isLoggedIn = Boolean(userId);
 
@@ -479,6 +463,43 @@ export default function CheckoutPage({
 
   const canPay = isLoggedIn && shippingValid;
 
+  // 按下「確認並支付」但資料沒填完時才開始標紅，避免一進頁面就整片紅色
+  const [showFieldErrors, setShowFieldErrors] = useState(false);
+  const fieldRefs = {
+    recipient: useRef(null),
+    phone: useRef(null),
+    city: useRef(null),
+    district: useRef(null),
+    address: useRef(null),
+    store: useRef(null),
+  };
+
+  const missingFields = [
+    !receiverNameValid && { key: "recipient", label: "收件人姓名" },
+    !recipientPhoneValid && { key: "phone", label: "收件人電話" },
+    ...(shippingMethod === "home"
+      ? [
+          !recipientCity && { key: "city", label: "縣市" },
+          !recipientDistrict && { key: "district", label: "鄉鎮市區" },
+          !recipientAddress.trim() && { key: "address", label: "詳細地址" },
+        ]
+      : [!selectedStore?.store_id && { key: "store", label: "取貨門市" }]),
+  ].filter(Boolean);
+
+  const fieldHasError = (key) =>
+    showFieldErrors && missingFields.some(field => field.key === key);
+
+  // 資料沒填完時按下支付：標紅所有缺漏欄位、跳出提示，並捲到第一個要填的欄位
+  const revealMissingFields = () => {
+    setShowFieldErrors(true);
+    toast.error(`請完成以下資料：${missingFields.map(field => field.label).join("、")}`);
+    const first = fieldRefs[missingFields[0]?.key]?.current;
+    if (first) {
+      first.scrollIntoView({ behavior: "smooth", block: "center" });
+      first.focus({ preventScroll: true });
+    }
+  };
+
   // ============================
   // 開啟綠界選店 popup
   // ============================
@@ -512,7 +533,7 @@ export default function CheckoutPage({
     );
 
     if (!popup) {
-      alert(
+      toast.error(
         "瀏覽器阻擋了彈出視窗，請允許彈出視窗後再試一次。"
       );
       return;
@@ -598,14 +619,12 @@ export default function CheckoutPage({
           return;
         }
 
-        // GA4：消費者成功套用 KOC 優惠碼，視為「導流連結點擊/使用」事件
-        if (typeof window.gtag === 'function') {
-          window.gtag('event', 'select_promotion', {
-            promotion_id: data.Promotion_code,
-            promotion_name: data.Campaign_name,
-            creative_slot: auto ? 'koc_promo_link' : 'checkout_coupon_input',
-          });
-        }
+        // GA4：消費者成功套用 KOC 優惠碼，視為「導流連結點擊/使用」事件；
+        // 同一個優惠碼每次造訪只記一次（推廣連結進站會自動套用，每進一次結帳頁就送會灌高）
+        trackSelectPromotionOnce(data.Promotion_code, {
+          promotion_name: data.Campaign_name,
+          creative_slot: auto ? 'koc_promo_link' : 'checkout_coupon_input',
+        });
 
         setAppliedCoupon({
           code: data.Promotion_code,
@@ -733,6 +752,12 @@ export default function CheckoutPage({
             item.quantity ??
             item.Quantity ??
             1,
+
+          // 有選項的商品（例如顏色）要帶選的選項
+          Option_id:
+            item.optionId ??
+            item.Option_id ??
+            null,
         })
       );
 
@@ -835,21 +860,22 @@ export default function CheckoutPage({
         orderData.Order_id ||
         orderData.orderId;
 
-      // GA4：訂單建立成功、即將進入付款流程，視為 begin_checkout
-      if (typeof window.gtag === 'function') {
-        window.gtag('event', 'begin_checkout', {
-          currency: 'TWD',
-          value: grandTotal,
-          coupon: appliedCoupon ? appliedCoupon.code : undefined,
-          link_ref: getKocRef(),
-          items: normalizedCartItems.map((item) => ({
-            item_id: String(item.productId ?? item.Product_id ?? item.product_id ?? item.id),
-            item_name: item.name ?? item.productName ?? '',
-            price: item.price ?? 0,
-            quantity: item.qty ?? item.quantity ?? item.Quantity ?? 1,
-          })),
-        });
-      }
+      // GA4：訂單建立成功、即將進入付款流程，視為 begin_checkout。
+      // value 是商品實付金額（已扣優惠碼、不含運費），運費放 shipping，跟 purchase 同一套算法
+      trackEvent('begin_checkout', {
+        currency: 'TWD',
+        value: itemsTotal,
+        shipping: shippingAmount,
+        coupon: appliedCoupon ? appliedCoupon.code : undefined,
+        link_ref: getKocRef(),
+        items: normalizedCartItems.map((item) => gaItem({
+          id: item.productId ?? item.Product_id ?? item.product_id ?? item.id,
+          name: item.productName ?? item.name ?? '',
+          price: getItemDiscountedSubtotal(item) / (item.qty || 1),
+          quantity: item.qty,
+          variant: item.optionName,
+        })),
+      });
 
       if (method === "card") {
         const paymentRes = await fetch(`${API_BASE_URL}/api/payments/create/`, {
@@ -869,154 +895,8 @@ export default function CheckoutPage({
         return; 
       }
 
-      const txRes = await fetch(
-        `${API_BASE_URL}/api/consumer/transaction/create`,
-        {
-          method: "POST",
-
-          headers: {
-            "Content-Type":
-              "application/json",
-          },
-
-          body: JSON.stringify({
-            wallet_type: "koc",
-
-            Wallets_id: 1,
-
-            Type: "pay",
-
-            Amount:
-              Math.round(grandTotal),
-
-            Reference_type:
-              "order",
-
-            Reference_id:
-              orderId,
-          }),
-        }
-      );
-
-      const txData =
-        await txRes
-          .json()
-          .catch(() => ({}));
-
-      await fetch(
-        `${API_BASE_URL}/api/consumer/payment/update`,
-        {
-          method: "POST",
-
-          headers: {
-            "Content-Type":
-              "application/json",
-
-            Authorization:
-              `Bearer ${token}`,
-          },
-
-          body: JSON.stringify({
-            Order_id:
-              orderId,
-
-            payment_method:
-              method,
-
-            payment_status:
-              "paid",
-
-            transaction_id:
-              txData.Transaction_ID,
-          }),
-        }
-      );
-
-      await fetch(
-        `${API_BASE_URL}/api/consumer/payments/result`,
-        {
-          method: "POST",
-
-          headers: {
-            "Content-Type":
-              "application/json",
-
-            Authorization:
-              `Bearer ${token}`,
-          },
-
-          body: JSON.stringify({
-            Order_id:
-              orderId,
-
-            payment_status:
-              "paid",
-          }),
-        }
-      );
-
-      // GA4：轉帳／貨到付款不會經過綠界付款結果頁（PaymentResultPage），
-      // 在這裡標記為已付款後直接送 purchase，否則這些訂單只會被算成「開始結帳」
-      if (typeof window.gtag === 'function') {
-        window.gtag('event', 'purchase', {
-          transaction_id: String(orderId),
-          currency: 'TWD',
-          value: grandTotal,
-          coupon: appliedCoupon ? appliedCoupon.code : undefined,
-          link_ref: getKocRef(),
-          payment_type: method,
-          items: normalizedCartItems.map((item) => ({
-            item_id: String(item.productId ?? item.Product_id ?? item.product_id ?? item.id),
-            item_name: item.name ?? item.productName ?? '',
-            price: item.price ?? 0,
-            quantity: item.qty ?? item.quantity ?? item.Quantity ?? 1,
-          })),
-        });
-      }
-
-      for (
-        const item
-        of normalizedCartItems
-      ) {
-        const cartItemId =
-          item.cartItemId ??
-          item.id;
-
-        if (
-          !cartItemId ||
-          item.buyNow
-        ) {
-          continue;
-        }
-
-        await fetch(
-          `${API_BASE_URL}/api/consumer/cart/item/delete`,
-          {
-            method: "DELETE",
-
-            headers: {
-              "Content-Type":
-                "application/json",
-            },
-
-            body: JSON.stringify({
-              Cart_item_id:
-                cartItemId,
-            }),
-          }
-        ).catch(() => {});
-      }
-
-      setSubmitState("success");
-
-      setTimeout(() => {
-        setSubmitState("idle");
-
-        onPaid?.({
-          orderId,
-        });
-      }, 2000);
-
+      // 只開放信用卡付款（見 METHODS 的說明），不會走到這裡
+      throw new Error("目前僅支援信用卡付款");
     } catch (err) {
       setSubmitState("error");
 
@@ -1100,7 +980,7 @@ export default function CheckoutPage({
                         className="flex items-start justify-between py-2 md:py-2.5 gap-2"
                       >
 
-                        <span className="leading-snug">
+                        <span className="leading-snug min-w-0 break-words">
                           {item.name} <span className="whitespace-nowrap">× {item.qty}</span>
                         </span>
 
@@ -1224,7 +1104,7 @@ export default function CheckoutPage({
                         )
                       }
                       placeholder="輸入優惠碼"
-                      className="flex-1 w-full rounded-[10px] border-[1.5px] border-edge bg-white px-3 md:px-4 py-2 md:py-2.5 font-mono text-[13px] outline-none focus:border-ink tracking-[0.08em]"
+                      className="flex-1 w-full min-w-0 rounded-[10px] border-[1.5px] border-edge bg-white px-3 md:px-4 py-2 md:py-2.5 font-mono text-[13px] outline-none focus:border-ink tracking-[0.08em]"
                     />
 
                     <button
@@ -1236,7 +1116,7 @@ export default function CheckoutPage({
                         couponLoading ||
                         !couponCode.trim()
                       }
-                      className="rounded-[10px] bg-brand px-4 md:px-2.5 py-2 md:py-2.5 text-[12px] font-bold text-white transition-colors hover:bg-brand-dark disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                      className="shrink-0 whitespace-nowrap rounded-[10px] bg-brand px-4 md:px-2.5 py-2 md:py-2.5 text-[12px] font-bold text-white transition-colors hover:bg-brand-dark disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                     >
 
                       {couponLoading
@@ -1312,7 +1192,7 @@ export default function CheckoutPage({
             </h1>
 
             {!isLoggedIn && (
-              <div className="mb-5 md:mb-7 flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4 rounded-[14px] border-[1.5px] border-brand bg-[#FBEAE3] px-4 md:px-5 py-3 md:py-4">
+              <div className="mb-5 md:mb-7 flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4 rounded-[14px] border-[1.5px] border-brand bg-brand-soft px-4 md:px-5 py-3 md:py-4">
 
                 <span className="text-xs md:text-[14px] text-ink">
                   需要登入會員才能結帳，目前不提供訪客結帳。
@@ -1393,6 +1273,7 @@ export default function CheckoutPage({
                 </label>
 
                 <input
+                  ref={fieldRefs.recipient}
                   value={recipient}
                   onChange={(e) =>
                     setRecipient(
@@ -1404,19 +1285,20 @@ export default function CheckoutPage({
                   className={`w-full rounded-[10px] border-[1.5px] px-3.5 md:px-4 py-3 md:py-[13px] text-xs md:text-sm outline-none transition-colors ${
                     recipient.trim() && receiverNameValid
                       ? "border-[#6BBF6B] bg-white"
-                      : recipient.trim() && !receiverNameValid
-                      ? "border-brand bg-white"
+                      : (recipient.trim() && !receiverNameValid) || fieldHasError("recipient")
+                      ? FIELD_ERROR_CLASS
                       : "border-edge bg-slate-100 focus:border-ink focus:bg-white"
                   }`}
                 />
 
                 <p
                   className={`mt-1.5 md:mt-2 text-[10px] md:text-[11px] ${
-                    recipient.trim() && !receiverNameValid
-                      ? "font-bold text-brand"
+                    (recipient.trim() && !receiverNameValid) || fieldHasError("recipient")
+                      ? "font-bold text-[#D93025]"
                       : "text-muted"
                   }`}
                 >
+                  {!recipient.trim() && fieldHasError("recipient") ? "請填寫收件人姓名。" : ""}
                   收件人姓名需為中文 2～5 個字，或英文 4～10 個字元。
                 </p>
 
@@ -1440,15 +1322,23 @@ export default function CheckoutPage({
                         .slice(0, 10)
                     )
                   }
+                  ref={fieldRefs.phone}
                   inputMode="tel"
                   maxLength={10}
                   placeholder="請輸入 09 開頭的 10 碼手機號碼"
                   className={`w-full rounded-[10px] border-[1.5px] px-3.5 md:px-4 py-3 md:py-[13px] text-xs md:text-sm outline-none transition-colors ${
                     recipientPhoneValid
                       ? "border-[#6BBF6B] bg-white"
+                      : fieldHasError("phone")
+                      ? FIELD_ERROR_CLASS
                       : "border-edge bg-slate-100 focus:border-ink focus:bg-white"
                   }`}
                 />
+                {fieldHasError("phone") && (
+                  <FieldError>
+                    {phoneDigits ? "手機號碼需為 09 開頭的 10 碼數字。" : "請填寫收件人電話。"}
+                  </FieldError>
+                )}
 
               </div>
 
@@ -1465,11 +1355,14 @@ export default function CheckoutPage({
                       </label>
 
                       <select
+                        ref={fieldRefs.city}
                         value={recipientCity}
                         onChange={handleRecipientCityChange}
                         className={`w-full rounded-[10px] border-[1.5px] px-3.5 md:px-4 py-3 md:py-[13px] text-xs md:text-sm outline-none transition-colors appearance-none ${
                           recipientCity
                             ? "border-[#6BBF6B] bg-white"
+                            : fieldHasError("city")
+                            ? FIELD_ERROR_CLASS
                             : "border-edge bg-slate-100 focus:border-ink focus:bg-white"
                         }`}
                       >
@@ -1481,6 +1374,7 @@ export default function CheckoutPage({
                           </option>
                         ))}
                       </select>
+                      {fieldHasError("city") && <FieldError>請選擇縣市。</FieldError>}
                     </div>
 
                     <div>
@@ -1489,12 +1383,15 @@ export default function CheckoutPage({
                       </label>
 
                       <select
+                        ref={fieldRefs.district}
                         value={recipientDistrict}
                         onChange={handleRecipientDistrictChange}
                         disabled={!recipientCity}
                         className={`w-full rounded-[10px] border-[1.5px] px-3.5 md:px-4 py-3 md:py-[13px] text-xs md:text-sm outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-60 appearance-none ${
                           recipientDistrict
                             ? "border-[#6BBF6B] bg-white"
+                            : fieldHasError("district")
+                            ? FIELD_ERROR_CLASS
                             : "border-edge bg-slate-100 focus:border-ink focus:bg-white"
                         }`}
                       >
@@ -1513,6 +1410,7 @@ export default function CheckoutPage({
                           </option>
                         ))}
                       </select>
+                      {fieldHasError("district") && <FieldError>請選擇鄉鎮市區。</FieldError>}
                     </div>
 
                   </div>
@@ -1540,6 +1438,7 @@ export default function CheckoutPage({
                     </label>
 
                     <input
+                      ref={fieldRefs.address}
                       value={recipientAddress}
                       onChange={(e) =>
                         setRecipientAddress(
@@ -1550,9 +1449,12 @@ export default function CheckoutPage({
                       className={`w-full rounded-[10px] border-[1.5px] px-3.5 md:px-4 py-3 md:py-[13px] text-xs md:text-sm outline-none transition-colors ${
                         recipientAddress.trim()
                           ? "border-[#6BBF6B] bg-white"
+                          : fieldHasError("address")
+                          ? FIELD_ERROR_CLASS
                           : "border-edge bg-slate-100 focus:border-ink focus:bg-white"
                       }`}
                     />
+                    {fieldHasError("address") && <FieldError>請填寫詳細地址。</FieldError>}
                   </div>
 
                 </div>
@@ -1569,11 +1471,14 @@ export default function CheckoutPage({
                   {!selectedStore ? (
 
                     <button
+                      ref={fieldRefs.store}
                       type="button"
                       onClick={
                         handleSelectStore
                       }
-                      className="w-full rounded-[10px] border-[1.5px] border-edge bg-white px-3.5 md:px-4 py-3 md:py-[13px] text-left text-xs md:text-sm transition-colors hover:border-ink"
+                      className={`w-full rounded-[10px] border-[1.5px] px-3.5 md:px-4 py-3 md:py-[13px] text-left text-xs md:text-sm transition-colors hover:border-ink ${
+                        fieldHasError("store") ? FIELD_ERROR_CLASS : "border-edge bg-white"
+                      }`}
                     >
 
                       <div className="font-bold text-ink">
@@ -1630,6 +1535,7 @@ export default function CheckoutPage({
 
                     </div>
                   )}
+                  {fieldHasError("store") && <FieldError>請選擇取貨門市。</FieldError>}
 
                 </div>
               )}
@@ -1700,10 +1606,12 @@ export default function CheckoutPage({
             <button
               type="button"
               onClick={
-                handlePay
+                isLoggedIn && !shippingValid
+                  ? revealMissingFields
+                  : handlePay
               }
               disabled={
-                !canPay ||
+                !isLoggedIn ||
                 submitState ===
                   "success" ||
                 submitState ===
@@ -1772,14 +1680,8 @@ export default function CheckoutPage({
 
             ) : !shippingValid ? (
 
-              <p className="mt-3 text-[11px] md:text-[12px] text-muted text-center md:text-left">
-
-                {!receiverNameValid
-                  ? "收件人姓名需為中文 2～5 個字，或英文 4～10 個字元。"
-                  : shippingMethod === "home"
-                  ? "請填寫 09 開頭手機號碼，選擇縣市與鄉鎮市區，並填寫詳細地址。"
-                  : "請填寫 09 開頭手機號碼，並選擇取貨門市。"}
-
+              <p className="mt-3 text-[11px] md:text-[12px] font-bold text-[#D93025] text-center md:text-left">
+                尚未完成：{missingFields.map(field => field.label).join("、")}
               </p>
 
             ) : null}

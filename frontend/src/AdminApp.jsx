@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Routes, Route, useNavigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, Users, Store, UserCheck,
   ClipboardList, CreditCard, Banknote, LogOut, History,
   ShieldAlert, Headset, FileText, Menu, X,
-  ChevronLeft, ChevronRight, ShieldCheck, Package, Megaphone, ClipboardCheck
+  ChevronLeft, ChevronRight, ShieldCheck, Package, Megaphone, RotateCcw, ShoppingBag
 } from 'lucide-react';
 
 import LogoIcon from './assets/logo.jpg';
@@ -14,14 +14,14 @@ import LogoText from './assets/ShareBuy.png';
 import AdminOverview from './admin/AdminOverview';
 import AdminKOC from './admin/AdminKOC';
 import AdminKocDetail from './admin/AdminKOCDetail';
-import AdminKOCPending from './admin/AdminKOCPending';
 import AdminConsumers from './admin/AdminConsumers';
 import AdminConsumerDetail from './admin/AdminConsumerDetail';
 import AdminVendors from './admin/AdminVendors';
 import AdminVendorDetail from './admin/AdminVendorDetail';
 import AdminProducts from './admin/AdminProducts';
 import AdminCampaigns from './admin/AdminCampaigns';
-import AdminApplications from './admin/AdminApplications';
+import AdminReturns from './admin/AdminReturns';
+import AdminOrders from './admin/AdminOrders';
 import AdminMissions from './admin/AdminMissions';
 import AdminVendorFinance from './admin/AdminVendorFinance';
 import AdminKocFinance from './admin/AdminKocFinance';
@@ -31,10 +31,20 @@ import AdminTaxForms from './admin/AdminTaxForms';
 import AdminSecurity from './admin/AdminSecurity';
 import { ToastProvider } from './vendor/components/ui/Toast';
 import { ConfirmProvider } from './vendor/components/ui/ConfirmDialog';
+import { useToast } from './vendor/components/ui/Toast';
 
 // 路由保護元件：定義在元件外層，避免每次 AdminApp 重新渲染（例如側邊欄收合、
 // 個人選單開關）就產生一個全新的元件型別，導致 React 把底下的頁面整個卸載重掛，
 // 讓頁面內部狀態（例如分頁選擇、已載入的資料）無故被重置。
+// 管理員角色的中文名稱（跟平台總覽的 ADMIN_ROLE_LABELS 一致）
+const ADMIN_ROLE_NAMES = {
+  super_admin: '超級管理員',
+  finance: '財務管理',
+  reviewer: '營運專員',
+  catalog: '上架人員',
+  support: '平台客服',
+};
+
 function ProtectedRoute({ allowedRoles, adminRole, children }) {
   const navigate = useNavigate();
 
@@ -45,7 +55,7 @@ function ProtectedRoute({ allowedRoles, adminRole, children }) {
           <ShieldAlert size={36} />
         </div>
         <h3 className="text-2xl font-display font-black text-ink mb-2">權限不足</h3>
-        <p className="text-muted font-medium">您的帳號角色 <span className="font-bold text-ink">{adminRole}</span> 無法存取此管理模組。</p>
+        <p className="text-muted font-medium">您的帳號角色 <span className="font-bold text-ink">{ADMIN_ROLE_NAMES[adminRole] || adminRole}</span> 無法存取此管理模組。</p>
         <button
           onClick={() => navigate('/admin')}
           className="mt-6 px-6 py-3 bg-brand text-white rounded-xl font-bold text-sm hover:bg-brand-dark transition-all shadow-md"
@@ -59,6 +69,7 @@ function ProtectedRoute({ allowedRoles, adminRole, children }) {
 }
 
 export default function AdminApp() {
+  const { toast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -79,7 +90,7 @@ export default function AdminApp() {
     const email = localStorage.getItem('admin_email');
 
     if (!token) {
-      alert("請先登入平台管理端！");
+      toast.info("請先登入平台管理端！");
       navigate('/admin-login');
     } else {
       setIsAuthenticated(true);
@@ -116,48 +127,64 @@ export default function AdminApp() {
   // 舊的登入沒有存 admin_name，退回用信箱 @ 前面那段
   const displayName = adminName || adminEmail.split('@')[0];
 
-  // 根據角色定義左側選單與允許的路由
+  // 根據角色定義左側選單與允許的路由。
+  // group 是側邊欄的分組：看得到三組以上功能的人（實際上只有 super_admin）才顯示組名，
+  // 其他角色選單本來就短（財務會跨訂單客服、財務兩組，但只有幾項），不加組名；
+  // 'system' 是每個角色都有的操作紀錄、安全性，用分隔線放在最下面；沒有 group 的放最上面。
   const allMenuItems = [
-    { id: 'overview', label: '平台總覽', icon: <LayoutDashboard size={20} />, path: '/admin', roles: ['super_admin', 'finance', 'reviewer', 'catalog'] },
-    { id: 'vendors', label: '廠商管理', icon: <Store size={20} />, path: '/admin/vendors', roles: ['super_admin', 'reviewer'] },
-    { id: 'products', label: '商品管理', icon: <Package size={20} />, path: '/admin/products', roles: ['super_admin', 'catalog'] },
-    { id: 'campaigns', label: '活動管理', icon: <Megaphone size={20} />, path: '/admin/campaigns', roles: ['super_admin', 'catalog'] },
-    { id: 'applications', label: 'KOC 接案申請', icon: <ClipboardCheck size={20} />, path: '/admin/applications', roles: ['super_admin', 'reviewer'] },
-    { id: 'koc', label: 'KOC 管理', icon: <UserCheck size={20} />, path: '/admin/koc', roles: ['super_admin', 'reviewer'] },
-    { id: 'consumers', label: '一般使用者', icon: <Users size={20} />, path: '/admin/consumers', roles: ['super_admin', 'reviewer'] },
-    { id: 'missions', label: '任務與活動追蹤', icon: <ClipboardList size={20} />, path: '/admin/missions', roles: ['super_admin', 'reviewer'] },
-    { id: 'vendorFinance', label: '廠商財務管理', icon: <CreditCard size={20} />, path: '/admin/finance/vendor', roles: ['super_admin', 'finance'] },
-    { id: 'kocFinance', label: 'KOC 財務管理', icon: <Banknote size={20} />, path: '/admin/finance/koc', roles: ['super_admin', 'finance'] },
-    { id: 'taxForms', label: '勞報單審核', icon: <FileText size={20} />, path: '/admin/tax-forms', roles: ['super_admin', 'finance'] },
-    { id: 'support', label: '客服聊天室', icon: <Headset size={20} />, path: '/admin/support', roles: ['super_admin', 'reviewer'] },
-    { id: 'logs', label: '操作紀錄', icon: <History size={20} />, path: '/admin/logs', roles: ['super_admin', 'reviewer', 'finance', 'catalog'] },
-    { id: 'security', label: '登入與安全性', icon: <ShieldCheck size={20} />, path: '/admin/security', roles: ['super_admin', 'reviewer', 'finance', 'catalog'] },
+    { id: 'overview', label: '平台總覽', icon: <LayoutDashboard size={20} />, path: '/admin', roles: ['super_admin', 'finance', 'reviewer', 'catalog', 'support'] },
+    { id: 'vendors', group: '營運管理', label: '廠商管理', icon: <Store size={20} />, path: '/admin/vendors', roles: ['super_admin', 'reviewer'] },
+    { id: 'koc', group: '營運管理', label: 'KOC 管理', icon: <UserCheck size={20} />, path: '/admin/koc', roles: ['super_admin', 'reviewer'] },
+    { id: 'consumers', group: '營運管理', label: '一般使用者', icon: <Users size={20} />, path: '/admin/consumers', roles: ['super_admin', 'reviewer'] },
+    { id: 'missions', group: '營運管理', label: '任務與活動追蹤', icon: <ClipboardList size={20} />, path: '/admin/missions', roles: ['super_admin', 'reviewer'] },
+    { id: 'products', group: '商品上架', label: '商品管理', icon: <Package size={20} />, path: '/admin/products', roles: ['super_admin', 'catalog'] },
+    { id: 'campaigns', group: '商品上架', label: '活動管理', icon: <Megaphone size={20} />, path: '/admin/campaigns', roles: ['super_admin', 'catalog'] },
+    { id: 'support', group: '訂單客服', label: '客服聊天室', icon: <Headset size={20} />, path: '/admin/support', roles: ['super_admin', 'support'] },
+    { id: 'orders', group: '訂單客服', label: '訂單管理', icon: <ShoppingBag size={20} />, path: '/admin/orders', roles: ['super_admin', 'support', 'finance'] },
+    { id: 'returns', group: '訂單客服', label: '退貨處理', icon: <RotateCcw size={20} />, path: '/admin/returns', roles: ['super_admin', 'support'] },
+    { id: 'vendorFinance', group: '財務', label: '廠商財務管理', icon: <CreditCard size={20} />, path: '/admin/finance/vendor', roles: ['super_admin', 'finance'] },
+    { id: 'kocFinance', group: '財務', label: 'KOC 財務管理', icon: <Banknote size={20} />, path: '/admin/finance/koc', roles: ['super_admin', 'finance'] },
+    { id: 'taxForms', group: '財務', label: '勞報單審核', icon: <FileText size={20} />, path: '/admin/tax-forms', roles: ['super_admin', 'finance'] },
+    { id: 'logs', group: 'system', label: '操作紀錄', icon: <History size={20} />, path: '/admin/logs', roles: ['super_admin', 'reviewer', 'finance', 'catalog', 'support'] },
+    { id: 'security', group: 'system', label: '登入與安全性', icon: <ShieldCheck size={20} />, path: '/admin/security', roles: ['super_admin', 'reviewer', 'finance', 'catalog', 'support'] },
   ];
 
   const allowedMenuItems = allMenuItems.filter(item => item.roles.includes(adminRole));
+
+  // 依 group 切成區塊（選單本身已照分組排好）
+  const menuSections = allowedMenuItems.reduce((sections, item) => {
+    const group = item.group || null;
+    const last = sections[sections.length - 1];
+    if (last && last.group === group) last.items.push(item);
+    else sections.push({ group, items: [item] });
+    return sections;
+  }, []);
+  const showGroupHeadings = new Set(
+    allowedMenuItems.map(item => item.group).filter(group => group && group !== 'system')
+  ).size >= 3;
 
   return (
     <div className="min-h-screen bg-cream flex font-sans text-ink overflow-x-hidden">
 
       {isMobileMenuOpen && (
         <div 
-          className="fixed inset-0 bg-black/40 backdrop-blur-sm z-20 md:hidden transition-opacity"
+          className="fixed inset-0 bg-black/40 backdrop-blur-sm z-20 lg:hidden transition-opacity"
           onClick={() => setIsMobileMenuOpen(false)}
         />
       )}
 
       {/* 側邊欄 (支援響應式滑動，桌面版可收合) */}
-      <aside className={`${isSidebarCollapsed ? 'md:w-20' : 'md:w-64'} w-64 bg-white border-r border-edge flex flex-col fixed h-full z-30 transition-all duration-300 ease-in-out ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0`}>
+      <aside className={`${isSidebarCollapsed ? 'lg:w-20' : 'lg:w-64'} w-64 bg-white border-r border-edge flex flex-col fixed h-full z-30 transition-all duration-300 ease-in-out ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0`}>
         <button
           onClick={() => setIsSidebarCollapsed(v => !v)}
-          className="hidden md:flex absolute top-20 -right-3 w-6 h-6 bg-white border border-edge rounded-full items-center justify-center shadow-sm hover:bg-cream transition-colors z-40"
+          className="hidden lg:flex absolute top-20 -right-3 w-6 h-6 bg-white border border-edge rounded-full items-center justify-center shadow-sm hover:bg-cream transition-colors z-40"
         >
           {isSidebarCollapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
         </button>
 
         <div className="h-16 md:h-20 flex items-center px-4 border-b border-edge cursor-pointer" onClick={() => navigate('/admin')}>
 
-          <div className={`bg-cream w-full px-2.5 py-2 rounded-xl flex items-center gap-2 hover:bg-edge transition-colors shadow-sm ${isSidebarCollapsed ? 'md:justify-center' : ''}`}>
+          <div className={`bg-cream w-full px-2.5 py-2 rounded-xl flex items-center gap-2 hover:bg-edge transition-colors shadow-sm ${isSidebarCollapsed ? 'lg:justify-center' : ''}`}>
             <img
               src={LogoIcon}
               alt="ShareBuy Logo"
@@ -179,23 +206,44 @@ export default function AdminApp() {
 
         </div>
 
-        <nav className="flex-1 overflow-y-auto py-6 px-4 space-y-1">
-          {allowedMenuItems.map((item) => {
-            const isActive = location.pathname.startsWith(item.path) && (item.path !== '/admin' || location.pathname === '/admin' || location.pathname === '/admin/');
+        <nav className="flex-1 overflow-y-auto py-6 px-4">
+          {menuSections.map((section, index) => {
+            const isSystem = section.group === 'system';
+            const heading = showGroupHeadings && section.group && !isSystem ? section.group : null;
 
             return (
-              <button
-                key={item.id}
-                onClick={() => navigate(item.path)}
-                title={isSidebarCollapsed ? item.label : undefined}
-                className={`w-full flex items-center gap-3 ${isSidebarCollapsed ? 'md:justify-center' : ''} px-4 py-3 md:py-3.5 rounded-full font-bold text-sm transition-all ${isActive
-                    ? 'bg-brand-soft text-brand'
-                    : 'text-muted hover:bg-cream hover:text-ink'
-                  }`}
-              >
-                <span className={isActive ? 'text-brand' : ''}>{item.icon}</span>
-                {!isSidebarCollapsed && item.label}
-              </button>
+              <div key={section.group || 'top'} className={index > 0 && (heading || isSystem) ? 'mt-4' : ''}>
+                {/* 桌面版收合時只剩圖示，組名改成一條細線 */}
+                {heading && isSidebarCollapsed && (
+                  <div className="hidden lg:block mx-3 mb-2 border-t border-edge" />
+                )}
+                {heading && (
+                  <div className={`px-4 pb-1.5 text-[11px] font-bold tracking-wider text-muted/70 ${isSidebarCollapsed ? 'lg:hidden' : ''}`}>
+                    {heading}
+                  </div>
+                )}
+                {isSystem && showGroupHeadings && <div className="mx-3 mb-3 border-t border-edge" />}
+                <div className="space-y-1">
+                  {section.items.map((item) => {
+                    const isActive = location.pathname.startsWith(item.path) && (item.path !== '/admin' || location.pathname === '/admin' || location.pathname === '/admin/');
+
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => navigate(item.path)}
+                        title={isSidebarCollapsed ? item.label : undefined}
+                        className={`w-full flex items-center gap-3 ${isSidebarCollapsed ? 'lg:justify-center' : ''} px-4 py-3 md:py-3.5 rounded-full font-bold text-sm transition-all ${isActive
+                            ? 'bg-brand-soft text-brand'
+                            : 'text-muted hover:bg-cream hover:text-ink'
+                          }`}
+                      >
+                        <span className={isActive ? 'text-brand' : ''}>{item.icon}</span>
+                        {!isSidebarCollapsed && item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             );
           })}
         </nav>
@@ -212,13 +260,13 @@ export default function AdminApp() {
       </aside>
 
       {/* 主要內容區 */}
-      <main className={`flex-1 w-full ${isSidebarCollapsed ? 'md:ml-20' : 'md:ml-64'} flex flex-col min-h-screen transition-all duration-300`}>
+      <main className={`flex-1 min-w-0 w-full ${isSidebarCollapsed ? 'lg:ml-20' : 'lg:ml-64'} flex flex-col min-h-screen transition-all duration-300`}>
 
         {/* 頂部 Header */}
-        <header className="h-16 md:h-20 bg-white/80 backdrop-blur-md border-b border-edge sticky top-0 z-10 flex items-center justify-between md:justify-end px-4 md:px-10">
+        <header className="h-16 md:h-20 bg-white/80 backdrop-blur-md border-b border-edge sticky top-0 z-10 flex items-center justify-between lg:justify-end px-4 md:px-10">
           
           <button 
-            className="md:hidden p-2 text-ink hover:bg-cream rounded-lg transition-colors"
+            className="lg:hidden p-2 text-ink hover:bg-cream rounded-lg transition-colors"
             onClick={() => setIsMobileMenuOpen(true)}
           >
             <Menu size={24} />
@@ -282,7 +330,7 @@ export default function AdminApp() {
           <ConfirmProvider>
           <Routes>
             <Route path="/" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'finance', 'reviewer', 'catalog']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'finance', 'reviewer', 'catalog', 'support']} adminRole={adminRole}>
                 <AdminOverview currentRole={adminRole} />
               </ProtectedRoute>
             } />
@@ -310,22 +358,13 @@ export default function AdminApp() {
               </ProtectedRoute>
             } />
 
-            <Route path="/applications" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
-                <AdminApplications />
-              </ProtectedRoute>
-            } />
-
             <Route path="/koc" element={
               <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
                 <AdminKOC />
               </ProtectedRoute>
             } />
-            <Route path="/koc/pending" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
-                <AdminKOCPending />
-              </ProtectedRoute>
-            } />
+            {/* 待審核申請已併進「KOC 帳號管理」的分頁，舊網址導過去 */}
+            <Route path="/koc/pending" element={<Navigate to="/admin/koc?tab=pending" replace />} />
             
             <Route path="/koc/:id" element={
               <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
@@ -368,20 +407,32 @@ export default function AdminApp() {
               </ProtectedRoute>
             } />
 
+            <Route path="/orders" element={
+              <ProtectedRoute allowedRoles={['super_admin', 'support', 'finance']} adminRole={adminRole}>
+                <AdminOrders />
+              </ProtectedRoute>
+            } />
+
+            <Route path="/returns" element={
+              <ProtectedRoute allowedRoles={['super_admin', 'support']} adminRole={adminRole}>
+                <AdminReturns />
+              </ProtectedRoute>
+            } />
+
             <Route path="/support" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'support']} adminRole={adminRole}>
                 <AdminSupport />
               </ProtectedRoute>
             } />
 
             <Route path="/logs" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance', 'catalog']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance', 'catalog', 'support']} adminRole={adminRole}>
                 <AdminLogs />
               </ProtectedRoute>
             } />
 
             <Route path="/security" element={
-              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance', 'catalog']} adminRole={adminRole}>
+              <ProtectedRoute allowedRoles={['super_admin', 'reviewer', 'finance', 'catalog', 'support']} adminRole={adminRole}>
                 <AdminSecurity onLogout={handleLogout} />
               </ProtectedRoute>
             } />

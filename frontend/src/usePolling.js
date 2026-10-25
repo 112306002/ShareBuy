@@ -9,6 +9,10 @@ export const CHAT_POLL_INTERVAL_MS = 4000;
 export const CHAT_LIST_POLL_EVERY = 2;
 // 分頁、訂單列表上的未讀紅點：10 秒更新一次
 export const UNREAD_POLL_INTERVAL_MS = 10000;
+// 商品管理、推廣活動總覽：廠商端與平台端改的是同一份資料，30 秒背景同步一次，另一邊改了不用手動重新整理
+export const CATALOG_SYNC_INTERVAL_MS = 30000;
+// 訂單列表／詳情：廠商改出貨狀態、綠界回報寄出送達後，消費者與廠商兩邊 30 秒內自動看到
+export const ORDER_SYNC_INTERVAL_MS = 30000;
 
 export default function usePolling(callback, intervalMs, enabled = true) {
   const callbackRef = useRef(callback);

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShoppingCart, User, Heart, MessageCircle, Headset, Settings, LogOut, Bell, Package, Briefcase, Menu, X, TrendingUp, Sparkles, FileText, Lock } from 'lucide-react';
+import { ShoppingCart, User, Heart, MessageCircle, Headset, Settings, LogOut, Bell, Package, Briefcase, Menu, X, TrendingUp, Sparkles, FileText, Lock, BadgeCheck } from 'lucide-react';
 
 import LogoIcon from '../assets/logo.jpg';
 import HeaderPreview from './HeaderPreview';
@@ -35,8 +35,8 @@ export default function Header({
 }) {
 
   const allNavItems = [
-    { label: '購物頁面', key: 'shop', isKocOnly: false },
-    { label: '接案中心', key: 'home', isKocOnly: true },
+    { label: '購物', key: 'shop', isKocOnly: false },
+    { label: '接案', key: 'home', isKocOnly: true },
   ];
 
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
@@ -74,33 +74,33 @@ export default function Header({
       <div className="relative mx-auto max-w-6xl h-14 md:h-[60px] bg-white rounded-full pl-2 pr-2 md:pl-2.5 md:pr-3 flex justify-between items-center shadow-[0_2px_14px_rgba(26,26,24,0.06)]">
       <div className="flex items-center gap-3 md:gap-6">
 
-        <div className="flex items-center gap-2 md:gap-3">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2 md:gap-3">
           <div
-            className="bg-cream px-3 md:px-4 py-1.5 rounded-full flex items-center gap-2 md:gap-2.5 cursor-pointer hover:bg-edge transition-colors"
+            className="shrink-0 bg-cream px-2 sm:px-3 md:px-4 py-1.5 rounded-full flex items-center gap-1.5 sm:gap-2 md:gap-2.5 cursor-pointer hover:bg-edge transition-colors"
             onClick={() => handleNavigate('shop')}
           >
             {/* 左側：圓形 Icon */}
             <img
               src={LogoIcon}
               alt="ShareBuy Icon"
-              className="h-7 w-7 md:h-8 md:w-8 object-cover rounded-full shadow-sm"
+              className="h-6 w-6 sm:h-7 sm:w-7 md:h-8 md:w-8 object-cover rounded-full shadow-sm"
             />
 
             {/* 右側：文字 Logo */}
             <img
               src={LogoText}
               alt="ShareBuy Text"
-              className="h-5 md:h-7 w-auto object-contain mix-blend-multiply translate-y-0.5"
+              className="h-4 sm:h-5 md:h-7 w-auto object-contain mix-blend-multiply translate-y-0.5"
             />
           </div>
 
           {/* 新增的身份標籤 */}
-          <span className={`px-2 py-0.5 md:py-1 rounded-md text-[10px] md:text-xs font-bold tracking-wider ${
+          <span className={`shrink-0 whitespace-nowrap text-center sm:text-left leading-tight sm:leading-normal px-1.5 sm:px-2 py-0.5 md:py-1 rounded-md text-[10px] md:text-xs font-bold tracking-wider ${
             userRole === 'koc' 
               ? 'bg-brand-soft text-brand border border-brand/30' 
               : 'bg-cream text-muted border border-edge'
           }`}>
-            {userRole === 'koc' ? 'KOC' : '消費者'}
+            <span className="block sm:inline text-[8px] sm:text-[length:inherit] leading-tight sm:leading-[inherit] font-medium opacity-70">身分別<span className="hidden sm:inline">：</span></span>{userRole === 'koc' ? 'KOC' : '消費者'}
           </span>
         </div>
 
@@ -113,7 +113,7 @@ export default function Header({
               <button
                 key={item.key}
                 onClick={() => handleNavigate(item.key)}
-                className={`text-sm transition-colors px-4 py-2 rounded-full ${
+                className={`text-sm whitespace-nowrap transition-colors px-3 lg:px-4 py-2 rounded-full ${
                   isActive
                     ? 'bg-brand-soft text-brand font-black'
                     : 'text-muted font-bold hover:text-ink hover:bg-cream'
@@ -128,7 +128,7 @@ export default function Header({
 
       <div className="flex items-center gap-2 md:gap-5">
 
-        <div className="hidden md:flex items-center gap-2 md:gap-5">
+        <div className="hidden md:flex items-center gap-2 md:gap-3 lg:gap-5">
           {/* 滑鼠移上去會顯示收藏預覽，點圖示一樣進收藏頁 */}
           <HeaderPreview kind="favorites" isGuest={userRole === 'guest'} onViewAll={() => handleNavigate('favorites')}>
             <div
@@ -139,8 +139,8 @@ export default function Header({
             </div>
           </HeaderPreview>
 
-          {/* 我的訊息：有未讀顯示數字，滑鼠移上去展開接案聊天／廠商訊息，分別進對應的分頁 */}
-          <HeaderMessages userRole={userRole} active={['messages', 'chat'].includes(activeTab)} unread={messageUnread} />
+          {/* 我的訊息：只有廠商訊息（商品詢問、訂單），有未讀顯示數字；任務問題找客服，客服在個人選單的「客服諮詢」 */}
+          <HeaderMessages active={activeTab === 'messages'} unread={messageUnread} />
         </div>
 
         {/* 購物車：手機版與電腦版都保留；電腦版滑鼠移上去會顯示購物車預覽 */}
@@ -211,7 +211,7 @@ export default function Header({
                           {n.body && (
                             <div className="text-[11px] text-muted mt-0.5 line-clamp-2">{n.body}</div>
                           )}
-                          <div className="text-[10px] text-[#B8B4AC] mt-1">{formatNotifTime(n.created_at)}</div>
+                          <div className="text-[10px] text-muted/70 mt-1">{formatNotifTime(n.created_at)}</div>
                         </div>
                       </button>
                     ))
@@ -263,8 +263,16 @@ export default function Header({
               userRole === 'koc' ? 'ring-2 ring-brand-light ring-offset-2 ring-offset-white' : ''
             }`}
             onClick={() => setProfileMenuOpen(!profileMenuOpen)}
+            title={userRole === 'koc' ? 'KOC 認證帳號' : undefined}
           >
             <User size={20} strokeWidth={2.5} className="text-white" />
+
+            {/* KOC 認證徽章：放右下角，不跟右上角的未讀數字撞位置 */}
+            {userRole === 'koc' && (
+              <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 flex items-center justify-center w-4 h-4 rounded-full bg-white">
+                <BadgeCheck size={14} strokeWidth={2.4} fill="var(--color-gold-bright)" className="text-white" />
+              </span>
+            )}
 
             {supportUnreadCount > 0 && (
               <span className={`${ICON_BADGE} top-0 right-0`}>
@@ -329,7 +337,7 @@ export default function Header({
       {mobileMenuOpen && (
         <div className="absolute top-full left-0 mt-2 w-full bg-white rounded-3xl shadow-[0_10px_30px_rgba(26,26,24,0.10)] md:hidden flex flex-col z-50 animate-in slide-in-from-top-2 fade-in duration-200 max-h-[75vh] overflow-y-auto">
 
-          {/* 第一區：頂部主要導航 (購物頁面 / 接案中心) */}
+          {/* 第一區：頂部主要導航 (購物 / 接案) */}
           <div className="p-4 flex flex-col gap-2 border-b border-edge/30">
             {navItems.map((item) => {
               const isActive = currentActiveKey === item.key;
@@ -347,8 +355,9 @@ export default function Header({
             })}
           </div>
 
+          {/* 第二區：KOC 工作（接案、收益）；一般會員是申請成為 KOC，訪客沒有這區 */}
+          {(userRole === 'koc' || userRole === 'shopper') && (
           <div className="p-4 flex flex-col gap-2 border-b border-edge/30">
-
             {userRole === 'koc' && (
               <>
                 <button
@@ -385,6 +394,11 @@ export default function Header({
               </button>
             )}
 
+          </div>
+          )}
+
+          {/* 第三區：購物 (訂單、收藏、訊息、客服) */}
+          <div className="p-4 flex flex-col gap-2 border-b border-edge/30">
             <button
               onClick={() => handleNavigate('orders')}
               className={`flex items-center gap-3 p-3 rounded-xl font-bold transition-colors ${
@@ -394,10 +408,6 @@ export default function Header({
               <FileText size={20} strokeWidth={2.5} className={['orders', 'order_detail'].includes(activeTab) ? 'text-brand' : ''} />
               我的訂單
             </button>
-          </div>
-
-          {/* 第三區：輔助功能 (收藏、訊息、客服) */}
-          <div className="p-4 flex flex-col gap-2 border-b border-edge/30">
             <button
               onClick={() => handleNavigate('favorites')}
               className="flex items-center gap-3 p-3 rounded-xl font-bold text-muted hover:bg-cream transition-colors"

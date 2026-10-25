@@ -168,9 +168,9 @@ export default function CouponFunnel({ open, onClose, campaignId, campaignName }
               </>
             ) : (
               <StatCard
-                label="優惠碼使用次數（導流點擊）"
+                label="使用優惠碼人數"
                 value={fmtMaybe(summary.promotion_uses)}
-                hint="消費者成功套用優惠碼的次數"
+                hint="成功套用優惠碼的人數（同一人重複套用只算一次）"
               />
             )}
             <StatCard
@@ -207,7 +207,7 @@ export default function CouponFunnel({ open, onClose, campaignId, campaignName }
                         <th className="pb-3 px-4 text-right">進站</th>
                       </>
                     ) : (
-                      <th className="pb-3 px-4 text-right">使用次數</th>
+                      <th className="pb-3 px-4 text-right">使用人數</th>
                     )}
                     <th className="pb-3 px-4 text-right">開始結帳（人）</th>
                     <th className="pb-3 px-4 text-right">完成購買（人）</th>

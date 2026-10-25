@@ -1,7 +1,10 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect } from "react";
+import usePolling, { ORDER_SYNC_INTERVAL_MS } from "../usePolling";
+import { Link } from "react-router-dom";
 import {
   ArrowLeft,
+  Headset,
   FileText,
   Box,
   Truck,
@@ -16,7 +19,9 @@ import {
   AlertTriangle,
   CheckCircle2,
 } from "lucide-react";
-import { getErrorMessage } from '../errorMessage';
+import { formatApiError, getErrorMessage } from '../errorMessage';
+import { useToast } from "../vendor/components/ui/Toast";
+import { useConfirm } from "../vendor/components/ui/ConfirmDialog";
 
 function formatNTD(amount) {
   const value = Number(amount);
@@ -68,18 +73,53 @@ const RETURN_REASON_OPTIONS = [
 ];
 
 const RETURN_STATUS_LABELS = {
-  requested: "退貨申請審核中",
-  approved: "廠商已同意退貨",
-  rejected: "廠商拒絕退貨",
-  disputed: "平台爭議審核中",
-  returning: "商品退回中",
-  received: "廠商已收到退貨",
-  refunding: "退款處理中",
+  requested: "退貨申請處理中",
+  approved: "退貨已核准，請寄回商品",
+  rejected: "退貨不予退款",
+  disputed: "平台處理中",
+  returning: "商品寄回中",
+  received: "已收到退貨，等待平台退款",
+  refunding: "平台退款處理中",
   refunded: "退款完成",
   cancelled: "退貨申請已取消",
 };
 
+// 退貨怎麼寄回：依原訂單運送方式由平台自動安排
+function ReturnShippingGuide({ item }) {
+  if (!["approved", "returning"].includes(item.status)) return null;
+  if (item.return_logistics_error) {
+    return (
+      <div className="mt-2 rounded-lg bg-brand-soft px-3 py-2 text-[11px] md:text-xs font-bold text-brand">
+        退貨寄件遇到問題，平台客服會與您聯繫安排寄回。
+      </div>
+    );
+  }
+  if (item.return_method === "cvs") {
+    return (
+      <div className="mt-2 rounded-lg bg-white border border-edge px-3 py-2 text-[11px] md:text-xs text-ink space-y-0.5">
+        <div className="font-bold">請到任一間 7-ELEVEN 用 ibon 寄出（交貨便）</div>
+        <div>寄貨編號：<span className="font-mono font-bold">{item.ecpay_return_order_no || "—"}</span></div>
+        {item.return_cvs_validation_no && (
+          <div>驗證碼：<span className="font-mono font-bold">{item.return_cvs_validation_no}</span></div>
+        )}
+        <div className="text-muted">在 ibon 選「寄件」→「交貨便」輸入以上號碼，印出單據後連同包裹交給櫃台，不需付運費。</div>
+        {item.return_ship_deadline && (
+          <div className="text-muted">請在 {new Date(item.return_ship_deadline).toLocaleDateString("zh-TW")} 前寄出</div>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="mt-2 rounded-lg bg-white border border-edge px-3 py-2 text-[11px] md:text-xs text-ink">
+      <div className="font-bold">黑貓宅急便會到府收件</div>
+      <div className="text-muted">請把商品與配件包裝好，黑貓會依原收件地址聯繫您取件，不需另外付運費。</div>
+    </div>
+  );
+}
+
 export default function OrderDetailPage({ onBack, orderId }) {
+  const { toast } = useToast();
+  const confirm = useConfirm();
   const [orderData, setOrderData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [returnRequests, setReturnRequests] = useState([]);
@@ -100,13 +140,12 @@ export default function OrderDetailPage({ onBack, orderId }) {
 
   const token = localStorage.getItem("token");
 
-  useEffect(() => {
-    if (!orderId) {
-      setLoading(false);
-      return;
-    }
-
-    const fetchOrder = async () => {
+  // 背景同步也用這支（不顯示載入中），廠商出貨、綠界回報送達後不用重新整理
+  const fetchOrder = async () => {
+      if (!orderId) {
+        setLoading(false);
+        return;
+      }
       try {
         const res = await fetch(
           `${API_BASE_URL}/api/consumer/order/view?Order_id=${orderId}`,
@@ -131,8 +170,12 @@ export default function OrderDetailPage({ onBack, orderId }) {
       }
     };
 
+  useEffect(() => {
     fetchOrder();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderId, token]);
+
+  usePolling(fetchOrder, ORDER_SYNC_INTERVAL_MS, Boolean(orderId));
 
   const userId = localStorage.getItem("userId");
 
@@ -162,12 +205,45 @@ export default function OrderDetailPage({ onBack, orderId }) {
   const latestReturn = returnRequests[0] || null;
   const hasOpenReturn = latestReturn && !["rejected", "refunded", "cancelled"].includes(latestReturn.status);
 
+  // 沒申請過、上一筆已取消，或上一筆是單一商品退款完成（其他商品還能退）時可以再申請；
+  // 剩下能退的件數、整張能不能退由後端判斷
   const canCreateReturn =
     orderData?.shipping_status === "delivered" &&
     ["paid", "completed"].includes(orderData?.payment_status) &&
     orderData?.payment_status !== "refunded" &&
     !hasOpenReturn &&
-    !latestReturn;
+    (!latestReturn || ["cancelled", "refunded"].includes(latestReturn.status));
+  const canCancelReturn = latestReturn && ["requested", "approved"].includes(latestReturn.status);
+  const [returnCancelling, setReturnCancelling] = useState(false);
+
+  const handleCancelReturn = async () => {
+    if (!latestReturn) return;
+    if (!(await confirm({
+      title: "確定要取消這筆退貨申請嗎？",
+      description: "取消後商品不需要寄回，也不會退款。",
+      confirmText: "取消退貨申請",
+      cancelText: "先不要",
+      danger: true,
+    }))) return;
+    setReturnCancelling(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/consumer/order/return/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ Return_id: latestReturn.return_id, User_id: userId }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.success === false) {
+        toast.error(formatApiError(data.err) || "取消退貨申請失敗，請再試一次");
+        return;
+      }
+      await fetchReturnRequests();
+    } catch (err) {
+      toast.error("取消退貨申請失敗，請再試一次");
+    } finally {
+      setReturnCancelling(false);
+    }
+  };
 
   const handleUploadPackingProofFiles = async (files) => {
     const remaining = 5 - packingProofUrls.length;
@@ -191,7 +267,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
       }
       setPackingProofUrls((prev) => [...prev, ...uploaded]);
     } catch (err) {
-      alert("圖片上傳失敗，請再試一次");
+      toast.error("圖片上傳失敗，請再試一次");
     } finally {
       setPackingProofUploading(false);
     }
@@ -204,11 +280,11 @@ export default function OrderDetailPage({ onBack, orderId }) {
   const handleCreateReturn = async () => {
     if (!userId || !orderId || returnSubmitting) return;
     if (!returnItemId) {
-      alert("請選擇要退貨的商品");
+      toast.error("請選擇要退貨的商品");
       return;
     }
     if (packingProofUrls.length === 0) {
-      alert("請至少上傳一張打包證明照片");
+      toast.error("請至少上傳一張打包證明照片");
       return;
     }
     try {
@@ -248,35 +324,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
       setPackingProofUrls([]);
       await fetchReturnRequests();
     } catch (err) {
-      alert(getErrorMessage(err, "申請退貨退款失敗"));
-    } finally {
-      setReturnSubmitting(false);
-    }
-  };
-
-  const handleDispute = async () => {
-    if (!latestReturn || latestReturn.status !== "rejected") return;
-    const extra = window.prompt("若不接受廠商拒絕結果，可補充爭議說明：", "");
-    if (extra === null) return;
-
-    try {
-      setReturnSubmitting(true);
-      const res = await fetch(`${API_BASE_URL}/api/consumer/order/return/dispute`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          Return_id: latestReturn.return_id,
-          User_id: userId,
-          description: extra,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || data.success === false) {
-        throw new Error(data.err || "提出爭議失敗");
-      }
-      await fetchReturnRequests();
-    } catch (err) {
-      alert(getErrorMessage(err, "提出爭議失敗"));
+      toast.error(getErrorMessage(err, "申請退貨退款失敗"));
     } finally {
       setReturnSubmitting(false);
     }
@@ -316,7 +364,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
       }));
     } catch (err) {
       console.error("完成訂單失敗", err);
-      alert(getErrorMessage(err, "完成訂單失敗"));
+      toast.error(getErrorMessage(err, "完成訂單失敗"));
     } finally {
       setCompletingOrder(false);
     }
@@ -477,9 +525,19 @@ export default function OrderDetailPage({ onBack, orderId }) {
         返回訂單列表
       </button>
 
-      <h2 className="text-2xl md:text-[28px] font-display font-bold text-ink mb-6 md:mb-8">
-        訂單細節
-      </h2>
+      <div className="mb-6 md:mb-8 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-2xl md:text-[28px] font-display font-bold text-ink">
+          訂單細節
+        </h2>
+        {/* 問平台客服：客服聊天會預先選好這張訂單當問題主題，客服點開就看得到訂單資料 */}
+        <Link
+          to={`/support?topic_type=order&topic_id=${encodeURIComponent(orderId)}`}
+          className="inline-flex items-center gap-1.5 rounded-full border border-edge bg-white px-4 py-2 text-xs md:text-sm font-bold text-muted transition-colors hover:border-brand hover:text-brand"
+        >
+          <Headset size={14} />
+          這張訂單有問題？詢問客服
+        </Link>
+      </div>
 
       {/* 第一區塊：進度條 */}
       <div className="mb-6 md:mb-16 rounded-2xl md:rounded-[2rem] border border-edge bg-white px-4 md:px-6 py-6 md:py-8 shadow-sm">
@@ -618,27 +676,54 @@ export default function OrderDetailPage({ onBack, orderId }) {
                         {latestReturn.refunded_amount != null && (
                           <div>實際退款金額：{formatNTD(latestReturn.refunded_amount)}</div>
                         )}
-                        {latestReturn.vendor_note && <div>廠商說明：{latestReturn.vendor_note}</div>}
                         {latestReturn.admin_note && <div>平台說明：{latestReturn.admin_note}</div>}
+                        {latestReturn.status === "cancelled" && (
+                          <div>
+                            {latestReturn.cancelled_by === "system"
+                              ? "超過寄件期限沒有寄出，申請已自動取消。"
+                              : "您已取消這筆退貨申請。"}
+                          </div>
+                        )}
+                        {latestReturn.status === "refunded" && <div>款項會退回原付款信用卡，實際入帳時間依發卡銀行而定。</div>}
                       </div>
+                      <ReturnShippingGuide item={latestReturn} />
                     </div>
 
                     {latestReturn.status === "rejected" && (
+                      <div className="text-[11px] md:text-xs font-bold text-muted md:max-w-[200px]">
+                        對結果有疑問，請透過客服聊天室聯繫平台客服。
+                      </div>
+                    )}
+
+                    {canCancelReturn && (
                       <button
                         type="button"
-                        onClick={handleDispute}
-                        disabled={returnSubmitting}
-                        className="w-full md:w-auto rounded-xl md:rounded-full border border-brand px-6 py-2.5 md:py-3 text-xs md:text-sm font-bold text-brand hover:bg-brand-soft disabled:opacity-50"
+                        onClick={handleCancelReturn}
+                        disabled={returnCancelling}
+                        className="w-full md:w-auto shrink-0 rounded-xl md:rounded-full border border-edge bg-white px-6 py-3 text-xs md:text-sm font-bold text-muted transition-colors hover:border-ink hover:text-ink disabled:opacity-50"
                       >
-                        提出爭議
+                        {returnCancelling ? "取消中..." : "取消退貨申請"}
                       </button>
                     )}
                   </div>
+
+                  {canCreateReturn && (
+                    <div className="mt-4 flex flex-col md:flex-row md:items-center justify-between gap-3 border-t border-edge pt-4">
+                      <div className="text-[11px] md:text-xs text-muted">收到商品 7 天內，可以再申請退貨。</div>
+                      <button
+                        type="button"
+                        onClick={() => setShowReturnModal(true)}
+                        className="w-full md:w-auto shrink-0 rounded-xl md:rounded-full border border-ink bg-white px-6 py-3 text-xs md:text-sm font-bold text-ink transition-colors hover:bg-ink hover:text-white"
+                      >
+                        重新申請退貨
+                      </button>
+                    </div>
+                  )}
                 </div>
               ) : canCreateReturn ? (
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div className="text-[11px] md:text-sm text-muted leading-relaxed">
-                    若商品有問題，可在平台允許的退貨期限內申請整張訂單全額退款。
+                    收到商品 7 天內可申請退貨，符合規定會自動核准，平台會安排寄回並退款到原信用卡。
                   </div>
                   <button
                     type="button"
@@ -662,7 +747,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
         {!isCancelled && orderData.order_status === "cancel_requested" && (
           <div className="mt-6 md:mt-8 border-t border-edge pt-5 md:pt-6 text-center">
             <div className="text-xs md:text-sm font-bold text-[#9A6700]">
-              取消申請審核中
+              取消申請處理中
             </div>
 
             <div className="mt-1 text-[10px] md:text-xs text-muted">
@@ -891,9 +976,9 @@ export default function OrderDetailPage({ onBack, orderId }) {
                     <Smartphone size={20} className="text-muted" />
                   )}
                 </div>
-                <div className="flex-1 flex flex-col justify-between">
-                  <div className="text-[13px] font-bold text-ink leading-snug line-clamp-2">
-                    {item.product_name || `商品 ${item.Product_id}`}
+                <div className="flex-1 min-w-0 flex flex-col justify-between gap-1">
+                  <div className="text-[13px] font-bold text-ink leading-snug line-clamp-2 break-words">
+                    {item.product_name || `商品 ${item.Product_id}`}{item.option_name ? `（${item.option_name}）` : ''}
                   </div>
                   <div className="flex justify-between items-end">
                     <div className="text-xs font-mono font-bold text-muted">
@@ -949,7 +1034,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
                         </div>
 
                         <div className="text-sm font-bold text-ink max-w-sm leading-relaxed">
-                          {item.product_name || `商品 ${item.Product_id}`}
+                          {item.product_name || `商品 ${item.Product_id}`}{item.option_name ? `（${item.option_name}）` : ''}
                         </div>
                       </div>
                     </td>
@@ -1015,6 +1100,11 @@ export default function OrderDetailPage({ onBack, orderId }) {
           <div className="mb-1 md:mb-2 font-mono text-sm md:text-base font-bold text-ink">
             訂單編號：#{orderData.Order_id}
           </div>
+          {orderData.invoice_number && (
+            <div className="mb-1 md:mb-2 text-xs md:text-sm font-medium text-muted">
+              電子發票：<span className="font-mono font-bold text-ink">{orderData.invoice_number}</span>（已存入綠界載具，並寄到您的信箱）
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-2 md:gap-3 text-xs md:text-sm font-medium text-muted">
             <span>訂購於 {createdDate}</span>
@@ -1031,10 +1121,10 @@ export default function OrderDetailPage({ onBack, orderId }) {
       {/* 退貨申請彈窗 */}
       {showReturnModal && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-ink/50 p-4 backdrop-blur-sm overflow-y-auto py-8">
-          <div className="w-full max-w-lg rounded-[2rem] bg-white p-8 shadow-2xl">
+          <div className="w-full max-w-lg rounded-2xl md:rounded-[2rem] bg-white p-5 sm:p-8 shadow-2xl">
             <h3 className="text-xl font-display font-black text-ink">申請退貨退款</h3>
             <p className="mt-2 text-sm text-muted">
-              請選擇要退貨的商品與數量，退款金額（含優惠碼折扣平分）由後端自動計算。
+              請選擇要退貨的商品與數量，退款金額依商品實付金額（已扣優惠碼折扣）計算；單一商品退貨不退運費，整張訂單退貨才會連運費一起退。
             </p>
 
             <label className="mt-6 block text-sm font-bold text-ink">退貨商品</label>
@@ -1046,7 +1136,7 @@ export default function OrderDetailPage({ onBack, orderId }) {
               <option value="">請選擇商品</option>
               {(orderData.items || []).map((item) => (
                 <option key={item.Order_item_id} value={item.Order_item_id}>
-                  {item.product_name}（已購買 {item.quantity} 件）
+                  {item.product_name}{item.option_name ? `（${item.option_name}）` : ''}（已購買 {item.quantity} 件）
                 </option>
               ))}
             </select>

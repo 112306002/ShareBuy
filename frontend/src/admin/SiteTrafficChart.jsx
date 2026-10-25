@@ -20,7 +20,7 @@ const RANGE_OPTIONS = [
 
 // 兩條線的顏色已用 dataviz 驗證工具檢查過（色盲可分辨、對淺色背景對比足夠）
 const SERIES = [
-  { key: 'page_views', label: '瀏覽量', color: '#504785' },
+  { key: 'page_views', label: '瀏覽量', color: '#A8803A' }, // 平台第二色：亮金（--color-gold-bright）
   { key: 'visitors', label: '訪客數', color: '#A39CD3' },
 ];
 
@@ -81,7 +81,7 @@ export default function SiteTrafficChart() {
   const hasTraffic = daily.some(day => day.page_views || day.visitors);
 
   return (
-    <div className="lg:col-span-2 bg-white p-5 sm:p-8 rounded-[1.5rem] shadow-sm border border-edge flex flex-col">
+    <div className="xl:col-span-2 bg-white p-5 sm:p-8 rounded-[1.5rem] shadow-sm border border-edge flex flex-col">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-0 mb-4 sm:mb-6">
         <div>
           <h2 className="text-lg sm:text-xl font-display font-bold text-ink">網站流量趨勢</h2>

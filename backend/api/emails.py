@@ -13,10 +13,10 @@ def send_koc_approval_email(user):
     寄信失敗不應該讓審核流程跟著失敗或卡住 API 回應，
     呼叫端要自己包 try/except，這裡只負責寄信本身。
     """
-    subject = "您的 KOC 申請已通過審核！"
+    subject = "您的 KOC 申請已通過確認！"
     message = (
         f"{user.display_name or user.name} 您好，\n\n"
-        "恭喜您！您申請成為 KOC 的審核已經通過。\n"
+        "恭喜您！您申請成為 KOC 的資格確認已經通過。\n"
         "請重新登入帳號，即可開始使用 KOC 專屬功能（接案、撰寫文案、查看分潤等）。\n\n"
         "KOC Platform 團隊"
     )
@@ -32,16 +32,16 @@ def send_koc_approval_email(user):
 
 def send_invoice_notification_email(order):
     """
-    廠商回填發票號碼後，寄信通知消費者。
+    平台開立銷售發票後，寄信通知消費者（綠界也會寄電子發票通知到同一個信箱）。
 
-    寄信失敗不應該讓上傳流程跟著失敗或卡住 API 回應，
+    寄信失敗不應該讓開發票流程跟著失敗或卡住 API 回應，
     呼叫端要自己包 try/except，這裡只負責寄信本身。
     """
     user = order.user
     subject = "您的訂單發票已開立"
     message = (
         f"{user.display_name or user.name} 您好，\n\n"
-        f"您的訂單（訂單編號：{order.order_id}）發票已由廠商開立完成。\n"
+        f"您的訂單（訂單編號：{order.order_id}）電子發票已由 ShareBuy 開立完成，存在綠界電子發票載具。\n"
         f"發票號碼：{order.invoice_number}\n\n"
         "請妥善保存此發票號碼，作為報稅或退換貨之憑證。\n\n"
         "KOC Platform 團隊"
@@ -63,11 +63,11 @@ def send_vendor_approval_email(vendor):
     寄信失敗不應該讓審核流程跟著失敗或卡住 API 回應，
     呼叫端要自己包 try/except，這裡只負責寄信本身。
     """
-    subject = "您的廠商申請已通過審核！"
+    subject = "您的廠商申請已通過確認！"
     message = (
         f"{vendor.contact_name or vendor.company_name} 您好，\n\n"
-        f"恭喜！{vendor.company_name} 申請成為廠商的審核已經通過。\n"
-        "請重新登入帳號，即可開始使用廠商專屬功能（建立代言活動、審核 KOC 文案、查看成效分析等）。\n\n"
+        f"恭喜！{vendor.company_name} 申請成為廠商的資格確認已經通過。\n"
+        "請重新登入帳號，即可開始使用廠商專屬功能（建立代言活動、確認 KOC 合作申請、查看成效分析等）。\n\n"
         "KOC Platform 團隊"
     )
 
@@ -191,7 +191,7 @@ def send_tax_form_rejected_email(user, amount, reject_reason):
         f"{user.display_name or user.name} 您好，\n\n"
         f"您申報金額 NT$ {amount:,} 的勞務報酬單經審核後需要修正：\n\n"
         f"退回原因：{reject_reason}\n\n"
-        "請登入平台重新上傳連結。\n\n"
+        "請登入平台重新上傳勞務報酬單檔案。\n\n"
         "KOC Platform 團隊"
     )
 
@@ -200,31 +200,6 @@ def send_tax_form_rejected_email(user, amount, reject_reason):
         message=message,
         from_email=settings.DEFAULT_FROM_EMAIL,
         recipient_list=[user.email],
-        fail_silently=False,
-    )
-
-
-def send_application_auto_rejected_email(application):
-    """
-    廠商超過 7 天未審核 KOC 的代言活動申請，系統自動取消後寄信通知 KOC。
-    """
-    koc_user = application.koc.user
-    campaign_name = application.campaign.name
-
-    subject = "您的代言活動申請已自動取消"
-    message = (
-        f"{koc_user.display_name or koc_user.name} 您好，\n\n"
-        f"您申請的代言活動「{campaign_name}」，因超過平台規定的 7 天審核期限，"
-        "廠商尚未完成審核，系統已自動將此申請取消。\n\n"
-        "歡迎您重新尋找其他合作機會。\n\n"
-        "KOC Platform 團隊"
-    )
-
-    send_mail(
-        subject=subject,
-        message=message,
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=[koc_user.email],
         fail_silently=False,
     )
 
@@ -284,5 +259,28 @@ def send_admin_password_reset_email(admin, code):
         message=message,
         from_email=settings.DEFAULT_FROM_EMAIL,
         recipient_list=[admin.email],
+        fail_silently=False,
+    )
+
+def send_return_problem_report_email(return_request, recipients):
+    """
+    廠商確認收到退貨、但回報商品有問題時，通知平台客服到後台判斷要退款還是拒絕。
+    寄信失敗不影響廠商的收貨回報，呼叫端要自己包 try/except。
+    """
+    photo_count = len(return_request.received_photo_urls or [])
+    subject = f"【退貨待判斷】訂單 {return_request.order_id} 廠商回報商品有問題"
+    message = (
+        "平台客服您好，\n\n"
+        f"訂單 {return_request.order_id} 的退貨，廠商已確認收到，但回報商品有問題：\n\n"
+        f"{return_request.received_note or '（沒有說明）'}\n\n"
+        f"附上照片：{photo_count} 張\n\n"
+        "請到平台後台「退貨」頁的「廠商回報有問題」查看說明與照片，判斷要退款或不予退款。\n\n"
+        "ShareBuy 系統通知"
+    )
+    send_mail(
+        subject=subject,
+        message=message,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=list(recipients),
         fail_silently=False,
     )

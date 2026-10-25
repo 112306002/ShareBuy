@@ -26,8 +26,14 @@ class User(models.Model):
     def save(self, *args, **kwargs):
         if not self.user_id:
             with transaction.atomic():
-                last_user = User.objects.select_for_update().order_by('-user_id').first()
-                if last_user and last_user.user_id.startswith('U'):
+                # 只看 U+數字 格式的編號，避免 demo 資料（如 UDEMO1）排在最後導致 int() 失敗
+                last_user = (
+                    User.objects.select_for_update()
+                    .filter(user_id__regex=r'^U[0-9]+$')
+                    .order_by('-user_id')
+                    .first()
+                )
+                if last_user:
                     next_num = int(last_user.user_id[1:]) + 1
                 else:
                     next_num = 1
@@ -72,7 +78,7 @@ class EmailVerificationCode(models.Model):
 
 class KOC(models.Model):
     APPROVAL_STATUS_CHOICES = [
-        ('pending', '待審核'),
+        ('pending', '待確認'),
         ('approved', '已通過'),
         ('rejected', '已拒絕'),
     ]
@@ -113,8 +119,14 @@ class KOC(models.Model):
     def save(self, *args, **kwargs):
         if not self.koc_id:
             with transaction.atomic():
-                last_koc = KOC.objects.select_for_update().order_by('-koc_id').first()
-                if last_koc and last_koc.koc_id.startswith('KOC'):
+                # 只看 KOC+數字 格式的編號，避免 demo 資料排在最後導致 int() 失敗
+                last_koc = (
+                    KOC.objects.select_for_update()
+                    .filter(koc_id__regex=r'^KOC[0-9]+$')
+                    .order_by('-koc_id')
+                    .first()
+                )
+                if last_koc:
                     next_num = int(last_koc.koc_id[3:]) + 1
                 else:
                     next_num = 1
@@ -142,9 +154,24 @@ class Campaigns(models.Model):
     # 累計人數達到上限時，前台要顯示「已額滿」，不能再申請。
     recruit_limit = models.IntegerField(null=True, blank=True, db_column='recruit_limit')
 
+    # KOC 接案申請由誰審核（平台私下跟廠商確認後，由上架人員在平台端設定）：
+    #   vendor   廠商自己審核（廠商端「審核管理」可以通過或拒絕）
+    #   platform 交給平台：KOC 一申請就自動通過（名額滿了就不能申請），廠商端只能看、不能拒絕
+    REVIEW_MODE_CHOICES = [
+        ('vendor', '廠商確認'),
+        ('platform', '平台自動加入'),
+    ]
+    review_mode = models.CharField(max_length=10, choices=REVIEW_MODE_CHOICES, default='vendor', db_column='review_mode')
+
     # 廠商提供給 KOC 的制式推廣文案（KOC 發文時可參考或直接引用）；
     # 商品簡介則沿用 Product.description，跟商城商品頁同一份。
     promo_copy = models.TextField(blank=True, default='', db_column='promo_copy')
+    # 廠商勾選「直接使用商品簡介」時為 True：不另外寫推廣文案，KOC 任務頁改顯示活動商品的簡介
+    # （文字與說明圖／PDF，讀當下的 Product.description／description_files，商品簡介改了會跟著變）
+    promo_copy_from_description = models.BooleanField(default=False, db_column='promo_copy_from_description')
+    # 推廣文案的附件（廠商另外提供給 KOC 的素材圖、PDF）：[{url, name, kind, size}]，
+    # 格式與驗證同商品簡介附件（api/product_description_files.py）；勾選直接使用商品簡介時不使用
+    promo_copy_files = models.JSONField(default=list, blank=True, db_column='promo_copy_files')
 
     # KOC 分潤方式（計算邏輯見 api/koc_commission.py）。廠商不能自訂：新活動建立時
     # 一律寫入平台累進制（progressive，3%／5%／7%），下面其他選項只為相容先前的活動。
@@ -248,6 +275,9 @@ class Order(models.Model):
     payment_status = models.CharField(max_length=50, default='unpaid')
     shipping_status = models.CharField(max_length=50, default='unshipped')
     created_at = models.DateTimeField(auto_now_add=True)
+    # 訂單本身、物流（ShipmentInfo）或退貨（ReturnRequest）有任何存檔都會更新（見 api/signals.py），
+    # 廠商 ERP 用 updated_since 增量同步就是看這個欄位。舊訂單是 null，查詢時退回用 created_at。
+    updated_at = models.DateTimeField(null=True, blank=True, db_index=True, db_column='updated_at')
     # 出貨狀態變成 'delivered' 的當下寫入（vendor.py），作為退貨期限與廠商鑑賞期的起算點。
     # 注意：這是廠商標記送達的時間，不是消費者確認收貨的時間，兩者可能不同——
     # 退貨期限一定要用這個欄位算，不能等消費者確認收貨才起算。
@@ -259,10 +289,16 @@ class Order(models.Model):
     # 買家申請取消訂單時填寫的原因（不管是待出貨直接取消，還是備貨中送出申請）
     cancel_reason = models.TextField(null=True, blank=True, db_column='cancel_reason')
 
-    # 廠商自行用綠界（或其他）系統開立發票後，回填發票號碼給平台，
-    # 平台收到後寄信通知消費者；平台本身不代開發票，不需要碰廠商的金流帳密。
+    # 銷售發票：平台是賣方，消費者付款成功後由平台用綠界開 B2C 電子發票
+    # （見 api/ecpay_invoice.py），以綠界載具寄到消費者信箱。退款時另開折讓。
+    # invoice_uploaded_at 是舊制（廠商自己開發票再回填）留下的欄位，新訂單記發票開立時間。
     invoice_number = models.CharField(max_length=20, blank=True, null=True, db_column='invoice_number')
     invoice_uploaded_at = models.DateTimeField(null=True, blank=True, db_column='invoice_uploaded_at')
+    invoice_date = models.DateTimeField(null=True, blank=True, db_column='invoice_date')
+    invoice_random_number = models.CharField(max_length=4, blank=True, null=True, db_column='invoice_random_number')
+    # issued 已開立／failed 開立失敗（客服或財務可以重開）；null 代表還沒開（未付款或舊訂單）
+    invoice_status = models.CharField(max_length=20, blank=True, null=True, db_column='invoice_status')
+    invoice_error = models.TextField(blank=True, null=True, db_column='invoice_error')
 
     # order_status 第一次變成 'completed'（消費者確認收貨，見 consumer.py 的
     # update_order_status）的當下寫入，純粹作稽核/報表用，不作為退貨期限依據。
@@ -288,6 +324,10 @@ class OrderItem(models.Model):
     # 之後平台調整 Product.cost_price 不會影響已經賣出的訂單；
     # null 代表當時商品還沒設定成本價，貨款會停在「待設定成本價」。
     unit_cost = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, db_column='unit_cost')
+    # 下單時選的商品選項；option_name 是當下的選項名稱快照（之後商品改名或拿掉選項，訂單上照舊顯示）
+    option = models.ForeignKey('ProductOption', on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name='order_items', db_column='option_id')
+    option_name = models.CharField(max_length=30, blank=True, null=True, db_column='option_name')
 
     class Meta:
         db_table = 'OrderItem'
@@ -330,6 +370,7 @@ class KOCMissionNew(models.Model):
         ('expired', '已過期'),
         ('cancelled', 'KOC取消'),  # 舊資料殘留；KOC 已不能再自行取消任務，新資料不會再產生這個值
         ('admin_closed', '平台終止'),  # 管理員強制結案（見 platform.admin_force_close_mission）
+        ('koc_returned', 'KOC退貨終止'),  # KOC 退掉申請任務用的訂單（見 platform.close_missions_for_koc_return）
     ]
 
     kocmission_id = models.AutoField(primary_key=True, db_column='kocmission_id')
@@ -343,7 +384,8 @@ class KOCMissionNew(models.Model):
     # 只有 stage='completed' 時才有意義：null/blank 代表案件正常跑完（已結案）；
     # 'expired' 代表推廣期滿前沒完成該做的事就被系統自動結案（已取消）；
     # 'cancelled' 代表 KOC 自己主動取消任務（也算已取消）；
-    # 'admin_closed' 代表平台管理員強制結案（例如違規、廠商要求終止）。
+    # 'admin_closed' 代表平台管理員強制結案（例如違規、廠商要求終止）；
+    # 'koc_returned' 代表 KOC 把申請任務時買的商品退貨，任務終止、分潤不發。
     end_reason = models.CharField(
         max_length=20, choices=END_REASON_CHOICES, blank=True, null=True, db_column='end_reason'
     )
@@ -374,8 +416,9 @@ class KOCMissionNew(models.Model):
 class RemunerationForm(models.Model):
     """
     勞務報酬單（勞報單）：不再綁定單一案件，而是 KOC 每次申報時，把「目前所有還沒
-    申報過的分潤」加總成一筆金額，開一張勞報單。KOC 下載固定範本簽署，上傳到自己的
-    雲端硬碟，把「公開檢視連結」貼回來給平台審核。平台不接收檔案直接上傳，只收連結。
+    申報過的分潤」加總成一筆金額，開一張勞報單。KOC 下載固定範本簽署後，把檔案直接
+    上傳到平台（存在 R2 私有空間，每次提交一筆 RemunerationFormFile，退回前的版本也留著）。
+    cloud_link_url 是舊流程（KOC 貼自己雲端硬碟的公開連結）留下的資料，新的單不會再寫入。
     這筆申報實際涵蓋了哪幾筆分潤，記在 Earnings.remuneration_form（見該欄位註解）。
     """
     STATUS_CHOICES = [
@@ -395,7 +438,7 @@ class RemunerationForm(models.Model):
     # 被指到這張單的加總，之後不會因為新的分潤產生而變動）
     amount = models.IntegerField(db_column='amount')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending_review', db_column='status')
-    cloud_link_url = models.URLField(max_length=500, db_column='cloud_link_url')
+    cloud_link_url = models.URLField(max_length=500, blank=True, default='', db_column='cloud_link_url')
     submitted_at = models.DateTimeField(db_column='submitted_at')
     reviewed_at = models.DateTimeField(null=True, blank=True, db_column='reviewed_at')
     # 對應 Admins.admin_id，不是外鍵（跟其他 admin_id 欄位一樣走鬆散關聯）
@@ -409,6 +452,45 @@ class RemunerationForm(models.Model):
 
     def __str__(self):
         return f"RemunerationForm {self.form_id} for KOC {self.koc_id} ({self.status})"
+
+
+class RemunerationFormFile(models.Model):
+    """
+    勞報單的一次提交：KOC 每次送出（含被退回後重新提交）都新增一筆，舊的不覆蓋，
+    才查得到當時審核的是哪一份檔案、為什麼被退回。
+
+    檔案放在 R2 私有空間（r2_storage.upload_private_bytes），這裡只存 object key；
+    勞報單有身分證字號、地址、銀行帳號，一律由後端驗權限後代為讀取，不給公開網址。
+    sha256 用來確認讀回來的檔案跟當初上傳的是同一份。
+    """
+    REVIEW_STATUS_CHOICES = RemunerationForm.STATUS_CHOICES
+
+    file_id = models.AutoField(primary_key=True)
+    form = models.ForeignKey(
+        RemunerationForm,
+        on_delete=models.CASCADE,
+        db_column='form_id',
+        related_name='files',
+    )
+    file_key = models.CharField(max_length=300)
+    file_name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=100)
+    size = models.PositiveIntegerField()
+    sha256 = models.CharField(max_length=64)
+    # 提交當下的申報金額：退回後重新提交可能併入新分潤，金額會跟上一次不同
+    amount = models.IntegerField()
+    submitted_at = models.DateTimeField(auto_now_add=True)
+    # 這次提交的審核結果（勞報單本身的狀態看 RemunerationForm.status）
+    review_status = models.CharField(max_length=20, choices=REVIEW_STATUS_CHOICES, default='pending_review')
+    reject_reason = models.TextField(blank=True, null=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'Remuneration_Form_File'
+        ordering = ['-file_id']
+
+    def __str__(self):
+        return f"RemunerationFormFile {self.file_id} form={self.form_id}"
 
 
 class Submissions(models.Model):
@@ -645,9 +727,20 @@ class Product(models.Model):
     # 依「成本價 × 件數」月結撥款給廠商；由平台端「商品成本價」設定，
     # 還沒設定（null）的商品賣出後，貨款會停在「待設定成本價」不進月結。
     cost_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, db_column='cost_price')
+    # 廠商自己 ERP 裡的料號，讓廠商串接 ERP 時對得上庫存；由上架人員填，廠商可以改
+    vendor_sku = models.CharField(max_length=64, blank=True, null=True, db_column='vendor_sku')
     category = models.CharField(max_length=100, blank=True, null=True)
+    # 封面圖（商品卡片、購物車、訂單用）；固定是 image_urls 的第一張
     image_url = models.CharField(max_length=500, blank=True, null=True)
+    # 商品頁輪播的所有照片網址（最多 MAX_PRODUCT_IMAGES 張，第一張是封面）
+    image_urls = models.JSONField(default=list, blank=True, db_column='image_urls')
+    # 商品簡介的附件（廠商提供的商品說明圖、型錄 PDF），跟文字簡介 description 一起顯示在
+    # 商城商品頁：[{url, name, kind: image|pdf, size}]，見 api/product_description_files.py
+    description_files = models.JSONField(default=list, blank=True, db_column='description_files')
     status = models.CharField(max_length=50)
+    # 商品選項的名稱（例如「顏色」）；有選項時每個選項各自記庫存（ProductOption），
+    # 這裡的 stock 是所有選項庫存的加總快取，商品列表、售完判斷照舊看 stock
+    option_label = models.CharField(max_length=20, blank=True, null=True, db_column='option_label')
 
     # 組合商品：本身不記實體庫存，stock 是由組成商品換算出來的「可售組數」快取值
     # （見 constants.resync_bundle_stock），組成內容記在 ProductBundleItem。
@@ -741,10 +834,34 @@ class Cart(models.Model):
         return f"Cart {self.cart_id}"
 
 
+class ProductOption(models.Model):
+    """
+    商品選項（例如水壺的粉色／藍色／黑色）：每個選項各自記庫存，價格跟商品共用。
+    商品編輯時拿掉的選項不刪除、改成 is_active=False，已經下過單的訂單仍查得到選項名稱。
+    """
+    option_id = models.AutoField(primary_key=True)
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='options', db_column='product_id')
+    name = models.CharField(max_length=30)
+    stock = models.IntegerField(default=0)
+    # 廠商 ERP 裡這個選項的料號（選填）；ERP 訂單 API 會優先帶這個，沒有才帶商品的料號
+    vendor_sku = models.CharField(max_length=64, blank=True, null=True, db_column='vendor_sku')
+    sort_order = models.IntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = 'ProductOption'
+        ordering = ['sort_order', 'option_id']
+
+    def __str__(self):
+        return f"{self.product_id}:{self.name}"
+
+
 class CartItem(models.Model):
     cart_item_id = models.AutoField(primary_key=True)
     cart = models.ForeignKey(Cart, on_delete=models.CASCADE, db_column='cart_id')
     product = models.ForeignKey(Product, on_delete=models.CASCADE, db_column='product_id')
+    # 有選項的商品，同一個商品不同選項是不同的購物車品項
+    option = models.ForeignKey(ProductOption, on_delete=models.SET_NULL, null=True, blank=True, db_column='option_id')
     quantity = models.IntegerField(default=1)
     unit_price = models.IntegerField()
     subtotal = models.IntegerField()
@@ -866,7 +983,7 @@ class AdminLoginHistory(models.Model):
 
 class Vendor(models.Model):
     STATUS_CHOICES = [
-        ('pending', '待審核'),
+        ('pending', '待確認'),
         ('approved', '已通過'),
         ('rejected', '已拒絕'),
     ]
@@ -883,6 +1000,13 @@ class Vendor(models.Model):
     sender_city = models.CharField(max_length=50, blank=True, null=True)
     sender_district = models.CharField(max_length=50, blank=True, null=True)
     sender_address = models.CharField(max_length=255, blank=True, null=True)
+    # 7-ELEVEN 退貨收件門市：消費者的退貨用交貨便（C2C）直接寄到這間店，廠商自己去取。
+    # 取件人姓名要符合綠界規定（中文 2～5 字或英文 4～10 字母），手機 09 開頭 10 碼。
+    return_store_id = models.CharField(max_length=20, blank=True, null=True)
+    return_store_name = models.CharField(max_length=100, blank=True, null=True)
+    return_store_address = models.CharField(max_length=255, blank=True, null=True)
+    return_receiver_name = models.CharField(max_length=50, blank=True, null=True)
+    return_receiver_phone = models.CharField(max_length=20, blank=True, null=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', db_column='status',)
     created_at = models.DateTimeField(auto_now_add=True)
     # 預設 True 是為了不影響這個欄位加進來之前就已經存在的廠商帳號；
@@ -920,7 +1044,9 @@ class Vendor(models.Model):
                 last_vendor = (
                     Vendor.objects
                     .select_for_update()
-                    .filter(vendor_id__startswith='V')
+                    # 只看 V+數字 格式的編號，demo 資料（如 VDEMO1）字串排序會排在
+                    # V00012 之後，被當成最後一筆拿去 int() 就會整個註冊失敗
+                    .filter(vendor_id__regex=r'^V[0-9]+$')
                     .order_by('-vendor_id')
                     .first()
                 )
@@ -1528,6 +1654,76 @@ class VendorPayoutBatch(models.Model):
 # ==============================================================================
 
 
+class VendorPayoutAdjustment(models.Model):
+    """
+    廠商貨款的調整項（扣款），在產生下一張貨款月結單時一併扣除。
+
+    - return_clawback：已經撥款後才退貨，退貨商品的成本價要從之後的貨款扣回
+    - return_shipping_fee：退貨期間的物流運費
+    - payment_fee：退款時不會退還的金流手續費
+
+    手續費類（return_shipping_fee、payment_fee）在扣款的那張月結單產生時，
+    合計開一張 B2B 發票給廠商（VendorFeeInvoice）。amount 一律記正數，代表要扣多少。
+    """
+
+    TYPE_CHOICES = [
+        ('return_clawback', '退貨扣回貨款'),
+        ('return_shipping_fee', '退貨運費'),
+        ('payment_fee', '金流手續費'),
+    ]
+    FEE_TYPES = ('return_shipping_fee', 'payment_fee')
+
+    adjustment_id = models.AutoField(primary_key=True)
+    vendor = models.ForeignKey('Vendor', on_delete=models.PROTECT, db_column='vendor_id', related_name='payout_adjustments')
+    adjustment_type = models.CharField(max_length=30, choices=TYPE_CHOICES, db_column='adjustment_type')
+    amount = models.DecimalField(max_digits=14, decimal_places=2, db_column='amount')
+    return_request = models.ForeignKey(
+        'ReturnRequest', on_delete=models.SET_NULL, db_column='return_id',
+        related_name='payout_adjustments', null=True, blank=True,
+    )
+    note = models.CharField(max_length=255, blank=True, default='', db_column='note')
+    # 已經在哪一張月結單扣除；null 代表還沒扣，等下一次產生月結單
+    applied_batch = models.ForeignKey(
+        'VendorPayoutBatch', on_delete=models.SET_NULL, db_column='applied_batch_id',
+        related_name='adjustments', null=True, blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_column='created_at')
+
+    class Meta:
+        db_table = 'Vendor_Payout_Adjustment'
+        indexes = [models.Index(fields=['vendor', 'applied_batch'], name='idx_vpa_vendor_batch')]
+
+    def __str__(self):
+        return f"Adjustment {self.adjustment_id} {self.adjustment_type} {self.amount}"
+
+
+class VendorFeeInvoice(models.Model):
+    """平台開給廠商的手續費 B2B 發票：一張貨款月結單扣了多少手續費，就開一張。"""
+
+    STATUS_CHOICES = [('issued', '已開立'), ('failed', '開立失敗')]
+
+    fee_invoice_id = models.AutoField(primary_key=True)
+    vendor = models.ForeignKey('Vendor', on_delete=models.PROTECT, db_column='vendor_id', related_name='fee_invoices')
+    batch = models.OneToOneField(
+        'VendorPayoutBatch', on_delete=models.PROTECT, db_column='batch_id', related_name='fee_invoice',
+    )
+    relate_number = models.CharField(max_length=50, unique=True, db_column='relate_number')
+    total_amount = models.DecimalField(max_digits=14, decimal_places=2, db_column='total_amount')
+    sales_amount = models.DecimalField(max_digits=14, decimal_places=2, db_column='sales_amount')
+    tax_amount = models.DecimalField(max_digits=14, decimal_places=2, db_column='tax_amount')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, db_column='status')
+    invoice_number = models.CharField(max_length=20, blank=True, null=True, db_column='invoice_number')
+    error_message = models.TextField(blank=True, null=True, db_column='error_message')
+    created_at = models.DateTimeField(auto_now_add=True, db_column='created_at')
+    updated_at = models.DateTimeField(auto_now=True, db_column='updated_at')
+
+    class Meta:
+        db_table = 'Vendor_Fee_Invoice'
+
+    def __str__(self):
+        return f"FeeInvoice {self.fee_invoice_id} batch={self.batch_id} {self.status}"
+
+
 class VendorSettlement(models.Model):
     """
     【已停用】服務費制度已取消（改為平台依成本價月結撥款給廠商），
@@ -2102,6 +2298,9 @@ class Earnings(models.Model):
     item_quantity = models.IntegerField(null=True, blank=True)
     commission_rate = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     commission_month = models.DateField(null=True, blank=True, db_index=True)
+    # 建立當下，同任務同月排在這筆之前已經算過幾件（這筆佔第 +1 到 +item_quantity 件）。
+    # 累進制用來顯示這筆跨了哪幾層（見 koc_commission.earnings_rate_breakdown）；舊資料是 null
+    commission_start_quantity = models.IntegerField(null=True, blank=True)
     status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='pending')
     # 這筆分潤有沒有被納入某一張已申報的勞務報酬單。KOC 每次申報時會把當下所有還是
     # null 的分潤一次加總開單，開單後這裡就會指到那張單，之後不會再被算進下一張。
@@ -2341,6 +2540,23 @@ class SupportMessage(models.Model):
     is_read = models.BooleanField(default=False, db_column='is_read')
     created_at = models.DateTimeField(auto_now_add=True)
 
+    # 問題主題（選填）：這則訊息在問哪個任務／活動／訂單，客服端可以點開看詳細資料。
+    # KOC 對任務有疑問改找客服（不再有廠商-KOC 任務聊天室），廠商可以選任務或活動，消費者可以選訂單。
+    # 一則訊息只會有一種主題；沒有主題就是「一般問題」。畫面依主題分成對話分頁，客服回覆也帶那個分頁的主題
+    # （見 api/support_topics.py 的 build_threads）。
+    TOPIC_TYPE_CHOICES = [
+        ('mission', '任務'),
+        ('campaign', '活動'),
+        ('order', '訂單'),
+    ]
+    topic_type = models.CharField(max_length=10, choices=TOPIC_TYPE_CHOICES, blank=True, null=True, db_column='topic_type')
+    kocmission = models.ForeignKey('KOCMissionNew', on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='support_messages', db_column='kocmission_id')
+    campaign = models.ForeignKey('Campaigns', on_delete=models.SET_NULL, null=True, blank=True,
+                                 related_name='support_messages', db_column='campaign_id')
+    order = models.ForeignKey('Order', on_delete=models.SET_NULL, null=True, blank=True,
+                              related_name='support_messages', db_column='order_id')
+
     class Meta:
         db_table = 'SupportMessage'
         ordering = ['created_at']
@@ -2477,6 +2693,26 @@ class ShipmentInfo(models.Model):
 
     booking_note = models.CharField(
         max_length=50,
+        blank=True,
+        null=True
+    )
+
+    # 出貨回填：廠商自行寄送（不透過綠界建立物流單）時填的物流商與物流單號。
+    # 跟上面綠界那組欄位分開存，查詢綠界物流時不會被覆蓋；兩組可以同時有值。
+    carrier = models.CharField(
+        max_length=30,
+        blank=True,
+        null=True
+    )
+
+    tracking_number = models.CharField(
+        max_length=50,
+        blank=True,
+        null=True
+    )
+
+    # 訂單第一次轉成「已出貨」的時間（報表與匯出用），之後不覆蓋
+    shipped_at = models.DateTimeField(
         blank=True,
         null=True
     )
@@ -2674,11 +2910,48 @@ class ReturnRequest(models.Model):
     return_ship_deadline = models.DateTimeField(null=True, blank=True, db_column='return_ship_deadline')
     return_ship_expired = models.BooleanField(default=False, db_column='return_ship_expired')
 
+    # ── 平台處理退貨（新制）──
+    # 退貨寄回方式：home 黑貓宅配逆物流、直接寄回廠商倉庫；
+    # cvs 7-ELEVEN 交貨便（C2C），消費者寄到廠商選的門市（Vendor.return_store_*）
+    RETURN_METHOD_CHOICES = [('home', '宅配寄回廠商'), ('cvs', '7-ELEVEN 寄到廠商門市')]
+    # 7-ELEVEN 退貨交貨便：綠界物流編號（狀態通知用它對應）與 ibon 寄件驗證碼；
+    # 寄貨編號存在 ecpay_return_order_no，綠界訂單編號存在 ecpay_return_trade_no
+    return_logistics_id = models.CharField(max_length=30, blank=True, null=True, db_column='return_logistics_id')
+    return_cvs_validation_no = models.CharField(max_length=20, blank=True, null=True, db_column='return_cvs_validation_no')
+    return_method = models.CharField(max_length=10, choices=RETURN_METHOD_CHOICES, blank=True, null=True, db_column='return_method')
+    # 逆物流異常：建立逆物流失敗，或綠界通知寄件失敗／遺失等狀況，客服要處理（可重試建立）
+    return_logistics_error = models.TextField(blank=True, null=True, db_column='return_logistics_error')
+    # 綠界最近一次通知（或查詢）的逆物流狀態代碼與說明，見 platform_returns.RETURN_SHIPPED_CODES
+    return_logistics_status = models.CharField(max_length=10, blank=True, null=True, db_column='return_logistics_status')
+    return_logistics_status_msg = models.CharField(max_length=200, blank=True, null=True, db_column='return_logistics_status_msg')
+    return_logistics_status_at = models.DateTimeField(null=True, blank=True, db_column='return_logistics_status_at')
+    # 廠商驗收期限：綠界通知退貨送到廠商（黑貓配完、7-ELEVEN 廠商已取件）後 2 個工作天，
+    # 逾期沒確認，系統視為商品正常（見 platform_returns.auto_accept_overdue_inspection）
+    vendor_inspection_deadline = models.DateTimeField(null=True, blank=True, db_column='vendor_inspection_deadline')
+    # 收到退貨的人回報的商品狀況（現在兩種寄回方式都是廠商收貨；platform 保留給舊資料）
+    RECEIVED_BY_CHOICES = [('vendor', '廠商'), ('platform', '平台客服'), ('system', '系統（廠商逾期未驗收）')]
+    CONDITION_CHOICES = [('ok', '商品正常'), ('problem', '商品有問題')]
+    received_by = models.CharField(max_length=10, choices=RECEIVED_BY_CHOICES, blank=True, null=True, db_column='received_by')
+    received_condition = models.CharField(max_length=10, choices=CONDITION_CHOICES, blank=True, null=True, db_column='received_condition')
+    received_note = models.TextField(blank=True, null=True, db_column='received_note')
+    received_photo_urls = models.JSONField(default=list, blank=True, db_column='received_photo_urls')
+    # 退款方式：auto 綠界退刷 API 自動退款；manual 客服到綠界後台人工退款後回填
+    refund_method = models.CharField(max_length=10, blank=True, null=True, db_column='refund_method')
+    refund_error = models.TextField(blank=True, null=True, db_column='refund_error')
+    # 銷售發票折讓（退款時平台對原發票開折讓單）
+    invoice_allowance_no = models.CharField(max_length=20, blank=True, null=True, db_column='invoice_allowance_no')
+    invoice_allowance_error = models.TextField(blank=True, null=True, db_column='invoice_allowance_error')
+
     requested_at = models.DateTimeField(auto_now_add=True)
     approved_at = models.DateTimeField(null=True, blank=True)
     rejected_at = models.DateTimeField(null=True, blank=True)
     returned_at = models.DateTimeField(null=True, blank=True)   # 廠商確認收到退回商品
     refunded_at = models.DateTimeField(null=True, blank=True)
+    # 取消申請：消費者在寄出前自行取消（consumer），或超過寄件期限沒寄出、由排程自動取消（system）
+    CANCELLED_BY_CHOICES = [('consumer', '消費者'), ('system', '系統（逾期未寄出）')]
+    cancelled_at = models.DateTimeField(null=True, blank=True, db_column='cancelled_at')
+    cancelled_by = models.CharField(max_length=10, choices=CANCELLED_BY_CHOICES, blank=True, null=True, db_column='cancelled_by')
+    cancel_reason = models.TextField(blank=True, null=True, db_column='cancel_reason')
 
     class Meta:
         db_table = 'Return_Request'
@@ -2716,6 +2989,43 @@ class AiCheckConsent(models.Model):
 
     def __str__(self):
         return f"AiCheckConsent user={self.user_id} v{self.terms_version}"
+
+
+class MissionApplyTermsConsent(models.Model):
+    """
+    KOC 申請推廣任務時同意《分享夥伴推廣任務申請暨內容責任確認條款》的紀錄
+    （條款內容見 constants.MISSION_APPLY_TERMS）。
+
+    跟 AiCheckConsent 不同，這份條款每次申請都要重新勾選，所以一筆申請一筆紀錄，
+    在 koc.apply_mission 裡跟 Application 同一個 transaction 建立。
+    content_hash 是同意當下條款全文的 SHA-256，用來證明 KOC 看到的是哪一份文字。
+
+    退件的申請 KOC 可以自行移除（koc.remove_application 會刪掉 Application），
+    同意紀錄要留著當證據，所以 application 用 SET_NULL，另外記下活動與訂單編號。
+    """
+    consent_id = models.AutoField(primary_key=True, db_column='consent_id')
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, db_column='user_id', related_name='mission_apply_terms_consents'
+    )
+    application = models.ForeignKey(
+        'Application', on_delete=models.SET_NULL, null=True, blank=True,
+        db_column='application_id', related_name='terms_consents'
+    )
+    campaign_id_snapshot = models.CharField(max_length=50, blank=True, default='', db_column='campaign_id')
+    order_id_snapshot = models.CharField(max_length=50, blank=True, default='', db_column='order_id')
+    terms_version = models.CharField(max_length=20, db_column='terms_version')
+    content_hash = models.CharField(max_length=64, db_column='content_hash')
+    agreed_at = models.DateTimeField(auto_now_add=True, db_column='agreed_at')
+    ip_address = models.GenericIPAddressField(null=True, blank=True, db_column='ip_address')
+    user_agent = models.CharField(max_length=500, blank=True, default='', db_column='user_agent')
+
+    class Meta:
+        db_table = 'Mission_Apply_Terms_Consent'
+        ordering = ['-agreed_at']
+        indexes = [models.Index(fields=['user', 'terms_version'])]
+
+    def __str__(self):
+        return f"MissionApplyTermsConsent user={self.user_id} app={self.application_id} v{self.terms_version}"
 
 
 class InquiryRoom(models.Model):
@@ -2766,3 +3076,62 @@ class InquiryMessage(models.Model):
 
     def __str__(self):
         return f"InquiryMessage {self.message_id} in room {self.room_id}"
+
+class VendorApiKey(models.Model):
+    """
+    廠商 ERP 串接用的 API 金鑰（見 api/erp_api.py）。
+    完整金鑰只在建立當下顯示一次，資料庫只存 SHA-256 雜湊；prefix 是金鑰開頭幾碼，
+    讓廠商在列表上認得是哪一把。撤銷後立刻失效，不能復原，要用就重新產生一把。
+    """
+    key_id = models.AutoField(primary_key=True)
+    vendor = models.ForeignKey(Vendor, on_delete=models.CASCADE, related_name='api_keys', db_column='vendor_id')
+    name = models.CharField(max_length=50)
+    prefix = models.CharField(max_length=16)
+    key_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'VendorApiKey'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.vendor_id} {self.prefix}…"
+
+
+class CouponDisableRequest(models.Model):
+    """
+    廠商申請停用 KOC 優惠碼。廠商不能直接停用（等於單方面終止跟 KOC 的合作），
+    要填停用理由送平台審核；審核員核准後優惠碼才會改成 disabled，退回則維持啟用。
+    同一張優惠碼同時間只能有一筆 pending 申請（view 層檢查）。
+    """
+    STATUS_CHOICES = [
+        ('pending', '待確認'),
+        ('approved', '已核准'),
+        ('rejected', '已退回'),
+    ]
+
+    request_id = models.AutoField(primary_key=True)
+    coupon = models.ForeignKey(
+        CouponNew, on_delete=models.CASCADE, related_name='disable_requests', db_column='coupon_id'
+    )
+    vendor = models.ForeignKey(
+        Vendor, on_delete=models.CASCADE, related_name='coupon_disable_requests', db_column='vendor_id'
+    )
+    reason = models.TextField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', db_index=True)
+    review_note = models.TextField(blank=True, default='')
+    reviewed_by = models.ForeignKey(
+        Admins, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='coupon_disable_reviews', db_column='reviewed_by'
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'Coupon_Disable_Request'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"CouponDisableRequest {self.request_id} ({self.status}) coupon={self.coupon_id}"

@@ -240,13 +240,13 @@ export const chatConversations = {
     messages: [
       { id: 1, sender: 'vendor', text: '大衛你好，感謝你加入防曬新品活動！', time: '昨天' },
       { id: 2, sender: 'koc',    text: '謝謝！防曬精華超好用，我會好好推廣的！', time: '昨天' },
-      { id: 3, sender: 'vendor', text: '你的文案已收到，審核中，優惠碼 DAV15 記得放在文案裡喔', time: '10:05' },
+      { id: 3, sender: 'vendor', text: '你的文案已收到，確認中，優惠碼 DAV15 記得放在文案裡喔', time: '10:05' },
     ],
   },
   'app-003': {
     kocId: 'k3', unread: 1,
     messages: [
-      { id: 1, sender: 'koc',    text: '你好，關於防曬精華的文案審核問題想請教一下', time: '18:40' },
+      { id: 1, sender: 'koc',    text: '你好，關於防曬精華的文案問題想請教一下', time: '18:40' },
       { id: 2, sender: 'koc',    text: '我的文案被退回了，請問要怎麼修改比較好？', time: '18:41' },
     ],
   },
