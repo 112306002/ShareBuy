@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, Users, Store, UserCheck,
-  ClipboardList, CreditCard, LogOut, History,
+  ClipboardList, CreditCard, Banknote, LogOut, History,
   ShieldAlert, Headset, FileText, Menu, X,
   ChevronLeft, ChevronRight, ShieldCheck, Package, Megaphone, ClipboardCheck
 } from 'lucide-react';
@@ -23,7 +23,8 @@ import AdminProducts from './admin/AdminProducts';
 import AdminCampaigns from './admin/AdminCampaigns';
 import AdminApplications from './admin/AdminApplications';
 import AdminMissions from './admin/AdminMissions';
-import AdminFinance from './admin/AdminFinance';
+import AdminVendorFinance from './admin/AdminVendorFinance';
+import AdminKocFinance from './admin/AdminKocFinance';
 import AdminLogs from './admin/AdminLogs';
 import AdminSupport from './admin/AdminSupport';
 import AdminTaxForms from './admin/AdminTaxForms';
@@ -125,7 +126,8 @@ export default function AdminApp() {
     { id: 'koc', label: 'KOC 管理', icon: <UserCheck size={20} />, path: '/admin/koc', roles: ['super_admin', 'reviewer'] },
     { id: 'consumers', label: '一般使用者', icon: <Users size={20} />, path: '/admin/consumers', roles: ['super_admin', 'reviewer'] },
     { id: 'missions', label: '任務與活動追蹤', icon: <ClipboardList size={20} />, path: '/admin/missions', roles: ['super_admin', 'reviewer'] },
-    { id: 'finance', label: '訂單與財務', icon: <CreditCard size={20} />, path: '/admin/finance', roles: ['super_admin', 'finance'] },
+    { id: 'vendorFinance', label: '廠商財務管理', icon: <CreditCard size={20} />, path: '/admin/finance/vendor', roles: ['super_admin', 'finance'] },
+    { id: 'kocFinance', label: 'KOC 財務管理', icon: <Banknote size={20} />, path: '/admin/finance/koc', roles: ['super_admin', 'finance'] },
     { id: 'taxForms', label: '勞報單審核', icon: <FileText size={20} />, path: '/admin/tax-forms', roles: ['super_admin', 'finance'] },
     { id: 'support', label: '客服聊天室', icon: <Headset size={20} />, path: '/admin/support', roles: ['super_admin', 'reviewer'] },
     { id: 'logs', label: '操作紀錄', icon: <History size={20} />, path: '/admin/logs', roles: ['super_admin', 'reviewer', 'finance', 'catalog'] },
@@ -348,9 +350,15 @@ export default function AdminApp() {
               </ProtectedRoute>
             } />
 
-            <Route path="/finance" element={
+            <Route path="/finance/vendor" element={
               <ProtectedRoute allowedRoles={['super_admin', 'finance']} adminRole={adminRole}>
-                <AdminFinance />
+                <AdminVendorFinance />
+              </ProtectedRoute>
+            } />
+
+            <Route path="/finance/koc" element={
+              <ProtectedRoute allowedRoles={['super_admin', 'finance']} adminRole={adminRole}>
+                <AdminKocFinance />
               </ProtectedRoute>
             } />
 
