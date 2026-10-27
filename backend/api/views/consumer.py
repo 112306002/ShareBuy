@@ -311,6 +311,25 @@ def get_vendor_store(request):
 ## 商品詳細資料
 @api_view(['GET'])
 @permission_classes([AllowAny])
+def get_buyer_order_restrictions(request):
+    """
+    結帳頁用：登入買家目前有沒有因為累積未取貨被暫停超商取貨／貨到付款，以及原因。
+    URL: /consumer/order/restrictions
+    """
+    from api.unclaimed_packages import buyer_restrictions, cod_block_message, cvs_pickup_block_message
+
+    user_id = current_user_id(request)
+    restrictions = buyer_restrictions(user_id)
+    return Response({
+        'success': True,
+        'err': '',
+        'cvs_pickup': {**restrictions['cvs_pickup'], 'message': cvs_pickup_block_message(user_id)},
+        'cod': {**restrictions['cod'], 'message': cod_block_message(user_id)},
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
 def get_product_description_file(request):
     """
     轉送商品簡介附件（主要是 PDF）給前端 pdf.js 繪製成頁面：pdf.js 要用程式抓檔，
@@ -1096,6 +1115,12 @@ def create_order(request):
 
         if not logistics_sub_type:
             logistics_sub_type = 'UNIMARTC2C'
+
+        # 刷卡訂單累積未取貨達門檻，暫停超商取貨（見 api/unclaimed_packages.py）
+        from api.unclaimed_packages import cvs_pickup_block_message
+        block_message = cvs_pickup_block_message(current_user_id(request) or user_id)
+        if block_message:
+            return Response({'success': False, 'err': block_message}, status=status.HTTP_403_FORBIDDEN)
 
     # ============================
     # 商品資料

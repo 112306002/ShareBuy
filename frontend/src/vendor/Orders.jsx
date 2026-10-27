@@ -703,6 +703,8 @@ function OrderDetailModal({
                         ? '已到店'
                         : order.shipment.shippingStatus === 'picked_up'
                         ? '已取貨'
+                        : order.shipment.shippingStatus === 'unclaimed'
+                        ? '逾期未取（退回物流中心）'
                         : order.shipment.shippingStatus === 'delivered'
                         ? '已送達'
                         : order.shipment.shippingStatus === 'cancelled'

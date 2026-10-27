@@ -286,8 +286,8 @@ ECPAY_INVOICE_ENABLED = os.getenv("ECPAY_INVOICE_ENABLED", "true").lower() in ["
 
 # 退貨期間從廠商貨款扣除的手續費（含稅、元）。以下是示範值，
 # 請換成平台跟綠界簽約的實際價格。
-RETURN_SHIPPING_FEE_HOME = int(os.getenv("RETURN_SHIPPING_FEE_HOME", "100"))  # 黑貓宅配退貨一件
-RETURN_SHIPPING_FEE_CVS = int(os.getenv("RETURN_SHIPPING_FEE_CVS", "60"))     # 7-ELEVEN 交貨便退貨一件
+RETURN_SHIPPING_FEE_HOME = int(os.getenv("RETURN_SHIPPING_FEE_HOME", "100"))  # 黑貓宅配退回一件（退貨、拒收退回）
+RETURN_SHIPPING_FEE_CVS = int(os.getenv("RETURN_SHIPPING_FEE_CVS", "65"))     # 超商退回一件（交貨便退貨、逾期未取退回）
 CREDIT_CARD_FEE_RATE_PERCENT = os.getenv("CREDIT_CARD_FEE_RATE_PERCENT", "2.75")  # 刷卡手續費率（退款不退還）
 
 # Render 在前面處理 HTTPS 再轉給 Django；信任它帶的 X-Forwarded-Proto，

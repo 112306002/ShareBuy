@@ -14,6 +14,7 @@ import {
 import { useToast } from '../vendor/components/ui/Toast'
 import { useConfirm } from '../vendor/components/ui/ConfirmDialog'
 import { getErrorMessage } from '../errorMessage'
+import AdminUnclaimed from './AdminUnclaimed'
 
 // ======================================================
 // 退貨處理（平台客服）
@@ -34,6 +35,7 @@ const TABS = [
   { key: 'done', label: '已完成', status: 'refunded,rejected' },
   { key: 'all', label: '全部', status: '' },
   { key: 'invoices', label: '發票異常' },
+  { key: 'unclaimed', label: '逾期未取' },
 ]
 
 const STATUS_STYLES = {
@@ -209,6 +211,7 @@ export default function AdminReturns() {
     try {
       setLoading(true)
       setError('')
+      if (tab === 'unclaimed') return
       if (tab === 'invoices') {
         const response = await getFailedInvoices(query ? { q: query } : {})
         setFailedInvoices(response.data.orders || [])
@@ -367,7 +370,9 @@ export default function AdminReturns() {
         ))}
       </div>
 
-      {loading ? (
+      {tab === 'unclaimed' ? (
+        <AdminUnclaimed query={query} />
+      ) : loading ? (
         <div className="py-20 text-center text-sm font-bold text-muted">
           <Loader2 size={18} className="inline animate-spin mr-2" />退貨資料載入中...
         </div>

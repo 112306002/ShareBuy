@@ -493,6 +493,59 @@ class RemunerationFormFile(models.Model):
         return f"RemunerationFormFile {self.file_id} form={self.form_id}"
 
 
+class UnclaimedPackage(models.Model):
+    """
+    買家超商包裹逾期未取的紀錄（一張訂單一筆），用來限制常常不取貨的買家，規則見 api/unclaimed_packages.py：
+    - 貨到付款：60 天內 2 次以上 → 暫停貨到付款，最後一筆不成立日起 30 天自動恢復
+    - 已付款（刷卡）：180 天內 3 次以上 → 暫停超商取貨（可改宅配），最後一筆起 30 天自動恢復
+    unclaimed_at 是訂單不成立日（綠界回報包裹逾期退回物流中心的時間）。
+
+    已付款的未取訂單由客服退款（見 unclaimed_packages.refund_unclaimed）：退給買家「已付金額－去程運費」，
+    包裹退回廠商的運費與退款金流手續費記成廠商貨款扣款；訂單改成取消，不會再完成、也不會產生分潤與貨款。
+    """
+    PAYMENT_METHOD_CHOICES = [('cod', '貨到付款'), ('prepaid', '已付款')]
+    SOURCE_CHOICES = [('logistics', '綠界物流通知'), ('admin', '平台手動登記')]
+    REFUND_STATUS_CHOICES = [
+        ('none', '未退款'),
+        ('refunding', '待人工退款'),
+        ('refunded', '已退款'),
+    ]
+
+    record_id = models.AutoField(primary_key=True)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, db_column='user_id', related_name='unclaimed_packages')
+    order = models.OneToOneField(Order, on_delete=models.CASCADE, db_column='order_id', related_name='unclaimed_package')
+    payment_method = models.CharField(max_length=10, choices=PAYMENT_METHOD_CHOICES)
+    unclaimed_at = models.DateTimeField(db_index=True)
+    source = models.CharField(max_length=10, choices=SOURCE_CHOICES, default='logistics')
+    logistics_code = models.CharField(max_length=10, blank=True, default='')
+    # 客服備註（手動登記的原因、例外說明）與登記的管理員
+    note = models.TextField(blank=True, default='')
+    recorded_by = models.ForeignKey(
+        'Admins', on_delete=models.SET_NULL, null=True, blank=True, related_name='+', db_column='recorded_by'
+    )
+    # 退款（已付款訂單才會有）
+    refund_status = models.CharField(max_length=10, choices=REFUND_STATUS_CHOICES, default='none')
+    refund_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    # 從退款扣掉的去程運費（買家負擔）
+    shipping_fee_deducted = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    refund_method = models.CharField(max_length=10, blank=True, default='')
+    refund_error = models.TextField(blank=True, default='')
+    ecpay_refund_trade_no = models.CharField(max_length=50, blank=True, default='')
+    refunded_at = models.DateTimeField(null=True, blank=True)
+    refunded_by = models.ForeignKey(
+        'Admins', on_delete=models.SET_NULL, null=True, blank=True, related_name='+', db_column='refunded_by'
+    )
+    invoice_allowance_no = models.CharField(max_length=20, blank=True, default='')
+    invoice_allowance_error = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'Unclaimed_Package'
+
+    def __str__(self):
+        return f"UnclaimedPackage order={self.order_id} {self.payment_method}"
+
+
 class Submissions(models.Model):
     SUBMISSION_TYPE_CHOICES = [
         ('text', '文案'),
@@ -1659,8 +1712,8 @@ class VendorPayoutAdjustment(models.Model):
     廠商貨款的調整項（扣款），在產生下一張貨款月結單時一併扣除。
 
     - return_clawback：已經撥款後才退貨，退貨商品的成本價要從之後的貨款扣回
-    - return_shipping_fee：退貨期間的物流運費
-    - payment_fee：退款時不會退還的金流手續費
+    - return_shipping_fee：退貨期間的物流運費；買家逾期未取、包裹退回廠商的運費也記這種（unclaimed_package 有值）
+    - payment_fee：退款時不會退還的金流手續費（退貨、買家逾期未取的退款都會記）
 
     手續費類（return_shipping_fee、payment_fee）在扣款的那張月結單產生時，
     合計開一張 B2B 發票給廠商（VendorFeeInvoice）。amount 一律記正數，代表要扣多少。
@@ -1680,6 +1733,11 @@ class VendorPayoutAdjustment(models.Model):
     return_request = models.ForeignKey(
         'ReturnRequest', on_delete=models.SET_NULL, db_column='return_id',
         related_name='payout_adjustments', null=True, blank=True,
+    )
+    # 買家逾期未取貨、包裹退回廠商的運費（跟 return_request 擇一）
+    unclaimed_package = models.ForeignKey(
+        'UnclaimedPackage', on_delete=models.SET_NULL, db_column='unclaimed_package_id',
+        null=True, blank=True, related_name='vendor_adjustments'
     )
     note = models.CharField(max_length=255, blank=True, default='', db_column='note')
     # 已經在哪一張月結單扣除；null 代表還沒扣，等下一次產生月結單
