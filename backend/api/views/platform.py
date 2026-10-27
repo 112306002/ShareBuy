@@ -42,6 +42,7 @@ from api.models import (
     KocWallet,
     RemunerationForm,
     RemunerationFormFile,
+    UnclaimedPackage,
     VendorPayouts,
     VendorReceivable,
     VendorReceivablePayout,
@@ -2619,6 +2620,118 @@ def admin_list_returns(request):
         'err': '',
         'returns': [_serialize_platform_return(r) for r in returns[:300]],
     }, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# 買家逾期未取貨（見 api/unclaimed_packages.py）：列表、手動登記／刪除、已付款訂單退款
+# ==============================================================================
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(SUPPORT_ADMIN_ROLES)
+def admin_list_unclaimed(request):
+    """
+    未取貨紀錄列表。參數：refund_status（none／refunding／refunded，可省略）、
+    q（訂單編號、買家姓名／Email／手機，同訂單管理的搜尋）。
+    每筆附上買家目前是否被限制超商取貨／貨到付款。
+    """
+    from api.unclaimed_packages import buyer_restrictions, serialize_record
+
+    records = UnclaimedPackage.objects.select_related('order__user', 'recorded_by').order_by('-unclaimed_at')
+    refund_status = request.query_params.get('refund_status')
+    if refund_status:
+        records = records.filter(refund_status=refund_status)
+    records, keyword_condition = _filter_orders_by_keyword(records, request.query_params.get('q'), prefix='order__')
+    if keyword_condition is not None:
+        records = records.filter(keyword_condition).distinct()
+
+    records = list(records[:300])
+    restrictions = {user_id: buyer_restrictions(user_id) for user_id in {r.user_id for r in records}}
+    result = []
+    for record in records:
+        data = serialize_record(record)
+        buyer = restrictions.get(record.user_id) or {}
+        data['buyer_cvs_pickup_restricted_until'] = (buyer.get('cvs_pickup') or {}).get('until')
+        data['buyer_cod_restricted_until'] = (buyer.get('cod') or {}).get('until')
+        result.append(data)
+    return Response({'success': True, 'err': '', 'records': result}, status=status.HTTP_200_OK)
+
+
+def _unclaimed_action(request, handler):
+    """未取貨操作共用：權限、把流程錯誤轉成 400、回傳更新後的紀錄。"""
+    from api.unclaimed_packages import UnclaimedFlowError, serialize_record
+
+    admin_obj, err = require_admin_role(request, SUPPORT_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    try:
+        record, message = handler(admin_obj)
+    except UnclaimedPackage.DoesNotExist:
+        return Response({'success': False, 'err': '找不到這筆未取紀錄'}, status=status.HTTP_404_NOT_FOUND)
+    except UnclaimedFlowError as error:
+        return Response({'success': False, 'err': str(error)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({
+        'success': True, 'err': '', 'message': message or '',
+        'record': serialize_record(record) if record else None,
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_unclaimed_create(request):
+    """手動登記：order_id、note（必填）、unclaimed_date（YYYY-MM-DD，可省略＝今天）"""
+    from datetime import datetime
+    from api.unclaimed_packages import UnclaimedFlowError, add_manual_record
+
+    def handler(admin_obj):
+        when = None
+        raw_date = (request.data.get('unclaimed_date') or '').strip()
+        if raw_date:
+            try:
+                day = datetime.strptime(raw_date, '%Y-%m-%d')
+            except ValueError:
+                raise UnclaimedFlowError('不成立日格式不正確')
+            when = timezone.make_aware(day.replace(hour=12))
+            if when > timezone.now():
+                raise UnclaimedFlowError('不成立日不能是未來的日期')
+        record = add_manual_record(request.data.get('order_id'), admin_obj, request.data.get('note'), when=when)
+        return record, '已登記未取紀錄'
+
+    return _unclaimed_action(request, handler)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_unclaimed_delete(request):
+    """刪除登記錯誤的未取紀錄：record_id、reason（必填）"""
+    from api.unclaimed_packages import delete_record
+
+    def handler(admin_obj):
+        delete_record(request.data.get('record_id'), admin_obj, request.data.get('reason'))
+        return None, '已刪除未取紀錄'
+
+    return _unclaimed_action(request, handler)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_unclaimed_refund(request):
+    """已付款未取訂單退款（扣去程運費，退回運費記廠商扣款）：record_id"""
+    from api.unclaimed_packages import refund_unclaimed
+
+    return _unclaimed_action(request, lambda admin_obj: refund_unclaimed(request.data.get('record_id'), admin_obj))
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_unclaimed_manual_refunded(request):
+    """人工退款完成後回填：record_id、ecpay_refund_trade_no"""
+    from api.unclaimed_packages import mark_refunded_manually
+
+    return _unclaimed_action(request, lambda admin_obj: (
+        mark_refunded_manually(request.data.get('record_id'), admin_obj, request.data.get('ecpay_refund_trade_no')),
+        '退款已完成',
+    ))
 
 
 def _return_action(request, handler):
@@ -5342,6 +5455,10 @@ AUDIT_ACTION_LABELS = {
     'approve_coupon_disable': '核准廠商停用優惠碼',
     'reject_coupon_disable': '退回廠商停用優惠碼申請',
     'admin_revert_mission_stage': '退回 KOC 任務階段',
+    'unclaimed_record_add': '登記買家逾期未取',
+    'unclaimed_record_delete': '刪除買家未取紀錄',
+    'unclaimed_refund': '逾期未取訂單退款',
+    'unclaimed_manual_refunded': '逾期未取人工退款完成',
 }
 
 # 舊功能留下的紀錄：程式已經不會再寫入，只用來把舊紀錄顯示成中文，不列在篩選選單裡
@@ -5374,6 +5491,10 @@ AUDIT_TASK_REF_LABELS = {
     'return_refund': '退貨單',
     'return_manual_refunded': '退貨單',
     'return_reject': '退貨單',
+    'unclaimed_record_add': '訂單',
+    'unclaimed_record_delete': '訂單',
+    'unclaimed_refund': '訂單',
+    'unclaimed_manual_refunded': '訂單',
 }
 
 

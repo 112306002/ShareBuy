@@ -372,6 +372,14 @@ def apply_shipment_logistics_status(shipment, code):
     回傳訂單出貨狀態是否有變。
     """
     code = str(code or "").strip()
+    # 超商包裹逾期未取、退回物流中心：記一筆未取貨（累積會限制買家的超商取貨／貨到付款），訂單出貨狀態不動
+    from api.unclaimed_packages import UNCLAIMED_LOGISTICS_CODES, record_unclaimed
+    if shipment.logistics_type == "CVS" and code in UNCLAIMED_LOGISTICS_CODES:
+        if shipment.shipping_status != "unclaimed":
+            shipment.shipping_status = "unclaimed"
+            shipment.save(update_fields=["shipping_status", "updated_at"])
+        record_unclaimed(shipment.order, source="logistics", logistics_code=code)
+        return False
     shipment_status = SHIPMENT_LOGISTICS_STATUS.get(shipment.logistics_type or "", {}).get(code)
     if not shipment_status:
         return False

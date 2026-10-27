@@ -188,6 +188,27 @@ export const getPlatformReturns = (params = {}) => {
   return api.get('/platform/returns', { params })
 }
 
+// 買家逾期未取貨：列表（refund_status、q）、手動登記、刪除、退款、人工退款回填
+export const getUnclaimedPackages = (params = {}) => {
+  return api.get('/platform/unclaimed', { params })
+}
+
+export const createUnclaimedPackage = (data) => {
+  return api.post('/platform/unclaimed/create', data)
+}
+
+export const deleteUnclaimedPackage = (data) => {
+  return api.post('/platform/unclaimed/delete', data)
+}
+
+export const refundUnclaimedPackage = (data) => {
+  return api.post('/platform/unclaimed/refund', data)
+}
+
+export const markUnclaimedRefunded = (data) => {
+  return api.post('/platform/unclaimed/manual-refunded', data)
+}
+
 // 確認退款（帳務＋手續費＋綠界退刷；沒開自動退款時變成待人工退款）
 export const refundPlatformReturn = (data) => {
   return api.post('/platform/returns/refund', data)

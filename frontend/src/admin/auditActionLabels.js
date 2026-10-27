@@ -26,6 +26,10 @@ export const AUDIT_ACTION_LABELS = {
   return_refund: '確認退貨退款',
   return_manual_refunded: '人工退款完成',
   return_reject: '退貨不予退款',
+  unclaimed_record_add: '登記買家逾期未取',
+  unclaimed_record_delete: '刪除買家未取紀錄',
+  unclaimed_refund: '逾期未取訂單退款',
+  unclaimed_manual_refunded: '逾期未取人工退款完成',
 };
 
 // 舊功能留下的紀錄：已經不會再寫入，只用來把舊紀錄顯示成中文，不列在篩選選單
