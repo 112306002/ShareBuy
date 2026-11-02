@@ -8,6 +8,8 @@
   商品列表、售完判斷照舊看 stock；下單時選項跟商品的庫存一起扣（見 constants.deduct_stock_for_lines）。
 - 兩層選項：Product.option_label2 是第二層名稱（例如「尺寸」），每筆 ProductOption 是一種組合，
   value1／value2 是兩層各自的值，name 是「粉色 / M」。下游（購物車、訂單、物流、ERP）只看 option_id 與 name。
+- 選項售價（選填）：ProductOption.price 有值就是這個選項的售價，沒填用商品售價（selling_price）。
+  優惠碼照原本的規則套在實際售價上；成本價一律用商品的成本價。
 
 廠商與平台上架人員新增／修改商品時共用這裡的解析與寫入（vendor._vendor_product_create_impl /
 _vendor_product_update_impl，平台端的 admin_product_create / update 也是呼叫它們）。
@@ -113,11 +115,22 @@ def parse_options(data):
             raise ProductOptionError(f'選項「{name}」的庫存要填數字')
         if stock < 0:
             raise ProductOptionError(f'選項「{name}」的庫存不能是負數')
+        price = row.get('price')
+        if price in (None, ''):
+            price = None
+        else:
+            try:
+                price = int(price)
+            except (TypeError, ValueError):
+                raise ProductOptionError(f'選項「{name}」的售價要填整數')
+            if price <= 0:
+                raise ProductOptionError(f'選項「{name}」的售價要大於 0')
         options.append({
             'option_id': row.get('option_id') or None,
             'name': name,
             'value1': value1,
             'value2': value2,
+            'price': price,
             'stock': stock,
             'vendor_sku': (str(row.get('vendor_sku') or '').strip() or None),
         })
@@ -149,6 +162,7 @@ def apply_options(product, label, options, label2=None):
         option.name = row['name']
         option.value1 = row.get('value1') or row['name']
         option.value2 = row.get('value2') or None
+        option.price = row.get('price')
         option.stock = row['stock']
         option.vendor_sku = row['vendor_sku']
         option.sort_order = index
@@ -187,12 +201,28 @@ def serialize_options(product, include_sku=False):
             # 兩層選項時商品頁用 value1／value2 組出兩排按鈕；舊資料沒有 value1 時退回 name
             'value1': option.value1 or option.name,
             'value2': option.value2 or None,
+            # 實際售價（選項沒填就是商品售價）；price_override 是選項自己設定的售價，編輯畫面用
+            'price': selling_price(product, option),
+            'price_override': option.price,
             'stock': option.stock,
         }
         if include_sku:
             row['vendor_sku'] = option.vendor_sku
         rows.append(row)
     return rows
+
+
+def selling_price(product, option=None):
+    """消費者實際要付的單價（優惠碼折扣前）：選項有自己的售價就用選項的，否則用商品的特價／原價。"""
+    if option is not None and option.price:
+        return option.price
+    return product.discounted_price or product.price
+
+
+def price_range(product):
+    """商品的售價範圍 (最低, 最高)：選項有不同售價時列表顯示「NT$590 起」，沒選項時兩個值一樣。"""
+    prices = [selling_price(product, option) for option in active_options(product)] or [selling_price(product)]
+    return min(prices), max(prices)
 
 
 def product_image_urls(product):

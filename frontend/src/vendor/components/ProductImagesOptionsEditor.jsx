@@ -5,7 +5,8 @@ import { cn } from '../lib/utils'
 // ======================================================
 // 商品上架共用：多張照片與商品選項（廠商商品庫、平台商品庫都用這裡）
 // 後端規則見 backend/api/product_options.py：照片最多 9 張、第一張是封面；
-// 選項最多兩層（例如顏色 × 尺寸），每種組合各自記庫存與料號，商品庫存 = 組合加總，價格共用。
+// 選項最多兩層（例如顏色 × 尺寸），每種組合各自記庫存與料號，商品庫存 = 組合加總。
+// 售價預設所有選項共用；勾「不同選項有不同售價」才出現售價欄，沒填的選項用商品售價。成本價一律看商品。
 // 表單裡記兩層各自的值（optionValues1／optionValues2），組合列（options）依兩層的值自動產生，
 // 改值時已經填過的組合會保留庫存與料號。
 // ======================================================
@@ -30,6 +31,8 @@ export const optionsFromApi = product => (product.options || []).map(option => (
   optionId: option.option_id,
   value1: option.value1 || option.name,
   value2: option.value2 || '',
+  // 選項自己設定的售價（沒設定是空字串，用商品售價）
+  price: option.price_override != null ? String(option.price_override) : '',
   stock: String(option.stock ?? ''),
   vendorSku: option.vendor_sku || '',
 }))
@@ -45,6 +48,7 @@ export const optionFormFromProduct = product => {
     optionLabel: product?.optionLabel || '',
     optionLabel2: product?.optionLabel2 || '',
     hasSecondLevel,
+    hasOptionPrices: options.some(option => option.price !== ''),
     optionValues1: uniqueInOrder(options.map(option => option.value1)),
     optionValues2: hasSecondLevel ? uniqueInOrder(options.map(option => option.value2)) : [],
     options,
@@ -63,7 +67,7 @@ const buildRows = (values1, values2, hasSecondLevel, previousRows) => {
       const existing = previous.get(comboName(value1, value2))
       rows.push(existing
         ? { ...existing, value1, value2 }
-        : { key: newOptionKey(), optionId: null, value1, value2, stock: '', vendorSku: '' })
+        : { key: newOptionKey(), optionId: null, value1, value2, price: '', stock: '', vendorSku: '' })
     })
   })
   return rows
@@ -99,6 +103,9 @@ export function validateOptions(form) {
     if (option.stock === '' || Number(option.stock) < 0 || !Number.isInteger(Number(option.stock))) {
       return `「${name}」的庫存要填 0 以上的整數`
     }
+    if (form.hasOptionPrices && option.price !== '' && !(Number.isInteger(Number(option.price)) && Number(option.price) > 0)) {
+      return `「${name}」的售價要填大於 0 的整數，或留空使用商品售價`
+    }
   }
   return ''
 }
@@ -115,6 +122,8 @@ export function imagesOptionsPayload(form) {
         option_id: option.optionId || null,
         value1: option.value1,
         value2: form.hasSecondLevel ? option.value2 : null,
+        // 沒勾「不同選項有不同售價」或沒填，就用商品售價
+        price: form.hasOptionPrices && option.price !== '' ? Number(option.price) : null,
         stock: Number(option.stock),
         vendor_sku: option.vendorSku.trim(),
       }))
@@ -381,14 +390,47 @@ export function ProductOptionsField({ form, setForm }) {
                   </button>
                 </div>
               </div>
-              <div className="hidden sm:grid grid-cols-[1fr_90px_1fr] gap-2 text-[10px] font-bold text-muted uppercase tracking-wider">
-                <span>{form.hasSecondLevel ? '組合' : '選項'}</span><span>庫存 *</span><span>廠商料號（選填）</span>
+              <label className="flex items-center gap-2 text-xs font-bold text-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.hasOptionPrices)}
+                  onChange={event => setForm(prev => ({ ...prev, hasOptionPrices: event.target.checked }))}
+                  className="h-4 w-4 accent-[var(--color-brand,#000)]"
+                />
+                不同選項有不同售價
+                <span className="font-medium text-muted">（沒填的用商品售價；優惠碼照售價計算，成本價用商品的）</span>
+              </label>
+              <div className={cn(
+                'hidden sm:grid gap-2 text-[10px] font-bold text-muted uppercase tracking-wider',
+                form.hasOptionPrices ? 'grid-cols-[1fr_90px_90px_1fr]' : 'grid-cols-[1fr_90px_1fr]'
+              )}>
+                <span>{form.hasSecondLevel ? '組合' : '選項'}</span>
+                {form.hasOptionPrices && <span>售價（選填）</span>}
+                <span>庫存 *</span><span>廠商料號（選填）</span>
               </div>
               {form.options.map(row => (
-                <div key={row.key} className="grid grid-cols-[1fr_80px] sm:grid-cols-[1fr_90px_1fr] gap-2 items-center">
+                <div
+                  key={row.key}
+                  className={cn(
+                    'grid gap-2 items-center',
+                    form.hasOptionPrices
+                      ? 'grid-cols-[1fr_80px_70px] sm:grid-cols-[1fr_90px_90px_1fr]'
+                      : 'grid-cols-[1fr_80px] sm:grid-cols-[1fr_90px_1fr]'
+                  )}
+                >
                   <span className="min-w-0 truncate text-sm font-bold text-ink">
                     {comboName(row.value1, form.hasSecondLevel ? row.value2 : '')}
                   </span>
+                  {form.hasOptionPrices && (
+                    <input
+                      type="number"
+                      min="1"
+                      value={row.price}
+                      onChange={event => updateRow(row.key, { price: event.target.value })}
+                      placeholder="同商品"
+                      className="min-w-0 bg-white border border-edge rounded-xl px-3 py-2 text-sm outline-none focus:border-brand"
+                    />
+                  )}
                   <input
                     type="number"
                     min="0"

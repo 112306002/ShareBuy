@@ -55,6 +55,16 @@ export default function ProductDetailPage({
   const selectedOption = twoLevel
     ? comboOf(selectedValue1, selectedValue2)
     : options.find(option => option.option_id === selectedOptionId) || null;
+  // 實際單價：選好選項就用選項的售價（選項可以有不同售價），還沒選用商品售價
+  const unitPrice = selectedOption?.price ?? productDetail?.rawPrice ?? 0;
+  // 價格顯示：選好選項顯示那個價格；各選項價格不同又還沒選時顯示範圍
+  const priceDisplay = (() => {
+    if (!productDetail) return '';
+    if (selectedOption) return `NTD$ ${selectedOption.price}`;
+    const { priceMin, priceMax } = productDetail;
+    if (priceMin && priceMax && priceMax > priceMin) return `NTD$ ${priceMin} – ${priceMax}`;
+    return productDetail.price;
+  })();
   const hasOptions = options.length > 0;
   // 有選項時，庫存看選到的那個選項；還沒選就看全部加總
   const availableStock = hasOptions
@@ -127,6 +137,8 @@ export default function ProductDetailPage({
         setOptionLabel2(data.option_label2 || "");
         setProductDetail(prev => (prev ? {
           ...prev,
+          priceMin: data.price_min,
+          priceMax: data.price_max,
           stock: Number(data.stock ?? prev.stock),
           description: data.description ?? prev.description,
           descriptionFiles: Array.isArray(data.description_files) ? data.description_files : [],
@@ -247,7 +259,7 @@ export default function ProductDetailPage({
         trackAddToCart({
           id: productDetail.id,
           name: productDetail.name,
-          price: productDetail.rawPrice || 0,
+          price: unitPrice,
           quantity: Number(quantity) || 1,
           variant: selectedOption?.name,
         });
@@ -266,7 +278,7 @@ export default function ProductDetailPage({
     }
 
     const productId = Number(productDetail.id);
-    const price = Number(productDetail.rawPrice);
+    const price = Number(unitPrice);
     const qty = Number(quantity) || 1;
 
     if (!Number.isInteger(productId) || productId <= 0) {
@@ -445,7 +457,7 @@ export default function ProductDetailPage({
               </button>
             </div>
 
-            <div className="font-black text-xl md:text-2xl text-ink mb-4 md:mb-6">{productDetail.price}</div>
+            <div className="font-black text-xl md:text-2xl text-ink mb-4 md:mb-6">{priceDisplay}</div>
 
             {hasOptions && !twoLevel && (
               <div className="mb-4 md:mb-6">

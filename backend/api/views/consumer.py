@@ -20,7 +20,7 @@ from .constants import restore_order_stock, find_stock_shortage, deduct_stock_fo
 from payments.models import PaymentTransaction
 from payments.services import is_payment_effectively_failed, pick_relevant_payment, get_order_payment_status, mark_payment_refund_pending
 from api.auth_tokens import current_user_id
-from api.product_options import active_options, product_image_urls, serialize_options
+from api.product_options import active_options, price_range, product_image_urls, selling_price, serialize_options
 
 
 def _has_active_campaign(product_id):
@@ -230,7 +230,7 @@ def _shop_listed_products():
         campaign__start_date__lte=now,
         campaign__end_date__gte=now
     ).values_list('product_id', flat=True)
-    return Product.objects.filter(status='active', product_id__in=promoted_product_ids)
+    return Product.objects.filter(status='active', product_id__in=promoted_product_ids).prefetch_related('options')
 
 
 def _bundle_items_map(products):
@@ -263,6 +263,8 @@ def _serialize_shop_product(p, vendor_name=None, bundle_map=None):
         'description': p.description,
         'price': p.price,
         'discounted_price': p.discounted_price,
+        # 選項有不同售價時的範圍，列表顯示「NT$590 起」
+        **dict(zip(('price_min', 'price_max'), price_range(p))),
         'stock': p.stock,
         'category': p.category,
         'image_url': p.image_url,
@@ -413,6 +415,8 @@ def get_product_detail(request):
         'description_files': p.description_files or [],
         'price': p.price,
         'discounted_price': p.discounted_price,
+        # 選項有不同售價時的範圍；選好選項後看 options[].price
+        **dict(zip(('price_min', 'price_max'), price_range(p))),
         'stock': p.stock,
         'category': p.category,
         'image_url': p.image_url,
@@ -502,7 +506,7 @@ def add_cart_item(request):
     if option_err:
         return option_err
 
-    unit_price = product.discounted_price if product.discounted_price else product.price
+    unit_price = selling_price(product, option)
     subtotal = unit_price * quantity
 
     existing_item = CartItem.objects.filter(cart=cart, product=product, option=option).first()
@@ -1239,11 +1243,8 @@ def create_order(request):
             product_id
         ]
 
-        unit_price = Decimal(
-            product.discounted_price
-            if product.discounted_price
-            else product.price
-        )
+        # 選項有自己的售價就用選項的（見 product_options.selling_price）
+        unit_price = Decimal(selling_price(product, item.get('_option')))
 
         base_subtotal = (
             unit_price * quantity

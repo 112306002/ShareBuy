@@ -276,3 +276,56 @@ class TwoLevelProductOptionsTest(ProductOptionsBase):
         self.assertEqual(item.option_name, '藍色 / S')
         blue_s.refresh_from_db()
         self.assertEqual(blue_s.stock, 2)
+
+
+class OptionPriceTest(ProductOptionsBase):
+    """
+    選項售價（選填）：有填用選項的售價，沒填用商品售價；購物車、下單都照實際售價算，
+    優惠碼（折固定金額）維持原本規則套在實際售價上；列表回傳價格範圍。
+    """
+
+    def _create_priced(self):
+        res = self._create(
+            price=590, option_label='尺寸',
+            options=[{'value1': 'S', 'stock': 5}, {'value1': 'L', 'stock': 5, 'price': 690}],
+        )
+        self.assertEqual(res.status_code, 201, res.content)
+        return Product.objects.get(product_id=res.json()['product_id'])
+
+    def test_order_uses_option_price(self):
+        product = self._create_priced()
+        small, large = self._option(product, 'S'), self._option(product, 'L')
+        self.assertEqual((small.price, large.price), (None, 690))
+
+        res = self.client.post('/api/consumer/order/create', self._order_payload([
+            {'Product_id': product.product_id, 'Quantity': 1, 'Option_id': small.option_id},
+            {'Product_id': product.product_id, 'Quantity': 2, 'Option_id': large.option_id},
+        ]), content_type='application/json')
+        self.assertEqual(res.status_code, 201, res.content)
+        items = {i.option_name: i for i in OrderItem.objects.filter(order_id=res.json()['orderId'])}
+        self.assertEqual((items['S'].unit_price, items['L'].unit_price), (590, 690))
+        self.assertEqual(items['L'].subtotal, 1380)
+
+    def test_cart_uses_option_price(self):
+        product = self._create_priced()
+        self._put_on_sale(product)
+        cart = Cart.objects.create(user=self.buyer, status='active')
+        res = self.client.post('/api/consumer/cart/item/add', {
+            'Cart_id': cart.cart_id, 'Product_id': product.product_id, 'Quantity': 1,
+            'Option_id': self._option(product, 'L').option_id,
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(float(res.json()['Unit_price']), 690.0)
+
+    def test_price_range_and_validation(self):
+        product = self._create_priced()
+        self._put_on_sale(product)
+        listed = next(p for p in self.client.get('/api/consumer/products').json()
+                      if p['Product_id'] == product.product_id)
+        self.assertEqual((listed['price_min'], listed['price_max']), (590, 690))
+        detail = self.client.get('/api/consumer/product/detail', {'Product_id': product.product_id}).json()
+        self.assertEqual({o['name']: o['price'] for o in detail['options']}, {'S': 590, 'L': 690})
+
+        for bad in ('0', '-10', 'abc'):
+            res = self._create(option_label='尺寸', options=[{'value1': 'S', 'stock': 1, 'price': bad}])
+            self.assertEqual(res.status_code, 400, bad)

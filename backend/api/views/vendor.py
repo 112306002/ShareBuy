@@ -3222,10 +3222,10 @@ def vendor_order_getlist(request):
         }, status=status.HTTP_400_BAD_REQUEST)
 
     # 只撈這個廠商自己的商品；同一張訂單裡其他廠商的品項一律不會出現在這裡
-    # 品項依加入訂單的順序排，每次列出來的順序才一致
+    # 品項依商品編號、同商品再依選項順序排，每次列出來的順序才一致（order_item_id 是 UUID，不能拿來排）
     order_items_qs = OrderItem.objects.filter(
         product__vendor_id=vendor_id
-    ).select_related("order", "product").order_by("order_item_id")
+    ).select_related("order", "product").order_by("product_id", "option__sort_order", "option_id")
 
     if created_from:
         order_items_qs = order_items_qs.filter(order__created_at__gte=created_from)
