@@ -11,6 +11,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from api.coupon_usage import COUPON_ALREADY_USED_ERROR, has_used_coupon
 from api.error_messages import internal_error_message
 from api.models import Order
 
@@ -49,6 +50,10 @@ def create_payment(request):
     # 付款成功過（之後可能退過款）就不能再付一次
     if order.payment_transactions.filter(status__in=PaymentTransaction.SETTLED_STATUSES).exists():
         return Response({"success": False, "err": "此訂單已完成付款"}, status=status.HTTP_400_BAD_REQUEST)
+
+    # 未付款的訂單不佔用優惠碼，所以付款前要再檢查：同一組碼可能已經在別筆訂單付款成功
+    if order.promotion_code and has_used_coupon(order.user_id, order.promotion_code, exclude_order_id=order.order_id):
+        return Response({"success": False, "err": COUPON_ALREADY_USED_ERROR}, status=status.HTTP_400_BAD_REQUEST)
 
     try:
         payment = create_order_payment(order)

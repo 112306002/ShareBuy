@@ -8,7 +8,7 @@ import { useToast } from '../vendor/components/ui/Toast'
 import { useConfirm } from '../vendor/components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
 import {
-  FormSection, OptionPriceStockTable, OptionPriceToggles, ProductImagesField, ProductSpecField, imagesFromApi, imagesOptionsPayload, optionFormFromProduct, optionsFromApi, optionsStockTotal, validateOptions,
+  FormSection, OptionPriceStockTable, OptionPriceToggles, ProductImagesField, ProductSpecField, QuantityPricesField, imagesFromApi, imagesOptionsPayload, optionFormFromProduct, optionsFromApi, optionsStockTotal, validateOptions, validateQuantityPrices,
 } from '../vendor/components/ProductImagesOptionsEditor'
 import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
 import VendorPicker from './VendorPicker'
@@ -72,6 +72,7 @@ function mapProductFromApi(product) {
     optionLabel: product.option_label || '',
     optionLabel2: product.option_label2 || '',
     options: optionsFromApi(product),
+    quantityPrices: product.quantity_prices || [],
     apiStatus: product.status,
     isPromoting: Boolean(product.is_promoting),
     status:
@@ -165,7 +166,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
   const emptyForm = {
     name: '', sku: '', vendorSku: '', category: '', adCategory: 'other', isReturnable: true, nonReturnableReason: '', price: '', discountedPrice: '',
     costPrice: '', stock: '', imageUrl: '', thumbnail: '📦',
-    imageUrls: [], hasOptions: false, optionLabel: '', optionLabel2: '', hasSecondLevel: false, hasOptionPrices: false,
+    imageUrls: [], quantityPrices: [], hasOptions: false, optionLabel: '', optionLabel2: '', hasSecondLevel: false, hasOptionPrices: false,
     optionValues1: [], optionValues2: [], options: [], hasOptionCosts: false
   }
 
@@ -228,6 +229,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
         || (!form.price ? '請填寫售價' : '')
         || (!form.hasOptions && form.stock === '' ? '請填寫庫存' : '')
         || validateOptions(form)
+        || validateQuantityPrices(form)
         || costPriceError
       if (validationError) { setError(validationError); toast.error(validationError); return; }
       setSaving(true)
@@ -321,6 +323,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
                 onChange={set('price')}
               />
               <Input label="折扣價格（選填）" type="number" value={form.discountedPrice} onChange={set('discountedPrice')} />
+              <QuantityPricesField form={form} setForm={setForm} />
               {!form.hasOptions && (
                 <Input label="庫存數量 *" type="number" value={form.stock} onChange={set('stock')} />
               )}

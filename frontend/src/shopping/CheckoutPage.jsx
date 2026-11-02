@@ -9,6 +9,7 @@ import {
 import { formatApiError, getErrorMessage } from '../errorMessage';
 import { gaItem, trackEvent, trackSelectPromotionOnce } from '../analytics';
 import { useToast } from "../vendor/components/ui/Toast";
+import { productQuantityTotals, quantityUnitPrice } from "./quantityPrice";
 
 function CheckIcon({ className = "" }) {
   return (
@@ -368,7 +369,7 @@ export default function CheckoutPage({
   // 購物車資料整理
   // ============================
   const normalizedCartItems = useMemo(() => {
-    return (cartItems || []).map((item) => ({
+    const items = (cartItems || []).map((item) => ({
       ...item,
 
       productId:
@@ -397,6 +398,13 @@ export default function CheckoutPage({
         1
       ),
     }));
+
+    // 買多優惠：依這次結帳的件數換算單價
+    const totals = productQuantityTotals(items);
+    return items.map((item) => ({
+      ...item,
+      price: quantityUnitPrice(item.price, item.quantityPrices, totals[item.productId]),
+    }));
   }, [cartItems]);
 
   // ============================
@@ -424,9 +432,16 @@ export default function CheckoutPage({
       );
     }
 
-    return Math.max(
-      0,
-      baseSubtotal - rule.discount_value
+    // 固定金額每筆訂單只折一次：同商品多個選項時按小計比例攤到各行（跟後端 _apply_fixed_discount 一樣）
+    const productSubtotal =
+      normalizedCartItems
+        .filter((other) => other.productId === item.productId)
+        .reduce((sum, other) => sum + other.price * other.qty, 0);
+
+    return (
+      baseSubtotal -
+      (baseSubtotal / productSubtotal) *
+        Math.min(rule.discount_value, productSubtotal)
     );
   };
 

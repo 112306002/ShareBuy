@@ -9,9 +9,14 @@
 - 兩層選項：Product.option_label2 是第二層名稱（例如「尺寸」），每筆 ProductOption 是一種組合，
   value1／value2 是兩層各自的值，name 是「粉色 / M」。下游（購物車、訂單、物流、ERP）只看 option_id 與 name。
 - 選項售價（選填）：ProductOption.price 有值就是這個選項的售價，沒填用商品售價（selling_price）。
-  優惠碼照原本的規則套在實際售價上。
+  優惠碼照原本的規則套在實際售價上。選項售價不一樣的商品，活動折扣只能用百分比
+  （has_varied_option_prices）：固定金額折完可能讓三入比三個一入還貴。
 - 選項成本價（選填）：ProductOption.cost_price 只有平台上架人員能設定（parse_option_costs／apply_option_costs，
   平台端的商品新增／修改才會呼叫），沒填用商品的成本價（option_or_product_cost）。
+
+- 買多優惠（選填）：Product.quantity_prices 是「買 N 件起每件 X 元」的級距，同一筆訂單同商品不同選項的件數合計，
+  超過最高級就用最高級的單價。這是促銷，優惠碼照原本的規則再折在這個單價上。
+  第一版只開放給選項同價的商品（validate_quantity_prices）。
 
 廠商與平台上架人員新增／修改商品時共用這裡的解析與寫入（vendor._vendor_product_create_impl /
 _vendor_product_update_impl，平台端的 admin_product_create / update 也是呼叫它們）。
@@ -24,6 +29,7 @@ MAX_PRODUCT_IMAGES = 9
 MAX_PRODUCT_OPTIONS = 60
 OPTION_NAME_MAX_LENGTH = 30
 OPTION_LABEL_MAX_LENGTH = 20
+MAX_QUANTITY_PRICES = 5
 # 兩層組合名稱「值1 / 值2」的分隔；組合後的名稱也要在 OPTION_NAME_MAX_LENGTH 以內（訂單 option_name 欄位長度）
 COMBINATION_SEPARATOR = ' / '
 
@@ -274,6 +280,64 @@ def price_range(product):
     """商品的售價範圍 (最低, 最高)：選項有不同售價時列表顯示「NT$590 起」，沒選項時兩個值一樣。"""
     prices = [selling_price(product, option) for option in active_options(product)] or [selling_price(product)]
     return min(prices), max(prices)
+
+
+def parse_quantity_prices(data):
+    """回傳依件數排序的買多優惠級距；請求沒帶 quantity_prices 回傳 None（不更動）。"""
+    if 'quantity_prices' not in data:
+        return None
+    raw = data.get('quantity_prices') or []
+    if not isinstance(raw, list):
+        raise ProductOptionError('quantity_prices 必須是陣列')
+    if len(raw) > MAX_QUANTITY_PRICES:
+        raise ProductOptionError(f'買多優惠最多 {MAX_QUANTITY_PRICES} 個級距')
+    tiers = {}
+    for row in raw:
+        try:
+            min_quantity, unit_price = int(row['min_quantity']), int(row['unit_price'])
+        except (KeyError, TypeError, ValueError):
+            raise ProductOptionError('買多優惠的件數和單價都要填整數')
+        if min_quantity < 2:
+            raise ProductOptionError('買多優惠的件數要 2 件以上')
+        if unit_price <= 0:
+            raise ProductOptionError('買多優惠的單價要大於 0')
+        if min_quantity in tiers:
+            raise ProductOptionError(f'買多優惠的 {min_quantity} 件重複了')
+        tiers[min_quantity] = unit_price
+    result = [{'min_quantity': quantity, 'unit_price': tiers[quantity]} for quantity in sorted(tiers)]
+    for lower, higher in zip(result, result[1:]):
+        if higher['unit_price'] >= lower['unit_price']:
+            raise ProductOptionError('買多優惠要件數越多單價越低')
+    return result
+
+
+def validate_quantity_prices(product):
+    """商品、選項都寫入後才檢查（改售價也可能讓原本的級距不成立）；要在交易內呼叫，有錯才能整筆復原。"""
+    if not product.quantity_prices:
+        return
+    if product.is_bundle:
+        raise ProductOptionError('組合商品不能設定買多優惠')
+    if has_varied_option_prices(product):
+        raise ProductOptionError('選項售價不同的商品不能設定買多優惠')
+    option = ProductOption.objects.filter(product=product, is_active=True).first()
+    base_price = selling_price(product, option)
+    if product.quantity_prices[0]['unit_price'] >= base_price:
+        raise ProductOptionError(f'買多優惠的單價要低於售價 {base_price} 元')
+
+
+def quantity_unit_price(product, total_quantity, option=None):
+    """買 total_quantity 件時的單價（優惠碼折扣前）：達到買多優惠級距就用級距的單價。"""
+    price = selling_price(product, option)
+    for tier in product.quantity_prices or []:
+        if total_quantity >= tier['min_quantity']:
+            price = tier['unit_price']
+    return price
+
+
+def has_varied_option_prices(product):
+    """選項的實際售價是否不只一種。直接查資料庫，才看得到同一個 request 剛寫入的選項。"""
+    options = ProductOption.objects.filter(product=product, is_active=True)
+    return len({selling_price(product, option) for option in options}) > 1
 
 
 def product_image_urls(product):

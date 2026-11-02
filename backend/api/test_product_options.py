@@ -329,3 +329,104 @@ class OptionPriceTest(ProductOptionsBase):
         for bad in ('0', '-10', 'abc'):
             res = self._create(option_label='尺寸', options=[{'value1': 'S', 'stock': 1, 'price': bad}])
             self.assertEqual(res.status_code, 400, bad)
+
+
+class VariedPriceCampaignDiscountTest(ProductOptionsBase):
+    """選項售價不同的商品，活動折扣只能用百分比；同價選項維持可以用固定金額。"""
+
+    def _product(self, large_price=690):
+        res = self._create(option_label='入數', options=[
+            {'value1': '一入', 'stock': 5}, {'value1': '三入', 'stock': 5, 'price': large_price},
+        ])
+        self.assertEqual(res.status_code, 201, res.content)
+        return Product.objects.get(product_id=res.json()['product_id'])
+
+    def _campaign_payload(self, product, **overrides):
+        start = timezone.localdate() + timedelta(days=1)
+        payload = {
+            'vendor_id': 'V00001', 'name': '活動', 'budget': '1000', 'promo_days': 7,
+            'discount_type': 'fixed', 'discount_value': '100', 'status': 'active',
+            'start_date': str(start), 'end_date': str(start + timedelta(days=30)),
+            'product_id': product.product_id,
+        }
+        payload.update(overrides)
+        return payload
+
+    def _post(self, path, payload):
+        return self.client.post(path, payload, content_type='application/json')
+
+    def _bind(self, product, status='active', discount_type='fixed', discount_value=100):
+        now = timezone.now()
+        campaign = Campaigns.objects.create(vendor=self.vendor, name='綁定活動', budget=1000, reward_type='cash',
+                                            status=status, start_date=now - timedelta(days=1),
+                                            end_date=now + timedelta(days=5))
+        CampaignProduct.objects.create(campaign=campaign, product=product, discount_type=discount_type,
+                                       discount_value=discount_value)
+        return campaign
+
+    def _update_options(self, product, large_price):
+        return self._post('/api/vendor/product/update', {
+            'vendor_id': 'V00001', 'product_id': product.product_id, 'option_label': '入數',
+            'options': [
+                {'option_id': self._option(product, '一入').option_id, 'value1': '一入', 'stock': 5},
+                {'option_id': self._option(product, '三入').option_id, 'value1': '三入', 'stock': 5,
+                 'price': large_price},
+            ],
+        })
+
+    def test_create_rejects_fixed_when_prices_differ(self):
+        product = self._product()
+        res = self._post('/api/vendor/campaign/create', self._campaign_payload(product))
+        self.assertEqual(res.status_code, 400, res.content)
+        self.assertFalse(CampaignProduct.objects.filter(product=product).exists())
+
+        res = self._post('/api/vendor/campaign/create', self._campaign_payload(product, discount_type='percentage',
+                                                                                discount_value='15'))
+        self.assertIn(res.status_code, (200, 201), res.content)
+
+    def test_create_allows_fixed_when_prices_same(self):
+        product = self._product(large_price=590)
+        res = self._post('/api/vendor/campaign/create', self._campaign_payload(product))
+        self.assertIn(res.status_code, (200, 201), res.content)
+
+    def test_publishing_draft_rejects_fixed(self):
+        product = self._product()
+        campaign = self._bind(product, status='draft')
+        res = self._post('/api/vendor/campaign/update', self._campaign_payload(product, campaign_id=str(campaign.campaign_id)))
+        self.assertEqual(res.status_code, 400, res.content)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, 'draft')
+
+    def test_published_legacy_fixed_can_still_be_renamed_but_not_changed(self):
+        product = self._product()
+        campaign = self._bind(product)
+        payload = self._campaign_payload(product, campaign_id=str(campaign.campaign_id), name='新名稱')
+        res = self._post('/api/vendor/campaign/update', payload)
+        self.assertEqual(res.status_code, 200, res.content)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.name, '新名稱')
+
+        payload['discount_value'] = '50'
+        res = self._post('/api/vendor/campaign/update', payload)
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_product_update_rejects_new_price_gap_during_fixed_campaign(self):
+        product = self._product(large_price=590)
+        self._bind(product)
+        res = self._update_options(product, 690)
+        self.assertEqual(res.status_code, 400, res.content)
+        self.assertEqual(self._option(product, '三入').price, 590)
+
+    def test_product_update_allows_price_gap_with_percentage_or_draft(self):
+        for kwargs in ({'discount_type': 'percentage', 'discount_value': 15}, {'status': 'draft'}):
+            product = self._product(large_price=590)
+            self._bind(product, **kwargs)
+            res = self._update_options(product, 690)
+            self.assertEqual(res.status_code, 200, res.content)
+            self.assertEqual(self._option(product, '三入').price, 690)
+
+    def test_legacy_varied_product_can_still_update(self):
+        product = self._product()
+        self._bind(product)
+        res = self._update_options(product, 790)
+        self.assertEqual(res.status_code, 200, res.content)

@@ -11,7 +11,7 @@ from django.utils import timezone
 from datetime import datetime, time, timedelta
 from django.db import transaction
 
-from api.product_options import item_display_name, item_vendor_sku
+from api.product_options import has_varied_option_prices, item_display_name, item_vendor_sku
 from django.db.models import Sum, Count, Min
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from api.error_messages import internal_error_message, serializer_error_message
@@ -642,7 +642,10 @@ def _vendor_product_create_impl(request):
     新增商品
     URL: /vendor/product/create
     """
-    from api.product_options import ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options
+    from api.product_options import (
+        ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options, parse_quantity_prices,
+        validate_quantity_prices,
+    )
 
     data = request.data.copy()
 
@@ -669,17 +672,25 @@ def _vendor_product_create_impl(request):
     try:
         image_urls = parse_image_urls(request.data)
         parsed_options = parse_options(request.data)
+        quantity_prices = parse_quantity_prices(request.data)
     except ProductOptionError as error:
         return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
     if image_urls is None and data.get("image_url"):
         image_urls = [data.get("image_url")]
 
-    with transaction.atomic():
-        product = serializer.save()
-        if image_urls is not None:
-            apply_images(product, image_urls)
-        if parsed_options is not None:
-            apply_options(product, *parsed_options)
+    try:
+        with transaction.atomic():
+            product = serializer.save()
+            if image_urls is not None:
+                apply_images(product, image_urls)
+            if parsed_options is not None:
+                apply_options(product, *parsed_options)
+            if quantity_prices is not None:
+                product.quantity_prices = quantity_prices
+                product.save(update_fields=['quantity_prices'])
+            validate_quantity_prices(product)
+    except ProductOptionError as error:
+        return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
     return Response({
         "success": True,
@@ -730,7 +741,10 @@ def _vendor_product_update_impl(request):
             "err": "組合商品請到「組合商品」頁面修改"
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    from api.product_options import ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options
+    from api.product_options import (
+        ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options, parse_quantity_prices,
+        validate_quantity_prices,
+    )
 
     serializer = VendorProductUpdateSerializer(
         product,
@@ -747,8 +761,12 @@ def _vendor_product_update_impl(request):
     try:
         image_urls = parse_image_urls(request.data)
         parsed_options = parse_options(request.data)
+        quantity_prices = parse_quantity_prices(request.data)
     except ProductOptionError as error:
         return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+    # 已經是不同售價的舊資料不擋，才不會連改庫存都改不了
+    had_varied_prices = has_varied_option_prices(product)
 
     try:
         with transaction.atomic():
@@ -757,6 +775,17 @@ def _vendor_product_update_impl(request):
                 apply_images(product, image_urls)
             if parsed_options is not None:
                 apply_options(product, *parsed_options)
+            if quantity_prices is not None:
+                product.quantity_prices = quantity_prices
+                product.save(update_fields=['quantity_prices'])
+            validate_quantity_prices(product)
+            if not had_varied_prices and has_varied_option_prices(product):
+                fixed_campaign = find_running_fixed_discount_campaign(product.product_id)
+                if fixed_campaign is not None:
+                    raise ProductOptionError(
+                        f"此商品參加的活動「{fixed_campaign.name}」是固定金額折扣，選項不能設定不同售價；"
+                        "請先把活動折扣改成百分比，已有優惠碼被使用的活動要等活動結束後再調整"
+                    )
     except ProductOptionError as error:
         return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1003,6 +1032,7 @@ def _vendor_product_getlist_impl(request):
             "option_label": product.option_label,
             "option_label2": product.option_label2,
             "options": serialize_options(product, include_sku=True),
+            "quantity_prices": product.quantity_prices or [],
         })
 
     return Response({
@@ -1072,6 +1102,18 @@ def find_product_campaign_conflict(
             return other
 
     return None
+
+
+def find_running_fixed_discount_campaign(product_id):
+    """商品目前參加中、折扣是固定金額的已發佈活動；沒有回傳 None。"""
+    campaign_product = (
+        CampaignProduct.objects
+        .filter(product_id=product_id, discount_type="fixed", campaign__end_date__gte=timezone.now())
+        .exclude(campaign__status__in=CAMPAIGN_NON_OCCUPYING_STATUSES)
+        .select_related("campaign")
+        .first()
+    )
+    return campaign_product.campaign if campaign_product else None
 
 
 def product_campaign_conflict_message(campaign):
@@ -1674,6 +1716,9 @@ class VendorCampaignDraftSerializer(serializers.Serializer):
         return data
 
 
+VARIED_PRICE_FIXED_DISCOUNT_ERROR = "此商品的選項售價不同，活動折扣只能用百分比"
+
+
 def _draft_new_product(product_data):
     """新商品資料要「名稱、售價、庫存」都有填才建立，否則回傳 None（草稿先不綁商品）。"""
     if not product_data:
@@ -1938,6 +1983,16 @@ def _vendor_campaign_create_impl(request):
             }
         }, status=status.HTTP_400_BAD_REQUEST)
 
+    if (
+        data["discount_type"] == "fixed"
+        and existing_product is not None
+        and has_varied_option_prices(existing_product)
+    ):
+        return Response({
+            "success": False,
+            "err": VARIED_PRICE_FIXED_DISCOUNT_ERROR
+        }, status=status.HTTP_400_BAD_REQUEST)
+
     try:
         with transaction.atomic():
 
@@ -2186,6 +2241,27 @@ def _vendor_campaign_update_impl(request):
             "err": {
                 "discount_value": "直接折價金額不能高於商品原價"
             }
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    # 已發佈的舊活動折扣沒動就放行（單純改名稱、預算不該被擋），草稿發佈時一定要檢查
+    keeps_published_fixed_discount = (
+        campaign.status not in CAMPAIGN_NON_OCCUPYING_STATUSES
+        and campaign_product is not None
+        and existing_product is not None
+        and campaign_product.product_id == existing_product.product_id
+        and campaign_product.discount_type == "fixed"
+        and Decimal(str(campaign_product.discount_value)) == Decimal(str(data["discount_value"]))
+    )
+
+    if (
+        data["discount_type"] == "fixed"
+        and existing_product is not None
+        and not keeps_published_fixed_discount
+        and has_varied_option_prices(existing_product)
+    ):
+        return Response({
+            "success": False,
+            "err": VARIED_PRICE_FIXED_DISCOUNT_ERROR
         }, status=status.HTTP_400_BAD_REQUEST)
 
     try:

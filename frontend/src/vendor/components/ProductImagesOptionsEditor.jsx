@@ -63,6 +63,9 @@ export const optionFormFromProduct = product => {
     hasSecondLevel,
     hasOptionPrices: apiRows.some(row => row.price !== ''),
     hasOptionCosts: apiRows.some(row => row.costPrice !== ''),
+    quantityPrices: (product?.quantityPrices || []).map(tier => ({
+      key: newKey('tier'), minQuantity: String(tier.min_quantity), unitPrice: String(tier.unit_price),
+    })),
     optionValues1,
     optionValues2,
     options,
@@ -141,6 +144,18 @@ export function validateOptions(form) {
   return ''
 }
 
+// 買多優惠只開放給選項同價的商品；後端另有完整檢查（見 product_options.parse_quantity_prices）
+const quantityPricesEnabled = form => !(form.hasOptions && form.hasOptionPrices)
+
+export function validateQuantityPrices(form) {
+  if (!quantityPricesEnabled(form)) return ''
+  for (const tier of form.quantityPrices || []) {
+    if (!(Number.isInteger(Number(tier.minQuantity)) && Number(tier.minQuantity) >= 2)) return '買多優惠的件數要填 2 以上的整數'
+    if (!(Number.isInteger(Number(tier.unitPrice)) && Number(tier.unitPrice) > 0)) return '買多優惠的每件單價要填大於 0 的整數'
+  }
+  return ''
+}
+
 // 送給後端的照片與選項欄位；includeCost：平台端才送各選項成本價（廠商端送了後端也不會存）
 export function imagesOptionsPayload(form, { includeCost = false } = {}) {
   return {
@@ -148,6 +163,9 @@ export function imagesOptionsPayload(form, { includeCost = false } = {}) {
     image_url: form.imageUrls[0] || '',
     option_label: form.hasOptions ? form.optionLabel.trim() : '',
     option_label2: form.hasOptions && form.hasSecondLevel ? form.optionLabel2.trim() : '',
+    quantity_prices: quantityPricesEnabled(form)
+      ? (form.quantityPrices || []).map(tier => ({ min_quantity: Number(tier.minQuantity), unit_price: Number(tier.unitPrice) }))
+      : [],
     options: form.hasOptions
       ? form.options.map(option => ({
         option_id: option.optionId || null,
@@ -161,6 +179,47 @@ export function imagesOptionsPayload(form, { includeCost = false } = {}) {
       }))
       : [],
   }
+}
+
+// 買多優惠（促銷，跟優惠碼無關）：買 N 件起每件 X 元
+export function QuantityPricesField({ form, setForm }) {
+  const tiers = form.quantityPrices || []
+  const setTiers = next => setForm(prev => ({ ...prev, quantityPrices: next }))
+  const inputClass = 'w-full bg-white border border-edge rounded-lg px-3 py-2 text-sm text-ink outline-none focus:border-brand'
+
+  return (
+    <div className="sm:col-span-2 space-y-2">
+      <div className="text-xs font-bold text-muted">買多優惠（選填）</div>
+      {!quantityPricesEnabled(form) ? (
+        <p className="text-[11px] font-bold text-muted">選項售價不同的商品暫時不能設定買多優惠</p>
+      ) : (
+        <>
+          {tiers.map(tier => (
+            <div key={tier.key} className="flex items-center gap-2 text-xs font-bold text-muted">
+              <span className="shrink-0">買</span>
+              <input type="number" min="2" aria-label="件數" value={tier.minQuantity} placeholder="2" className={inputClass}
+                onChange={event => setTiers(tiers.map(row => row.key === tier.key ? { ...row, minQuantity: event.target.value } : row))} />
+              <span className="shrink-0">件起，每件</span>
+              <input type="number" min="1" aria-label="每件單價" value={tier.unitPrice} placeholder="900" className={inputClass}
+                onChange={event => setTiers(tiers.map(row => row.key === tier.key ? { ...row, unitPrice: event.target.value } : row))} />
+              <span className="shrink-0">元</span>
+              <button type="button" aria-label="移除級距" onClick={() => setTiers(tiers.filter(row => row.key !== tier.key))}
+                className="shrink-0 p-1 text-muted hover:text-ink"><X size={14} /></button>
+            </div>
+          ))}
+          {tiers.length < 5 && (
+            <button type="button" onClick={() => setTiers([...tiers, { key: newKey('tier'), minQuantity: '', unitPrice: '' }])}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-brand px-3 py-1 rounded-full hover:bg-brand-soft transition-colors">
+              <Plus size={13} />新增級距
+            </button>
+          )}
+          <p className="text-[10px] sm:text-[11px] font-bold text-muted">
+            同商品不同選項的件數合計；買超過最高級距時用最高級距的單價。優惠碼會再折在這個單價上。
+          </p>
+        </>
+      )}
+    </div>
+  )
 }
 
 // 上架表單的區塊：標題＋一句說明，區塊之間用分隔線隔開
