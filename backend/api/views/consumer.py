@@ -271,6 +271,7 @@ def _serialize_shop_product(p, vendor_name=None, bundle_map=None):
         'bundle_items': (bundle_map or {}).get(p.product_id, []),
         # 有選項（例如顏色）的商品不能從列表直接加入購物車，要到商品頁選
         'option_label': p.option_label,
+        'option_label2': p.option_label2,
     }
 
 
@@ -422,6 +423,7 @@ def get_product_detail(request):
         'bundle_items': bundle_items,
         # 商品選項（例如顏色）：有選項時一定要選一個才能加入購物車，stock 是各選項自己的庫存
         'option_label': p.option_label,
+        'option_label2': p.option_label2,
         'options': serialize_options(p),
     }, status=status.HTTP_200_OK)
 
@@ -619,6 +621,7 @@ def view_cart(request):
             # 選的商品選項（例如「藍色」）；選項被廠商拿掉就視為下架，要重新選
             'Option_id': item.option_id,
             'option_label': item.product.option_label,
+            'option_label2': item.product.option_label2,
             'option_name': item.option.name if item.option else None,
             'stock': item.option.stock if item.option else item.product.stock,
             'product_status': (
@@ -783,6 +786,7 @@ def view_wishlist(request):
             'image_url': w.product.image_url,
             'stock': w.product.stock,
             'option_label': w.product.option_label,
+            'option_label2': w.product.option_label2,
             'product_status': 'active' if is_active else 'inactive',
         })
 

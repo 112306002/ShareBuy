@@ -794,6 +794,8 @@ class Product(models.Model):
     # 商品選項的名稱（例如「顏色」）；有選項時每個選項各自記庫存（ProductOption），
     # 這裡的 stock 是所有選項庫存的加總快取，商品列表、售完判斷照舊看 stock
     option_label = models.CharField(max_length=20, blank=True, null=True, db_column='option_label')
+    # 第二層選項的名稱（例如「尺寸」）；有值代表兩層選項，每個 ProductOption 是一種組合（顏色 × 尺寸）
+    option_label2 = models.CharField(max_length=20, blank=True, null=True, db_column='option_label2')
 
     # 組合商品：本身不記實體庫存，stock 是由組成商品換算出來的「可售組數」快取值
     # （見 constants.resync_bundle_stock），組成內容記在 ProductBundleItem。
@@ -891,10 +893,16 @@ class ProductOption(models.Model):
     """
     商品選項（例如水壺的粉色／藍色／黑色）：每個選項各自記庫存，價格跟商品共用。
     商品編輯時拿掉的選項不刪除、改成 is_active=False，已經下過單的訂單仍查得到選項名稱。
+
+    兩層選項（商品有 option_label2）時，每一筆是一種組合：value1 是第一層（例如粉色）、value2 是第二層
+    （例如 M），name 是組合後的顯示名稱「粉色 / M」。購物車、訂單、發票、物流、ERP 都只用 option_id 與 name，
+    不用分辨是一層還是兩層。只有一層時 value1 = name、value2 是空的。
     """
     option_id = models.AutoField(primary_key=True)
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='options', db_column='product_id')
     name = models.CharField(max_length=30)
+    value1 = models.CharField(max_length=30, blank=True, null=True, db_column='value1')
+    value2 = models.CharField(max_length=30, blank=True, null=True, db_column='value2')
     stock = models.IntegerField(default=0)
     # 廠商 ERP 裡這個選項的料號（選填）；ERP 訂單 API 會優先帶這個，沒有才帶商品的料號
     vendor_sku = models.CharField(max_length=64, blank=True, null=True, db_column='vendor_sku')
