@@ -6,7 +6,9 @@ import { cn } from '../lib/utils'
 // 商品上架共用：多張照片與商品選項（廠商商品庫、平台商品庫都用這裡）
 // 後端規則見 backend/api/product_options.py：照片最多 9 張、第一張是封面；
 // 選項最多兩層（例如顏色 × 尺寸），每種組合各自記庫存與料號，商品庫存 = 組合加總。
-// 售價預設所有選項共用；勾「不同選項有不同售價」才出現售價欄，沒填的選項用商品售價。成本價一律看商品。
+// 售價、成本價預設所有選項共用；勾「不同選項有不同售價／成本價」才出現對應欄位，沒填的選項用商品的。
+// 成本價只有平台上架人員能設定（showCost），廠商端唯讀顯示。
+// 上架表單的順序：先選「單一規格／多種選項」（ProductSpecField），再填價格與庫存（OptionPriceStockTable）。
 // 表單裡記兩層各自的值（optionValues1／optionValues2），組合列（options）依兩層的值自動產生，
 // 改值時已經填過的組合會保留庫存與料號。
 // ======================================================
@@ -33,6 +35,8 @@ export const optionsFromApi = product => (product.options || []).map(option => (
   value2: option.value2 || '',
   // 選項自己設定的售價（沒設定是空字串，用商品售價）
   price: option.price_override != null ? String(option.price_override) : '',
+  // 選項自己的成本價（平台設定；沒設定是空字串，用商品成本價）
+  costPrice: option.cost_price != null ? String(option.cost_price) : '',
   stock: String(option.stock ?? ''),
   vendorSku: option.vendor_sku || '',
 }))
@@ -58,6 +62,7 @@ export const optionFormFromProduct = product => {
     optionLabel2: product?.optionLabel2 || '',
     hasSecondLevel,
     hasOptionPrices: apiRows.some(row => row.price !== ''),
+    hasOptionCosts: apiRows.some(row => row.costPrice !== ''),
     optionValues1,
     optionValues2,
     options,
@@ -75,7 +80,7 @@ const buildRows = (values1, values2, hasSecondLevel, previousRows) => {
     const seconds = hasSecondLevel ? filled(values2) : [{ id: '', text: '' }]
     seconds.forEach(second => {
       const existing = previous.get(`${first.id}|${second.id}`)
-      const base = existing || { key: newKey('row'), optionId: null, price: '', stock: '', vendorSku: '' }
+      const base = existing || { key: newKey('row'), optionId: null, price: '', costPrice: '', stock: '', vendorSku: '' }
       rows.push({ ...base, v1Id: first.id, v2Id: second.id, value1: first.text.trim(), value2: second.text.trim() })
     })
   })
@@ -129,12 +134,15 @@ export function validateOptions(form) {
     if (form.hasOptionPrices && option.price !== '' && !(Number.isInteger(Number(option.price)) && Number(option.price) > 0)) {
       return `「${name}」的售價要填大於 0 的整數，或留空使用商品售價`
     }
+    if (form.hasOptionCosts && option.costPrice !== '' && !(Number(option.costPrice) >= 0)) {
+      return `「${name}」的成本價要填 0 以上的數字，或留空使用商品成本價`
+    }
   }
   return ''
 }
 
-// 送給後端的照片與選項欄位
-export function imagesOptionsPayload(form) {
+// 送給後端的照片與選項欄位；includeCost：平台端才送各選項成本價（廠商端送了後端也不會存）
+export function imagesOptionsPayload(form, { includeCost = false } = {}) {
   return {
     image_urls: form.imageUrls,
     image_url: form.imageUrls[0] || '',
@@ -147,6 +155,7 @@ export function imagesOptionsPayload(form) {
         value2: form.hasSecondLevel ? option.value2 : null,
         // 沒開「不同選項有不同售價」或沒填，就用商品售價
         price: form.hasOptionPrices && option.price !== '' ? Number(option.price) : null,
+        ...(includeCost ? { cost_price: form.hasOptionCosts && option.costPrice !== '' ? option.costPrice : null } : {}),
         stock: Number(option.stock),
         vendor_sku: option.vendorSku.trim(),
       }))
@@ -342,11 +351,39 @@ function OptionLevel({ title, label, onLabelChange, labelPlaceholder, values, on
   )
 }
 
-// 各選項（組合）的售價、庫存、料號表格；兩層時依第一層分組
-function OptionStockTable({ form, setForm }) {
+// 多種選項時的價格開關：不同選項有不同售價（平台端再多一個成本價）；放在「價格與庫存」區塊的價格欄位下面
+export function OptionPriceToggles({ form, setForm, showCost = false }) {
+  const toggle = (key, label, hint) => (
+    <label className="flex items-start gap-2 rounded-xl border border-edge bg-white px-3 py-2.5 cursor-pointer">
+      <input
+        type="checkbox"
+        checked={Boolean(form[key])}
+        onChange={event => setForm(prev => ({ ...prev, [key]: event.target.checked }))}
+        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-brand,#000)]"
+      />
+      <span className="text-xs text-ink">
+        <span className="font-bold">{label}</span>
+        <span className="block text-[10px] text-muted mt-0.5">{hint}</span>
+      </span>
+    </label>
+  )
+  return (
+    <div className={cn('grid gap-2', showCost && 'sm:grid-cols-2')}>
+      {toggle('hasOptionPrices', '不同選項有不同售價', '勾選後可在下表填各選項售價，沒填的用上面的商品價格；優惠碼照實際售價計算。')}
+      {showCost && toggle('hasOptionCosts', '不同選項有不同成本價', '勾選後可在下表填各選項成本價，沒填的用上面的收貨成本價。')}
+    </div>
+  )
+}
+
+// 各選項（組合）的售價、成本價、庫存、料號表格；兩層時依第一層分組
+// showCost：平台端可以填成本價；廠商端有設定選項成本價時唯讀顯示
+export function OptionPriceStockTable({ form, setForm, showCost = false }) {
   const [bulkStock, setBulkStock] = useState('')
   const [bulkPrice, setBulkPrice] = useState('')
+  const [bulkCost, setBulkCost] = useState('')
   const showPrice = Boolean(form.hasOptionPrices)
+  const showCostColumn = Boolean(form.hasOptionCosts)
+  const costEditable = showCost && showCostColumn
   const updateRow = (key, patch) =>
     setForm(prev => ({ ...prev, options: prev.options.map(row => (row.key === key ? { ...row, ...patch } : row)) }))
   const applyBulk = () => setForm(prev => ({
@@ -355,11 +392,15 @@ function OptionStockTable({ form, setForm }) {
       ...row,
       ...(bulkStock !== '' ? { stock: bulkStock } : {}),
       ...(showPrice && bulkPrice !== '' ? { price: bulkPrice } : {}),
+      ...(costEditable && bulkCost !== '' ? { costPrice: bulkCost } : {}),
     })),
   }))
 
-  const columns = showPrice ? 'grid-cols-[1fr_88px_80px] sm:grid-cols-[1fr_100px_90px_1fr]' : 'grid-cols-[1fr_90px] sm:grid-cols-[1fr_100px_1fr]'
-  const inputClass = 'min-w-0 bg-white border border-edge rounded-lg px-2.5 py-1.5 text-sm outline-none focus:border-brand'
+  // 欄位：名稱｜售價?｜成本價?｜庫存｜料號（料號手機版不顯示）
+  const middle = [showPrice && '88px', showCostColumn && '88px'].filter(Boolean)
+  const mobileColumns = `minmax(0,1fr) ${[...middle, '72px'].join(' ')}`
+  const desktopColumns = `minmax(0,1fr) ${[...middle, '84px', 'minmax(0,1fr)'].join(' ')}`
+  const inputClass = 'min-w-0 w-full bg-white border border-edge rounded-lg px-2.5 py-1.5 text-sm outline-none focus:border-brand'
   const groups = form.hasSecondLevel
     ? (form.optionValues1 || []).filter(value => value.text.trim()).map(value => ({
       title: value.text.trim(),
@@ -367,68 +408,80 @@ function OptionStockTable({ form, setForm }) {
     }))
     : [{ title: '', rows: form.options }]
 
+  // 手機版、電腦版欄位不同（手機版不顯示料號），各畫一列；用一般函式而不是元件，輸入時才不會失去焦點
+  const renderRow = (key, className, cells) => (
+    <React.Fragment key={key}>
+      <div className={cn('grid gap-2 items-center sm:hidden', className)} style={{ gridTemplateColumns: mobileColumns }}>{cells(false)}</div>
+      <div className={cn('hidden sm:grid gap-2 items-center', className)} style={{ gridTemplateColumns: desktopColumns }}>{cells(true)}</div>
+    </React.Fragment>
+  )
+
+  if (!form.options.length) {
+    return (
+      <p className="rounded-xl border border-dashed border-edge bg-white px-4 py-6 text-center text-xs text-muted">
+        在「商品規格」填好選項後，這裡會列出每個{form.hasSecondLevel ? '組合' : '選項'}讓你填庫存{showPrice ? '與售價' : ''}。
+      </p>
+    )
+  }
+
   return (
     <div className="rounded-xl border border-edge bg-white overflow-hidden">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 sm:px-4 py-3 bg-mist border-b border-edge">
-        <span className="text-xs font-bold text-ink">
-          {form.hasSecondLevel ? '各組合' : '各選項'}的{showPrice ? '售價、' : ''}庫存
-        </span>
-        <label className="flex items-center gap-2 text-xs font-bold text-ink cursor-pointer">
-          <input
-            type="checkbox"
-            checked={showPrice}
-            onChange={event => setForm(prev => ({ ...prev, hasOptionPrices: event.target.checked }))}
-            className="h-4 w-4 accent-[var(--color-brand,#000)]"
-          />
-          不同選項有不同售價
-        </label>
+      {/* 一次套用到全部 */}
+      <div className="flex flex-wrap items-center gap-2 px-3 sm:px-4 py-3 bg-mist border-b border-edge text-xs text-muted">
+        <span className="font-bold">一次套用：</span>
+        {showPrice && (
+          <input type="number" min="1" value={bulkPrice} onChange={event => setBulkPrice(event.target.value)} placeholder="售價" className={`!w-24 ${inputClass}`} />
+        )}
+        {costEditable && (
+          <input type="number" min="0" value={bulkCost} onChange={event => setBulkCost(event.target.value)} placeholder="成本價" className={`!w-24 ${inputClass}`} />
+        )}
+        <input type="number" min="0" value={bulkStock} onChange={event => setBulkStock(event.target.value)} placeholder="庫存" className={`!w-24 ${inputClass}`} />
+        <button
+          type="button"
+          disabled={bulkStock === '' && (!showPrice || bulkPrice === '') && (!costEditable || bulkCost === '')}
+          onClick={applyBulk}
+          className="rounded-full border border-edge bg-white px-3 py-1.5 font-bold text-ink hover:border-brand disabled:opacity-50"
+        >
+          套用到全部
+        </button>
       </div>
 
-      {form.options.length === 0 ? (
-        <p className="px-4 py-6 text-center text-xs text-muted">在上方填好選項後，這裡會列出每個{form.hasSecondLevel ? '組合' : '選項'}讓你填庫存。</p>
-      ) : (
-        <div className="px-3 sm:px-4 py-3 space-y-3">
-          {/* 一次套用到全部 */}
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-            <span className="font-bold">一次套用：</span>
-            {showPrice && (
-              <input type="number" min="1" value={bulkPrice} onChange={event => setBulkPrice(event.target.value)} placeholder="售價" className={`w-24 ${inputClass}`} />
-            )}
-            <input type="number" min="0" value={bulkStock} onChange={event => setBulkStock(event.target.value)} placeholder="庫存" className={`w-24 ${inputClass}`} />
-            <button
-              type="button"
-              disabled={bulkStock === '' && (!showPrice || bulkPrice === '')}
-              onClick={applyBulk}
-              className="rounded-full border border-edge bg-white px-3 py-1.5 font-bold text-ink hover:border-brand disabled:opacity-50"
-            >
-              套用到全部
-            </button>
-          </div>
-
-          <div className={cn('hidden sm:grid gap-2 text-[10px] font-bold text-muted', columns)}>
+      <div className="px-3 sm:px-4 py-3 space-y-3">
+        {renderRow('header', 'text-[10px] font-bold text-muted', desktop => (
+          <>
             <span>{form.hasSecondLevel ? form.optionLabel2.trim() || '第二層' : form.optionLabel.trim() || '選項'}</span>
-            {showPrice && <span>售價（沒填用商品價格）</span>}
+            {showPrice && <span>售價</span>}
+            {showCostColumn && <span>成本價</span>}
             <span>庫存 *</span>
-            <span>廠商料號（選填）</span>
-          </div>
+            {desktop && <span>廠商料號（選填）</span>}
+          </>
+        ))}
 
-          {groups.map(group => (
-            <div key={group.title || 'all'} className="space-y-1.5">
-              {group.title && <div className="text-xs font-black text-ink pt-1">{group.title}</div>}
-              {group.rows.map(row => (
-                <div key={row.key} className={cn('grid gap-2 items-center', columns, group.title && 'pl-3 border-l-2 border-edge')}>
-                  <span className="min-w-0 truncate text-sm text-ink">{form.hasSecondLevel ? row.value2 : row.value1}</span>
-                  {showPrice && (
-                    <input type="number" min="1" value={row.price} onChange={event => updateRow(row.key, { price: event.target.value })} placeholder="同商品" className={inputClass} />
-                  )}
-                  <input type="number" min="0" value={row.stock} onChange={event => updateRow(row.key, { stock: event.target.value })} placeholder="庫存" className={inputClass} />
-                  <input value={row.vendorSku} onChange={event => updateRow(row.key, { vendorSku: event.target.value })} placeholder="ERP 料號" className={`hidden sm:block ${inputClass}`} />
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
+        {groups.map(group => (
+          <div key={group.title || 'all'} className="space-y-1.5">
+            {group.title && <div className="text-xs font-black text-ink pt-1">{group.title}</div>}
+            {group.rows.map(row => (
+              renderRow(row.key, group.title ? 'pl-3 border-l-2 border-edge' : '', desktop => (
+                  <>
+                    <span className="min-w-0 truncate text-sm text-ink">{form.hasSecondLevel ? row.value2 : row.value1}</span>
+                    {showPrice && (
+                      <input type="number" min="1" value={row.price} onChange={event => updateRow(row.key, { price: event.target.value })} placeholder="同商品" className={inputClass} />
+                    )}
+                    {showCostColumn && (costEditable ? (
+                      <input type="number" min="0" value={row.costPrice} onChange={event => updateRow(row.key, { costPrice: event.target.value })} placeholder="同商品" className={inputClass} />
+                    ) : (
+                      <span className="text-sm text-muted">{row.costPrice !== '' ? `$${Number(row.costPrice)}` : '同商品'}</span>
+                    ))}
+                    <input type="number" min="0" value={row.stock} onChange={event => updateRow(row.key, { stock: event.target.value })} placeholder="庫存" className={inputClass} />
+                    {desktop && (
+                      <input value={row.vendorSku} onChange={event => updateRow(row.key, { vendorSku: event.target.value })} placeholder="ERP 料號" className={inputClass} />
+                    )}
+                  </>
+              ))
+            ))}
+          </div>
+        ))}
+      </div>
 
       <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-t border-edge text-[11px] font-bold text-muted">
         <span className={cn(form.options.length > MAX_PRODUCT_OPTIONS && 'text-red-600')}>
@@ -440,8 +493,8 @@ function OptionStockTable({ form, setForm }) {
   )
 }
 
-// 商品選項（選填）：開關、第一層、（可加）第二層、各選項的售價與庫存
-export function ProductOptionsField({ form, setForm }) {
+// 商品規格：先選「單一規格」或「多種選項」；多種選項時設定第一層、（可加）第二層的值
+export function ProductSpecField({ form, setForm }) {
   // 改了任何一層的值或第二層開關，就重新產生組合列（已填的資料依值的 id 保留）
   const updateValues = patch => setForm(prev => {
     const next = { ...prev, ...patch }
@@ -450,26 +503,29 @@ export function ProductOptionsField({ form, setForm }) {
       options: buildRows(next.optionValues1 || [], next.optionValues2 || [], next.hasSecondLevel, prev.options || []),
     }
   })
+  const choose = hasOptions => setForm(prev => ({
+    ...prev,
+    hasOptions,
+    // 第一次選多種選項時先放一個空的值，直接打字就好
+    optionValues1: hasOptions && !(prev.optionValues1 || []).length ? [{ id: newKey('v'), text: '' }] : prev.optionValues1,
+  }))
 
+  const choiceClass = active => cn(
+    'flex-1 rounded-xl border px-4 py-3 text-left transition-colors',
+    active ? 'border-brand bg-brand-soft' : 'border-edge bg-white hover:border-brand/40'
+  )
   return (
     <div className="space-y-3">
-      <label className="flex items-center gap-2 text-sm font-bold text-ink cursor-pointer">
-        <input
-          type="checkbox"
-          checked={form.hasOptions}
-          onChange={event => {
-            const checked = event.target.checked
-            setForm(prev => ({
-              ...prev,
-              hasOptions: checked,
-              // 第一次打開時先放一個空的值，直接打字就好
-              optionValues1: checked && !(prev.optionValues1 || []).length ? [{ id: newKey('v'), text: '' }] : prev.optionValues1,
-            }))
-          }}
-          className="h-4 w-4 accent-[var(--color-brand,#000)]"
-        />
-        此商品有多種選項（例如顏色、尺寸）
-      </label>
+      <div className="flex flex-col sm:flex-row gap-2.5">
+        <button type="button" onClick={() => choose(false)} className={choiceClass(!form.hasOptions)}>
+          <div className={cn('text-sm font-bold', !form.hasOptions ? 'text-brand' : 'text-ink')}>單一規格</div>
+          <div className="text-[11px] text-muted mt-0.5">只有一種款式，直接填價格與庫存</div>
+        </button>
+        <button type="button" onClick={() => choose(true)} className={choiceClass(form.hasOptions)}>
+          <div className={cn('text-sm font-bold', form.hasOptions ? 'text-brand' : 'text-ink')}>多種選項</div>
+          <div className="text-[11px] text-muted mt-0.5">有不同顏色、尺寸等，每種各自記庫存</div>
+        </button>
+      </div>
 
       {form.hasOptions && (
         <>
@@ -506,8 +562,6 @@ export function ProductOptionsField({ form, setForm }) {
               <Plus size={13} />加入第二層選項（例如尺寸）
             </button>
           )}
-
-          <OptionStockTable form={form} setForm={setForm} />
         </>
       )}
     </div>

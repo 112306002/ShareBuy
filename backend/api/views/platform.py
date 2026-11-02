@@ -226,6 +226,28 @@ def _catalog_cost_from_request(request):
     return cost, None
 
 
+def _catalog_option_costs_from_request(request):
+    """上架時各選項的成本價（選填，只有平台端能設定）。回傳 (costs 或 None, None) 或 (None, 400 Response)。"""
+    from api.product_options import ProductOptionError, parse_option_costs
+
+    try:
+        return parse_option_costs(request.data), None
+    except ProductOptionError as error:
+        return None, Response({'success': False, 'err': str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _apply_catalog_option_costs(response, product_id, costs):
+    """商品建立或修改成功後，存各選項的成本價。"""
+    from api.product_options import apply_option_costs
+
+    if costs is None or not product_id or not getattr(response, 'data', {}).get('success', True) \
+            or getattr(response, 'status_code', 200) >= 400:
+        return
+    product = Product.objects.filter(product_id=product_id).first()
+    if product:
+        apply_option_costs(product, costs)
+
+
 def _apply_catalog_cost(response, admin_obj, product_id, cost_price):
     """商品／組合建立或修改成功後，把上架人員填的成本價存進去（共用財務設定成本價的邏輯）。"""
     if cost_price is None or not getattr(response, 'data', {}).get('success'):
@@ -258,7 +280,11 @@ def admin_product_create(request):
     cost_price, err = _catalog_cost_from_request(request)
     if err:
         return err
+    option_costs, err = _catalog_option_costs_from_request(request)
+    if err:
+        return err
     response = _vendor_product_create_impl(request)
+    _apply_catalog_option_costs(response, response.data.get('product_id'), option_costs)
     return _apply_catalog_cost(response, admin_obj, response.data.get('product_id'), cost_price)
 
 
@@ -272,8 +298,12 @@ def admin_product_update(request):
     cost_price, err = _catalog_cost_from_request(request)
     if err:
         return err
+    option_costs, err = _catalog_option_costs_from_request(request)
+    if err:
+        return err
     response = _vendor_product_update_impl(request)
-    return _apply_catalog_cost(response, admin_obj, response.data.get('product_id'), cost_price)
+    _apply_catalog_option_costs(response, response.data.get('product_id') or request.data.get('product_id'), option_costs)
+    return _apply_catalog_cost(response, admin_obj, response.data.get('product_id') or request.data.get('product_id'), cost_price)
 
 
 @api_view(["POST"])
@@ -577,9 +607,13 @@ def _vendor_goods_amount(items):
     """
     cost_missing = False
     goods_amount = Decimal('0.00')
+    from api.product_options import option_or_product_cost
+
     for item in items:
-        if item.unit_cost is None and item.product.cost_price is not None:
-            item.unit_cost = item.product.cost_price
+        # 選項有自己的成本價就用選項的（例如大尺寸成本較高），否則用商品的
+        cost = option_or_product_cost(item.product, item.option if item.option_id else None)
+        if item.unit_cost is None and cost is not None:
+            item.unit_cost = cost
             item.save(update_fields=['unit_cost'])
         if item.unit_cost is None:
             cost_missing = True

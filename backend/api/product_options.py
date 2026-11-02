@@ -9,7 +9,9 @@
 - 兩層選項：Product.option_label2 是第二層名稱（例如「尺寸」），每筆 ProductOption 是一種組合，
   value1／value2 是兩層各自的值，name 是「粉色 / M」。下游（購物車、訂單、物流、ERP）只看 option_id 與 name。
 - 選項售價（選填）：ProductOption.price 有值就是這個選項的售價，沒填用商品售價（selling_price）。
-  優惠碼照原本的規則套在實際售價上；成本價一律用商品的成本價。
+  優惠碼照原本的規則套在實際售價上。
+- 選項成本價（選填）：ProductOption.cost_price 只有平台上架人員能設定（parse_option_costs／apply_option_costs，
+  平台端的商品新增／修改才會呼叫），沒填用商品的成本價（option_or_product_cost）。
 
 廠商與平台上架人員新增／修改商品時共用這裡的解析與寫入（vendor._vendor_product_create_impl /
 _vendor_product_update_impl，平台端的 admin_product_create / update 也是呼叫它們）。
@@ -207,9 +209,58 @@ def serialize_options(product, include_sku=False):
             'stock': option.stock,
         }
         if include_sku:
+            # 廠商端、平台端的商品列表才帶料號與成本價（消費者看不到）
             row['vendor_sku'] = option.vendor_sku
+            row['cost_price'] = float(option.cost_price) if option.cost_price is not None else None
         rows.append(row)
     return rows
+
+
+def parse_option_costs(data):
+    """
+    平台端上架時各選項的成本價：回傳 {選項名稱: Decimal 或 None}，請求沒帶 options 回傳 None。
+    選項名稱跟 parse_options 一樣由 value1／value2 組成；空白代表用商品的成本價。
+    """
+    from decimal import Decimal, InvalidOperation
+
+    if 'options' not in data or not isinstance(data.get('options'), list):
+        return None
+    two_level = bool(str(data.get('option_label2') or '').strip())
+    costs = {}
+    for row in data.get('options') or []:
+        if not isinstance(row, dict):
+            continue
+        value1 = str(row.get('value1') or row.get('name') or '').strip()
+        value2 = str(row.get('value2') or '').strip() if two_level else None
+        name = combination_name(value1, value2)
+        raw = row.get('cost_price')
+        if raw in (None, ''):
+            costs[name] = None
+            continue
+        try:
+            cost = Decimal(str(raw)).quantize(Decimal('0.01'))
+        except (InvalidOperation, ValueError):
+            raise ProductOptionError(f'選項「{name}」的成本價要填數字')
+        if cost < 0:
+            raise ProductOptionError(f'選項「{name}」的成本價不能是負數')
+        costs[name] = cost
+    return costs
+
+
+def apply_option_costs(product, costs):
+    """把平台填的各選項成本價存進去（選項已經由 apply_options 建好）。"""
+    for option in active_options(product):
+        cost = costs.get(option.name)
+        if option.cost_price != cost:
+            option.cost_price = cost
+            option.save(update_fields=['cost_price'])
+
+
+def option_or_product_cost(product, option=None):
+    """品項的單件成本價：選項有自己的成本價就用選項的，否則用商品的（都沒有回傳 None）。"""
+    if option is not None and option.cost_price is not None:
+        return option.cost_price
+    return product.cost_price if product else None
 
 
 def selling_price(product, option=None):
