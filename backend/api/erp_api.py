@@ -131,11 +131,14 @@ def authenticate_erp_request(request):
 def item_unit_cost(item):
     """
     品項的單件成本價：訂單完成時寫進 OrderItem.unit_cost 的快照優先；
-    還沒完成的訂單用商品目前的成本價。都沒有就是 None（平台還沒設定成本價）。
+    還沒完成的訂單用選項（有設定的話）或商品目前的成本價。都沒有就是 None（平台還沒設定成本價）。
     """
+    from api.product_options import option_or_product_cost
+
     if item.unit_cost is not None:
         return item.unit_cost
-    return item.product.cost_price if item.product else None
+    option = item.option if getattr(item, 'option_id', None) else None
+    return option_or_product_cost(item.product, option)
 
 
 def item_cost_amount(item):

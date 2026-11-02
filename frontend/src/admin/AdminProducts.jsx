@@ -8,7 +8,7 @@ import { useToast } from '../vendor/components/ui/Toast'
 import { useConfirm } from '../vendor/components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
 import {
-  FormSection, ProductImagesField, ProductOptionsField, imagesFromApi, imagesOptionsPayload, optionFormFromProduct, optionsFromApi, optionsStockTotal, validateOptions,
+  FormSection, OptionPriceStockTable, OptionPriceToggles, ProductImagesField, ProductSpecField, imagesFromApi, imagesOptionsPayload, optionFormFromProduct, optionsFromApi, optionsStockTotal, validateOptions,
 } from '../vendor/components/ProductImagesOptionsEditor'
 import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
 import VendorPicker from './VendorPicker'
@@ -166,7 +166,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
     name: '', sku: '', vendorSku: '', category: '', adCategory: 'other', isReturnable: true, nonReturnableReason: '', price: '', discountedPrice: '',
     costPrice: '', stock: '', imageUrl: '', thumbnail: '📦',
     imageUrls: [], hasOptions: false, optionLabel: '', optionLabel2: '', hasSecondLevel: false, hasOptionPrices: false,
-    optionValues1: [], optionValues2: [], options: []
+    optionValues1: [], optionValues2: [], options: [], hasOptionCosts: false
   }
 
   const [form, setForm] = useState(emptyForm)
@@ -304,10 +304,14 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
             <Input label="廠商料號（選填）" value={form.vendorSku} onChange={set('vendorSku')} placeholder="廠商 ERP 裡的料號，串接 ERP 時用來對庫存" />
           </FormSection>
 
+          <FormSection step="2" title="商品規格" description="先選這個商品是單一規格，還是有顏色、尺寸等多種選項（最多兩層）。">
+            <ProductSpecField form={form} setForm={setForm} />
+          </FormSection>
+
           <FormSection
-            step="2"
+            step="3"
             title="價格與庫存"
-            description={form.hasOptions ? '有多種選項時，庫存在下方各選項分別填寫；售價預設所有選項相同。' : '沒有多種選項的商品，直接填售價與庫存。'}
+            description={form.hasOptions ? '預設所有選項同價；庫存在下表各選項分別填寫。' : '填寫售價與庫存。'}
           >
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
@@ -317,16 +321,12 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
                 onChange={set('price')}
               />
               <Input label="折扣價格（選填）" type="number" value={form.discountedPrice} onChange={set('discountedPrice')} />
-              {form.hasOptions ? (
-                <div className="sm:col-span-2 rounded-xl bg-mist border border-edge px-4 py-3 text-xs text-muted">
-                  庫存依下方各選項設定，目前合計 <span className="font-black text-ink">{optionsStockTotal(form.options)}</span> 件
-                </div>
-              ) : (
+              {!form.hasOptions && (
                 <Input label="庫存數量 *" type="number" value={form.stock} onChange={set('stock')} />
               )}
               <div className="sm:col-span-2">
                 <Input
-                  label="收貨成本價 *"
+                  label={form.hasOptions && form.hasOptionCosts ? '收貨成本價 *（選項沒填成本價時使用）' : '收貨成本價 *'}
                   type="number"
                   min="0"
                   value={form.costPrice}
@@ -336,14 +336,17 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
                 <p className={`mt-1.5 text-[10px] sm:text-[11px] font-bold ${costAboveSale ? 'text-red-600' : 'text-muted'}`}>
                   {costAboveSale
                     ? '成本價高於售價，平台每賣出一件都會虧損，請再確認一次'
-                    : '所有選項共用；每月撥給廠商的貨款 = 賣出件數 × 成本價，廠商看得到但不能修改'}
+                    : '每月撥給廠商的貨款 = 賣出件數 × 成本價；廠商看得到但不能修改'}
                 </p>
               </div>
             </div>
-          </FormSection>
 
-          <FormSection step="3" title="商品選項（選填）" description="同一個商品有不同顏色、尺寸時使用，最多兩層，每種組合各自記庫存。">
-            <ProductOptionsField form={form} setForm={setForm} />
+            {form.hasOptions && (
+              <div className="space-y-3">
+                <OptionPriceToggles form={form} setForm={setForm} showCost />
+                <OptionPriceStockTable form={form} setForm={setForm} showCost />
+              </div>
+            )}
           </FormSection>
 
           <FormSection step="4" title="七天鑑賞期退貨" description="依消保法規定，不可退貨須為法定例外情況之一。">
@@ -557,7 +560,7 @@ export default function AdminProducts() {
       status: editingProduct?.apiStatus || 'active',
       vendor_sku: form.vendorSku.trim(),
       cost_price: form.costPrice,
-      ...imagesOptionsPayload(form),
+      ...imagesOptionsPayload(form, { includeCost: true }),
     }
     if (editingProduct) {
       await updateAdminProduct({ ...payload, product_id: editingProduct.id })

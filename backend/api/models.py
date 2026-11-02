@@ -903,8 +903,10 @@ class ProductOption(models.Model):
     name = models.CharField(max_length=30)
     value1 = models.CharField(max_length=30, blank=True, null=True, db_column='value1')
     value2 = models.CharField(max_length=30, blank=True, null=True, db_column='value2')
-    # 這個選項的售價（選填）：沒填就用商品的售價（discounted_price 或 price）。成本價一律看商品
+    # 這個選項的售價（選填）：沒填就用商品的售價（discounted_price 或 price）
     price = models.IntegerField(null=True, blank=True, db_column='price')
+    # 這個選項的收貨成本價（選填，平台上架人員設定）：沒填就用商品的成本價
+    cost_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, db_column='cost_price')
     stock = models.IntegerField(default=0)
     # 廠商 ERP 裡這個選項的料號（選填）；ERP 訂單 API 會優先帶這個，沒有才帶商品的料號
     vendor_sku = models.CharField(max_length=64, blank=True, null=True, db_column='vendor_sku')
