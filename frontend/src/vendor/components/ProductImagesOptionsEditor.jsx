@@ -18,8 +18,8 @@ const OPTION_NAME_MAX_LENGTH = 30
 const SEPARATOR = ' / '
 const ECPAY_FORBIDDEN = /[\^'`!@#%&*+\\"<>|_[\]]/
 
-let optionKeySeed = 0
-const newOptionKey = () => `new-${optionKeySeed++}`
+let keySeed = 0
+const newKey = prefix => `${prefix}-${keySeed++}`
 
 export const imagesFromApi = product => {
   if (Array.isArray(product.image_urls) && product.image_urls.length) return product.image_urls
@@ -37,37 +37,46 @@ export const optionsFromApi = product => (product.options || []).map(option => (
   vendorSku: option.vendor_sku || '',
 }))
 
-const uniqueInOrder = values => [...new Set(values.filter(Boolean))]
+// 兩層各自的值用 { id, text } 記：改名時 id 不變，已經填的組合庫存、售價、料號會保留
+const toValueList = texts => [...new Set(texts.filter(Boolean))].map(text => ({ id: newKey('v'), text }))
 
 // 編輯商品時的選項表單欄位（product 是頁面整理過的 { optionLabel, optionLabel2, options }）
 export const optionFormFromProduct = product => {
-  const options = product?.options || []
+  const apiRows = product?.options || []
   const hasSecondLevel = Boolean(product?.optionLabel2)
+  const optionValues1 = toValueList(apiRows.map(row => row.value1))
+  const optionValues2 = hasSecondLevel ? toValueList(apiRows.map(row => row.value2)) : []
+  const idOf = (list, text) => list.find(value => value.text === text)?.id || ''
+  const options = apiRows.map(row => ({
+    ...row,
+    v1Id: idOf(optionValues1, row.value1),
+    v2Id: hasSecondLevel ? idOf(optionValues2, row.value2) : '',
+  }))
   return {
-    hasOptions: Boolean(product?.optionLabel && options.length),
+    hasOptions: Boolean(product?.optionLabel && apiRows.length),
     optionLabel: product?.optionLabel || '',
     optionLabel2: product?.optionLabel2 || '',
     hasSecondLevel,
-    hasOptionPrices: options.some(option => option.price !== ''),
-    optionValues1: uniqueInOrder(options.map(option => option.value1)),
-    optionValues2: hasSecondLevel ? uniqueInOrder(options.map(option => option.value2)) : [],
+    hasOptionPrices: apiRows.some(row => row.price !== ''),
+    optionValues1,
+    optionValues2,
     options,
   }
 }
 
 export const comboName = (value1, value2) => (value2 ? `${value1}${SEPARATOR}${value2}` : value1)
 
-// 依兩層的值重新產生組合列；已經有的組合保留 option_id、庫存、料號
+// 依兩層的值重新產生組合列（只算有填文字的值）；同一組 value id 的列保留 option_id、售價、庫存、料號
 const buildRows = (values1, values2, hasSecondLevel, previousRows) => {
-  const previous = new Map(previousRows.map(row => [comboName(row.value1, hasSecondLevel ? row.value2 : ''), row]))
+  const previous = new Map(previousRows.map(row => [`${row.v1Id}|${hasSecondLevel ? row.v2Id : ''}`, row]))
+  const filled = list => list.filter(value => value.text.trim())
   const rows = []
-  values1.forEach(value1 => {
-    const seconds = hasSecondLevel ? values2 : ['']
-    seconds.forEach(value2 => {
-      const existing = previous.get(comboName(value1, value2))
-      rows.push(existing
-        ? { ...existing, value1, value2 }
-        : { key: newOptionKey(), optionId: null, value1, value2, price: '', stock: '', vendorSku: '' })
+  filled(values1).forEach(first => {
+    const seconds = hasSecondLevel ? filled(values2) : [{ id: '', text: '' }]
+    seconds.forEach(second => {
+      const existing = previous.get(`${first.id}|${second.id}`)
+      const base = existing || { key: newKey('row'), optionId: null, price: '', stock: '', vendorSku: '' }
+      rows.push({ ...base, v1Id: first.id, v2Id: second.id, value1: first.text.trim(), value2: second.text.trim() })
     })
   })
   return rows
@@ -82,19 +91,33 @@ const checkValue = value => {
   return ''
 }
 
+const checkValueList = (values, label) => {
+  const texts = values.map(value => value.text.trim())
+  if (texts.some(text => !text)) return `${label}有空白的欄位，請填寫或刪除`
+  if (!texts.length) return `請至少新增一個${label}`
+  const seen = new Set()
+  for (const text of texts) {
+    if (seen.has(text)) return `${label}「${text}」重複了`
+    seen.add(text)
+    const error = checkValue(text)
+    if (error) return error
+  }
+  return ''
+}
+
 // 回傳錯誤訊息；沒問題回傳空字串
 export function validateOptions(form) {
   if (!form.hasOptions) return ''
-  if (!form.optionLabel.trim()) return '請填寫選項名稱，例如「顏色」'
-  if (!(form.optionValues1 || []).length) return `請至少新增一個${form.optionLabel.trim()}，或關閉「此商品有多種選項」`
+  const label1 = form.optionLabel.trim()
+  if (!label1) return '請填寫選項名稱，例如「顏色」'
+  const error1 = checkValueList(form.optionValues1 || [], label1)
+  if (error1) return error1
   if (form.hasSecondLevel) {
-    if (!form.optionLabel2.trim()) return '請填寫第二層選項名稱，例如「尺寸」'
-    if (form.optionLabel2.trim() === form.optionLabel.trim()) return '兩層選項的名稱不能一樣'
-    if (!(form.optionValues2 || []).length) return `請至少新增一個${form.optionLabel2.trim()}，或取消第二層選項`
-  }
-  for (const value of [...(form.optionValues1 || []), ...(form.hasSecondLevel ? form.optionValues2 || [] : [])]) {
-    const error = checkValue(value)
-    if (error) return error
+    const label2 = form.optionLabel2.trim()
+    if (!label2) return '請填寫第二層選項名稱，例如「尺寸」'
+    if (label2 === label1) return '兩層選項的名稱不能一樣'
+    const error2 = checkValueList(form.optionValues2 || [], label2)
+    if (error2) return error2
   }
   if (form.options.length > MAX_PRODUCT_OPTIONS) return `組合最多 ${MAX_PRODUCT_OPTIONS} 種，請減少選項`
   for (const option of form.options) {
@@ -122,13 +145,34 @@ export function imagesOptionsPayload(form) {
         option_id: option.optionId || null,
         value1: option.value1,
         value2: form.hasSecondLevel ? option.value2 : null,
-        // 沒勾「不同選項有不同售價」或沒填，就用商品售價
+        // 沒開「不同選項有不同售價」或沒填，就用商品售價
         price: form.hasOptionPrices && option.price !== '' ? Number(option.price) : null,
         stock: Number(option.stock),
         vendor_sku: option.vendorSku.trim(),
       }))
       : [],
   }
+}
+
+// 上架表單的區塊：標題＋一句說明，區塊之間用分隔線隔開
+export function FormSection({ step, title, description, action, children }) {
+  return (
+    <section className="space-y-4 pt-6 first:pt-0 border-t border-edge first:border-t-0">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-bold text-ink flex items-center gap-2">
+            {step && (
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-soft text-[11px] font-black text-brand">{step}</span>
+            )}
+            {title}
+          </h3>
+          {description && <p className="mt-1 text-[11px] text-muted leading-relaxed">{description}</p>}
+        </div>
+        {action}
+      </div>
+      {children}
+    </section>
+  )
 }
 
 export function ProductImagesField({ imageUrls, onChange, uploadImage }) {
@@ -223,72 +267,182 @@ export function ProductImagesField({ imageUrls, onChange, uploadImage }) {
   )
 }
 
-// 某一層選項的值：標籤列表，可以刪除、輸入後按 Enter 或「新增」加入
-function OptionValuesInput({ values, onChange, placeholder }) {
-  const [draft, setDraft] = useState('')
-  const [error, setError] = useState('')
+const fieldClass = 'w-full bg-white border border-edge rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-brand'
 
-  const add = () => {
-    const value = draft.trim()
-    if (!value) return
-    if (values.includes(value)) return setError(`「${value}」已經有了`)
-    const message = checkValue(value)
-    if (message) return setError(message)
-    onChange([...values, value])
-    setDraft('')
-    setError('')
-  }
+// 某一層選項：名稱＋值的清單。每個值是一個輸入框，可以直接改名或刪除，「＋新增」加一個空的輸入框
+function OptionLevel({ title, label, onLabelChange, labelPlaceholder, values, onValuesChange, valuePlaceholder, onRemoveLevel }) {
+  const lastInputRef = useRef(null)
+  const [focusNew, setFocusNew] = useState(false)
 
+  React.useEffect(() => {
+    if (focusNew) {
+      lastInputRef.current?.focus()
+      setFocusNew(false)
+    }
+  }, [focusNew, values.length])
+
+  const shownLabel = label.trim() || '選項'
   return (
-    <div className="space-y-1.5">
-      <div className="flex flex-wrap gap-1.5">
-        {values.map(value => (
-          <span key={value} className="inline-flex items-center gap-1 rounded-full border border-edge bg-white pl-3 pr-1 py-1 text-xs font-bold text-ink">
-            {value}
-            <button
-              type="button"
-              onClick={() => onChange(values.filter(item => item !== value))}
-              className="flex h-5 w-5 items-center justify-center rounded-full text-muted hover:bg-mist hover:text-red-600"
-              aria-label={`移除 ${value}`}
-            >
-              <X size={12} />
-            </button>
-          </span>
-        ))}
-        <div className="flex items-center gap-1">
+    <div className="rounded-xl border border-edge bg-white p-3 sm:p-4 space-y-3">
+      <div className="flex items-end gap-2">
+        <label className="flex-1">
+          <span className="block text-[11px] font-bold text-muted mb-1">{title}</span>
           <input
-            value={draft}
-            onChange={event => { setDraft(event.target.value); setError('') }}
-            onKeyDown={event => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-                event.preventDefault()
-                add()
-              }
-            }}
-            placeholder={placeholder}
-            maxLength={OPTION_NAME_MAX_LENGTH}
-            className="w-28 bg-white border border-edge rounded-full px-3 py-1 text-xs outline-none focus:border-brand"
+            value={label}
+            onChange={event => onLabelChange(event.target.value)}
+            placeholder={labelPlaceholder}
+            maxLength={20}
+            className={fieldClass}
           />
+        </label>
+        {onRemoveLevel && (
           <button
             type="button"
-            onClick={add}
-            className="inline-flex items-center gap-0.5 rounded-full border border-edge bg-white px-2.5 py-1 text-xs font-bold text-ink hover:border-brand"
+            onClick={onRemoveLevel}
+            className="mb-0.5 rounded-full px-3 py-2 text-xs font-bold text-muted hover:bg-mist hover:text-red-600"
           >
-            <Plus size={12} />新增
+            移除這層
           </button>
-        </div>
+        )}
       </div>
-      {error && <p className="text-[10px] font-bold text-red-600">{error}</p>}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {values.map((value, index) => (
+          <div key={value.id} className="flex items-center gap-1.5">
+            <input
+              ref={index === values.length - 1 ? lastInputRef : undefined}
+              value={value.text}
+              onChange={event => onValuesChange(values.map(item => (
+                item.id === value.id ? { ...item, text: event.target.value } : item
+              )))}
+              placeholder={valuePlaceholder}
+              maxLength={OPTION_NAME_MAX_LENGTH}
+              className={fieldClass}
+            />
+            <button
+              type="button"
+              onClick={() => onValuesChange(values.filter(item => item.id !== value.id))}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-mist hover:text-red-600"
+              aria-label="刪除"
+            >
+              <X size={15} />
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => { onValuesChange([...values, { id: newKey('v'), text: '' }]); setFocusNew(true) }}
+        className="inline-flex items-center gap-1 rounded-full border border-dashed border-edge px-3 py-1.5 text-xs font-bold text-ink hover:border-brand hover:text-brand"
+      >
+        <Plus size={13} />新增{shownLabel}
+      </button>
     </div>
   )
 }
 
-export function ProductOptionsField({ form, setForm }) {
+// 各選項（組合）的售價、庫存、料號表格；兩層時依第一層分組
+function OptionStockTable({ form, setForm }) {
   const [bulkStock, setBulkStock] = useState('')
-  const values1 = form.optionValues1 || []
-  const values2 = form.optionValues2 || []
+  const [bulkPrice, setBulkPrice] = useState('')
+  const showPrice = Boolean(form.hasOptionPrices)
+  const updateRow = (key, patch) =>
+    setForm(prev => ({ ...prev, options: prev.options.map(row => (row.key === key ? { ...row, ...patch } : row)) }))
+  const applyBulk = () => setForm(prev => ({
+    ...prev,
+    options: prev.options.map(row => ({
+      ...row,
+      ...(bulkStock !== '' ? { stock: bulkStock } : {}),
+      ...(showPrice && bulkPrice !== '' ? { price: bulkPrice } : {}),
+    })),
+  }))
 
-  // 改了任何一層的值或第二層開關，就重新產生組合列
+  const columns = showPrice ? 'grid-cols-[1fr_88px_80px] sm:grid-cols-[1fr_100px_90px_1fr]' : 'grid-cols-[1fr_90px] sm:grid-cols-[1fr_100px_1fr]'
+  const inputClass = 'min-w-0 bg-white border border-edge rounded-lg px-2.5 py-1.5 text-sm outline-none focus:border-brand'
+  const groups = form.hasSecondLevel
+    ? (form.optionValues1 || []).filter(value => value.text.trim()).map(value => ({
+      title: value.text.trim(),
+      rows: form.options.filter(row => row.v1Id === value.id),
+    }))
+    : [{ title: '', rows: form.options }]
+
+  return (
+    <div className="rounded-xl border border-edge bg-white overflow-hidden">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 sm:px-4 py-3 bg-mist border-b border-edge">
+        <span className="text-xs font-bold text-ink">
+          {form.hasSecondLevel ? '各組合' : '各選項'}的{showPrice ? '售價、' : ''}庫存
+        </span>
+        <label className="flex items-center gap-2 text-xs font-bold text-ink cursor-pointer">
+          <input
+            type="checkbox"
+            checked={showPrice}
+            onChange={event => setForm(prev => ({ ...prev, hasOptionPrices: event.target.checked }))}
+            className="h-4 w-4 accent-[var(--color-brand,#000)]"
+          />
+          不同選項有不同售價
+        </label>
+      </div>
+
+      {form.options.length === 0 ? (
+        <p className="px-4 py-6 text-center text-xs text-muted">在上方填好選項後，這裡會列出每個{form.hasSecondLevel ? '組合' : '選項'}讓你填庫存。</p>
+      ) : (
+        <div className="px-3 sm:px-4 py-3 space-y-3">
+          {/* 一次套用到全部 */}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            <span className="font-bold">一次套用：</span>
+            {showPrice && (
+              <input type="number" min="1" value={bulkPrice} onChange={event => setBulkPrice(event.target.value)} placeholder="售價" className={`w-24 ${inputClass}`} />
+            )}
+            <input type="number" min="0" value={bulkStock} onChange={event => setBulkStock(event.target.value)} placeholder="庫存" className={`w-24 ${inputClass}`} />
+            <button
+              type="button"
+              disabled={bulkStock === '' && (!showPrice || bulkPrice === '')}
+              onClick={applyBulk}
+              className="rounded-full border border-edge bg-white px-3 py-1.5 font-bold text-ink hover:border-brand disabled:opacity-50"
+            >
+              套用到全部
+            </button>
+          </div>
+
+          <div className={cn('hidden sm:grid gap-2 text-[10px] font-bold text-muted', columns)}>
+            <span>{form.hasSecondLevel ? form.optionLabel2.trim() || '第二層' : form.optionLabel.trim() || '選項'}</span>
+            {showPrice && <span>售價（沒填用商品價格）</span>}
+            <span>庫存 *</span>
+            <span>廠商料號（選填）</span>
+          </div>
+
+          {groups.map(group => (
+            <div key={group.title || 'all'} className="space-y-1.5">
+              {group.title && <div className="text-xs font-black text-ink pt-1">{group.title}</div>}
+              {group.rows.map(row => (
+                <div key={row.key} className={cn('grid gap-2 items-center', columns, group.title && 'pl-3 border-l-2 border-edge')}>
+                  <span className="min-w-0 truncate text-sm text-ink">{form.hasSecondLevel ? row.value2 : row.value1}</span>
+                  {showPrice && (
+                    <input type="number" min="1" value={row.price} onChange={event => updateRow(row.key, { price: event.target.value })} placeholder="同商品" className={inputClass} />
+                  )}
+                  <input type="number" min="0" value={row.stock} onChange={event => updateRow(row.key, { stock: event.target.value })} placeholder="庫存" className={inputClass} />
+                  <input value={row.vendorSku} onChange={event => updateRow(row.key, { vendorSku: event.target.value })} placeholder="ERP 料號" className={`hidden sm:block ${inputClass}`} />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 border-t border-edge text-[11px] font-bold text-muted">
+        <span className={cn(form.options.length > MAX_PRODUCT_OPTIONS && 'text-red-600')}>
+          共 {form.options.length} 種{form.hasSecondLevel ? '組合' : '選項'}（最多 {MAX_PRODUCT_OPTIONS}）
+        </span>
+        <span>庫存合計 {optionsStockTotal(form.options)}</span>
+      </div>
+    </div>
+  )
+}
+
+// 商品選項（選填）：開關、第一層、（可加）第二層、各選項的售價與庫存
+export function ProductOptionsField({ form, setForm }) {
+  // 改了任何一層的值或第二層開關，就重新產生組合列（已填的資料依值的 id 保留）
   const updateValues = patch => setForm(prev => {
     const next = { ...prev, ...patch }
     return {
@@ -296,166 +450,64 @@ export function ProductOptionsField({ form, setForm }) {
       options: buildRows(next.optionValues1 || [], next.optionValues2 || [], next.hasSecondLevel, prev.options || []),
     }
   })
-  const updateRow = (key, patch) =>
-    setForm(prev => ({ ...prev, options: prev.options.map(row => (row.key === key ? { ...row, ...patch } : row)) }))
-
-  const labelInputClass = 'w-full bg-white border border-edge rounded-xl px-4 py-2.5 text-sm outline-none focus:border-brand'
 
   return (
-    <div className="p-4 sm:p-5 bg-mist border border-edge rounded-2xl space-y-4">
+    <div className="space-y-3">
       <label className="flex items-center gap-2 text-sm font-bold text-ink cursor-pointer">
         <input
           type="checkbox"
           checked={form.hasOptions}
-          onChange={event => setForm(prev => ({ ...prev, hasOptions: event.target.checked }))}
+          onChange={event => {
+            const checked = event.target.checked
+            setForm(prev => ({
+              ...prev,
+              hasOptions: checked,
+              // 第一次打開時先放一個空的值，直接打字就好
+              optionValues1: checked && !(prev.optionValues1 || []).length ? [{ id: newKey('v'), text: '' }] : prev.optionValues1,
+            }))
+          }}
           className="h-4 w-4 accent-[var(--color-brand,#000)]"
         />
-        此商品有多種選項（選填，例如顏色、尺寸）
+        此商品有多種選項（例如顏色、尺寸）
       </label>
 
       {form.hasOptions && (
         <>
-          <p className="text-[10px] sm:text-[11px] font-bold text-muted">
-            最多兩層選項（例如顏色 × 尺寸），每種組合各自記庫存，商品庫存會自動加總；價格所有組合共用。消費者下單時要選好每一層。
-          </p>
+          <OptionLevel
+            title="選項名稱"
+            label={form.optionLabel}
+            onLabelChange={value => setForm(prev => ({ ...prev, optionLabel: value }))}
+            labelPlaceholder="例如：顏色"
+            values={form.optionValues1 || []}
+            onValuesChange={next => updateValues({ optionValues1: next })}
+            valuePlaceholder="例如：粉色"
+          />
 
-          {/* 第一層 */}
-          <div className="space-y-2">
-            <label className="block text-xs font-bold text-muted uppercase tracking-wider">選項名稱 *</label>
-            <input
-              value={form.optionLabel}
-              onChange={event => setForm(prev => ({ ...prev, optionLabel: event.target.value }))}
-              placeholder="例如：顏色"
-              maxLength={20}
-              className={labelInputClass}
+          {form.hasSecondLevel ? (
+            <OptionLevel
+              title="第二層選項名稱"
+              label={form.optionLabel2}
+              onLabelChange={value => setForm(prev => ({ ...prev, optionLabel2: value }))}
+              labelPlaceholder="例如：尺寸"
+              values={form.optionValues2 || []}
+              onValuesChange={next => updateValues({ optionValues2: next })}
+              valuePlaceholder="例如：M"
+              onRemoveLevel={() => updateValues({ hasSecondLevel: false, optionLabel2: '', optionValues2: [] })}
             />
-            <OptionValuesInput
-              values={values1}
-              onChange={next => updateValues({ optionValues1: next })}
-              placeholder={form.optionLabel.trim() ? `新增${form.optionLabel.trim()}` : '例如：粉色'}
-            />
-          </div>
-
-          {/* 第二層 */}
-          <label className="flex items-center gap-2 text-xs font-bold text-ink cursor-pointer">
-            <input
-              type="checkbox"
-              checked={Boolean(form.hasSecondLevel)}
-              onChange={event => updateValues({ hasSecondLevel: event.target.checked })}
-              className="h-4 w-4 accent-[var(--color-brand,#000)]"
-            />
-            加入第二層選項（例如尺寸）
-          </label>
-          {form.hasSecondLevel && (
-            <div className="space-y-2">
-              <label className="block text-xs font-bold text-muted uppercase tracking-wider">第二層選項名稱 *</label>
-              <input
-                value={form.optionLabel2}
-                onChange={event => setForm(prev => ({ ...prev, optionLabel2: event.target.value }))}
-                placeholder="例如：尺寸"
-                maxLength={20}
-                className={labelInputClass}
-              />
-              <OptionValuesInput
-                values={values2}
-                onChange={next => updateValues({ optionValues2: next })}
-                placeholder={form.optionLabel2.trim() ? `新增${form.optionLabel2.trim()}` : '例如：M'}
-              />
-            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => updateValues({
+                hasSecondLevel: true,
+                optionValues2: (form.optionValues2 || []).length ? form.optionValues2 : [{ id: newKey('v'), text: '' }],
+              })}
+              className="inline-flex items-center gap-1 rounded-full border border-edge bg-white px-3 py-1.5 text-xs font-bold text-ink hover:border-brand"
+            >
+              <Plus size={13} />加入第二層選項（例如尺寸）
+            </button>
           )}
 
-          {/* 組合的庫存與料號 */}
-          {form.options.length > 0 && (
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-muted uppercase tracking-wider">
-                  {form.hasSecondLevel ? '各組合庫存' : '各選項庫存'}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min="0"
-                    value={bulkStock}
-                    onChange={event => setBulkStock(event.target.value)}
-                    placeholder="庫存"
-                    className="w-20 bg-white border border-edge rounded-full px-3 py-1 text-xs outline-none focus:border-brand"
-                  />
-                  <button
-                    type="button"
-                    disabled={bulkStock === ''}
-                    onClick={() => setForm(prev => ({ ...prev, options: prev.options.map(row => ({ ...row, stock: bulkStock })) }))}
-                    className="rounded-full border border-edge bg-white px-2.5 py-1 text-xs font-bold text-ink hover:border-brand disabled:opacity-50"
-                  >
-                    全部套用
-                  </button>
-                </div>
-              </div>
-              <label className="flex items-center gap-2 text-xs font-bold text-ink cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={Boolean(form.hasOptionPrices)}
-                  onChange={event => setForm(prev => ({ ...prev, hasOptionPrices: event.target.checked }))}
-                  className="h-4 w-4 accent-[var(--color-brand,#000)]"
-                />
-                不同選項有不同售價
-                <span className="font-medium text-muted">（沒填的用商品售價；優惠碼照售價計算，成本價用商品的）</span>
-              </label>
-              <div className={cn(
-                'hidden sm:grid gap-2 text-[10px] font-bold text-muted uppercase tracking-wider',
-                form.hasOptionPrices ? 'grid-cols-[1fr_90px_90px_1fr]' : 'grid-cols-[1fr_90px_1fr]'
-              )}>
-                <span>{form.hasSecondLevel ? '組合' : '選項'}</span>
-                {form.hasOptionPrices && <span>售價（選填）</span>}
-                <span>庫存 *</span><span>廠商料號（選填）</span>
-              </div>
-              {form.options.map(row => (
-                <div
-                  key={row.key}
-                  className={cn(
-                    'grid gap-2 items-center',
-                    form.hasOptionPrices
-                      ? 'grid-cols-[1fr_80px_70px] sm:grid-cols-[1fr_90px_90px_1fr]'
-                      : 'grid-cols-[1fr_80px] sm:grid-cols-[1fr_90px_1fr]'
-                  )}
-                >
-                  <span className="min-w-0 truncate text-sm font-bold text-ink">
-                    {comboName(row.value1, form.hasSecondLevel ? row.value2 : '')}
-                  </span>
-                  {form.hasOptionPrices && (
-                    <input
-                      type="number"
-                      min="1"
-                      value={row.price}
-                      onChange={event => updateRow(row.key, { price: event.target.value })}
-                      placeholder="同商品"
-                      className="min-w-0 bg-white border border-edge rounded-xl px-3 py-2 text-sm outline-none focus:border-brand"
-                    />
-                  )}
-                  <input
-                    type="number"
-                    min="0"
-                    value={row.stock}
-                    onChange={event => updateRow(row.key, { stock: event.target.value })}
-                    placeholder="庫存"
-                    className="min-w-0 bg-white border border-edge rounded-xl px-3 py-2 text-sm outline-none focus:border-brand"
-                  />
-                  <input
-                    value={row.vendorSku}
-                    onChange={event => updateRow(row.key, { vendorSku: event.target.value })}
-                    placeholder="ERP 料號"
-                    className="hidden sm:block min-w-0 bg-white border border-edge rounded-xl px-3 py-2 text-sm outline-none focus:border-brand"
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-2 text-xs font-bold text-muted">
-            <span className={cn(form.options.length > MAX_PRODUCT_OPTIONS && 'text-red-600')}>
-              {form.hasSecondLevel ? '組合' : '選項'} {form.options.length} / {MAX_PRODUCT_OPTIONS}
-            </span>
-            <span>庫存合計 {optionsStockTotal(form.options)}</span>
-          </div>
+          <OptionStockTable form={form} setForm={setForm} />
         </>
       )}
     </div>
