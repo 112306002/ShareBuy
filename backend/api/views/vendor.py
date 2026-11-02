@@ -1001,6 +1001,7 @@ def _vendor_product_getlist_impl(request):
             "image_urls": product_image_urls(product),
             # 商品選項（例如顏色），每個選項各自的庫存；沒有選項是 null／[]
             "option_label": product.option_label,
+            "option_label2": product.option_label2,
             "options": serialize_options(product, include_sku=True),
         })
 
@@ -3221,9 +3222,10 @@ def vendor_order_getlist(request):
         }, status=status.HTTP_400_BAD_REQUEST)
 
     # 只撈這個廠商自己的商品；同一張訂單裡其他廠商的品項一律不會出現在這裡
+    # 品項依加入訂單的順序排，每次列出來的順序才一致
     order_items_qs = OrderItem.objects.filter(
         product__vendor_id=vendor_id
-    ).select_related("order", "product")
+    ).select_related("order", "product").order_by("order_item_id")
 
     if created_from:
         order_items_qs = order_items_qs.filter(order__created_at__gte=created_from)

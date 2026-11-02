@@ -19,7 +19,7 @@ from api.test_auth_helpers import AuthClient
 from api.views.constants import restore_order_stock
 
 
-class ProductOptionsTest(TestCase):
+class ProductOptionsBase(TestCase):
     def setUp(self):
         self.vendor = Vendor.objects.create(
             vendor_id='V00001', company_name='水壺廠', contact_name='王', email='v@opt.test',
@@ -48,6 +48,16 @@ class ProductOptionsTest(TestCase):
                                             start_date=now - timedelta(days=1), end_date=now + timedelta(days=5))
         CampaignProduct.objects.create(campaign=campaign, product=product)
 
+
+    def _order_payload(self, items):
+        return {
+            'User_id': self.buyer.user_id, 'items': items, 'shipping_method': 'home',
+            'recipient': '測試收件人', 'recipient_phone': '0912345678', 'recipient_address': '測試地址123號',
+            'recipient_city': '台北市', 'recipient_district': '大安區', 'recipient_postal_code': '106',
+        }
+
+
+class ProductOptionsTest(ProductOptionsBase):
     # ---- 1. 上架 ----
 
     def test_create_with_images_and_options(self):
@@ -117,13 +127,6 @@ class ProductOptionsTest(TestCase):
         self.assertEqual(res.status_code, 400)
 
     # ---- 3. 購物車與下單 ----
-
-    def _order_payload(self, items):
-        return {
-            'User_id': self.buyer.user_id, 'items': items, 'shipping_method': 'home',
-            'recipient': '測試收件人', 'recipient_phone': '0912345678', 'recipient_address': '測試地址123號',
-            'recipient_city': '台北市', 'recipient_district': '大安區', 'recipient_postal_code': '106',
-        }
 
     def test_cart_requires_valid_option(self):
         product = Product.objects.get(product_id=self._create().json()['product_id'])
@@ -198,3 +201,78 @@ class ProductOptionsTest(TestCase):
         self.assertEqual(res.status_code, 200, res.content)
         erp_item = res.json()['order']['items'][0]
         self.assertEqual((erp_item['option_name'], erp_item['vendor_sku']), ('藍色', 'BTL-BLU'))
+
+
+class TwoLevelProductOptionsTest(ProductOptionsBase):
+    """
+    兩層選項（顏色 × 尺寸）：每一列是一種組合，各自記庫存與料號；名稱是「粉色 / M」，
+    購物車、下單、訂單都用這個組合，跟一層選項走同一套流程。
+    """
+
+    def _create_two_level(self, **overrides):
+        return self._create(
+            option_label='顏色', option_label2='尺寸',
+            options=[
+                {'value1': '粉色', 'value2': 'S', 'stock': 2},
+                {'value1': '粉色', 'value2': 'M', 'stock': 0, 'vendor_sku': 'TS-PK-M'},
+                {'value1': '藍色', 'value2': 'S', 'stock': 4},
+                {'value1': '藍色', 'value2': 'M', 'stock': 1},
+            ],
+            **overrides,
+        )
+
+    def test_create_two_level_combinations(self):
+        res = self._create_two_level()
+        self.assertEqual(res.status_code, 201, res.content)
+        product = Product.objects.get(product_id=res.json()['product_id'])
+        self.assertEqual((product.option_label, product.option_label2, product.stock), ('顏色', '尺寸', 7))
+        pink_m = self._option(product, '粉色 / M')
+        self.assertEqual((pink_m.value1, pink_m.value2, pink_m.vendor_sku), ('粉色', 'M', 'TS-PK-M'))
+
+        detail = self.client.get('/api/vendor/product/getlist', {'vendor_id': 'V00001'}).json()
+        listed = next(p for p in detail['products'] if p['product_id'] == product.product_id)
+        self.assertEqual(listed['option_label2'], '尺寸')
+        self.assertEqual({(o['value1'], o['value2']) for o in listed['options']},
+                         {('粉色', 'S'), ('粉色', 'M'), ('藍色', 'S'), ('藍色', 'M')})
+
+    def test_two_level_validation(self):
+        # 第二層沒填值、組合重複、兩層名稱一樣都擋下
+        bad_rows = [
+            [{'value1': '粉色', 'stock': 1}],
+            [{'value1': '粉色', 'value2': 'S', 'stock': 1}, {'value1': '粉色', 'value2': 'S', 'stock': 2}],
+        ]
+        for rows in bad_rows:
+            self.assertEqual(self._create(option_label2='尺寸', options=rows).status_code, 400, rows)
+        self.assertEqual(self._create(option_label2='顏色', options=[{'value1': 'A', 'value2': 'B', 'stock': 1}]).status_code, 400)
+        long_value = '超' * 20
+        res = self._create(option_label2='尺寸', options=[{'value1': long_value, 'value2': long_value, 'stock': 1}])
+        self.assertEqual(res.status_code, 400)
+
+    def test_switch_back_to_one_level_clears_second_label(self):
+        product_id = self._create_two_level().json()['product_id']
+        res = self.client.post('/api/vendor/product/update', {
+            'vendor_id': 'V00001', 'product_id': product_id, 'option_label': '顏色', 'option_label2': '',
+            'options': [{'value1': '粉色', 'stock': 3}, {'value1': '藍色', 'stock': 1}],
+        }, content_type='application/json')
+        self.assertIn(res.status_code, (200, 201), res.content)
+        product = Product.objects.get(product_id=product_id)
+        self.assertIsNone(product.option_label2)
+        self.assertEqual(sorted(o.name for o in ProductOption.objects.filter(product=product, is_active=True)),
+                         ['粉色', '藍色'])
+
+    def test_order_uses_combination_stock_and_name(self):
+        product = Product.objects.get(product_id=self._create_two_level().json()['product_id'])
+        pink_m, blue_s = self._option(product, '粉色 / M'), self._option(product, '藍色 / S')
+
+        res = self.client.post('/api/consumer/order/create', self._order_payload(
+            [{'Product_id': product.product_id, 'Quantity': 1, 'Option_id': pink_m.option_id}]),
+            content_type='application/json')
+        self.assertEqual(res.status_code, 400)  # 粉色 M 沒庫存
+        res = self.client.post('/api/consumer/order/create', self._order_payload(
+            [{'Product_id': product.product_id, 'Quantity': 2, 'Option_id': blue_s.option_id}]),
+            content_type='application/json')
+        self.assertEqual(res.status_code, 201, res.content)
+        item = OrderItem.objects.get(order_id=res.json()['orderId'])
+        self.assertEqual(item.option_name, '藍色 / S')
+        blue_s.refresh_from_db()
+        self.assertEqual(blue_s.stock, 2)

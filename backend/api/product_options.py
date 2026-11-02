@@ -6,6 +6,8 @@
 - 選項：Product.option_label 是選項名稱（例如「顏色」），每個選項是一筆 ProductOption，
   各自記庫存、價格跟商品共用。有選項的商品 Product.stock = 選項庫存加總（快取），
   商品列表、售完判斷照舊看 stock；下單時選項跟商品的庫存一起扣（見 constants.deduct_stock_for_lines）。
+- 兩層選項：Product.option_label2 是第二層名稱（例如「尺寸」），每筆 ProductOption 是一種組合，
+  value1／value2 是兩層各自的值，name 是「粉色 / M」。下游（購物車、訂單、物流、ERP）只看 option_id 與 name。
 
 廠商與平台上架人員新增／修改商品時共用這裡的解析與寫入（vendor._vendor_product_create_impl /
 _vendor_product_update_impl，平台端的 admin_product_create / update 也是呼叫它們）。
@@ -14,9 +16,12 @@ from api.models import ProductBundleItem, ProductOption
 from api.vendor_serializers import ECPAY_GOODS_NAME_FORBIDDEN_PATTERN
 
 MAX_PRODUCT_IMAGES = 9
-MAX_PRODUCT_OPTIONS = 20
+# 兩層選項時是組合數（例如 6 色 × 8 尺寸 = 48）
+MAX_PRODUCT_OPTIONS = 60
 OPTION_NAME_MAX_LENGTH = 30
 OPTION_LABEL_MAX_LENGTH = 20
+# 兩層組合名稱「值1 / 值2」的分隔；組合後的名稱也要在 OPTION_NAME_MAX_LENGTH 以內（訂單 option_name 欄位長度）
+COMBINATION_SEPARATOR = ' / '
 
 
 class ProductOptionError(ValueError):
@@ -42,10 +47,37 @@ def parse_image_urls(data):
     return urls
 
 
+def combination_name(value1, value2=None):
+    return f'{value1}{COMBINATION_SEPARATOR}{value2}' if value2 else value1
+
+
+def _parse_label(data, key, example):
+    label = str(data.get(key) or '').strip()
+    if not label:
+        raise ProductOptionError(f'請填寫選項名稱，例如「{example}」')
+    if len(label) > OPTION_LABEL_MAX_LENGTH:
+        raise ProductOptionError(f'選項名稱最多 {OPTION_LABEL_MAX_LENGTH} 個字')
+    return label
+
+
+def _parse_value(raw_value, empty_message):
+    value = str(raw_value or '').strip()
+    if not value:
+        raise ProductOptionError(empty_message)
+    if len(value) > OPTION_NAME_MAX_LENGTH:
+        raise ProductOptionError(f'選項「{value}」太長，最多 {OPTION_NAME_MAX_LENGTH} 個字')
+    # 選項會跟商品名稱一起出現在物流單上，跟商品名稱一樣不能有綠界物流不接受的符號
+    if ECPAY_GOODS_NAME_FORBIDDEN_PATTERN.search(value):
+        raise ProductOptionError(f'選項「{value}」不可包含 ^ \' ` ! @ # % & * + \\ " < > | _ [ ] 等特殊符號')
+    return value
+
+
 def parse_options(data):
     """
-    回傳 (選項名稱, [{option_id, name, stock, vendor_sku}, ...])；請求沒帶 options 回傳 None（不更動）。
-    options 是空陣列代表拿掉選項，商品改回單一庫存。
+    回傳 (第一層名稱, [{option_id, name, value1, value2, stock, vendor_sku}, ...], 第二層名稱或 None)；
+    請求沒帶 options 回傳 None（不更動）。options 是空陣列代表拿掉選項，商品改回單一庫存。
+    有 option_label2 就是兩層選項：每一列要有 value1、value2（一種組合）；
+    只有一層時每列帶 value1（舊的呼叫方式帶 name 也可以）。
     """
     if 'options' not in data:
         return None
@@ -53,28 +85,25 @@ def parse_options(data):
     if not isinstance(raw, list):
         raise ProductOptionError('options 必須是陣列')
     if not raw:
-        return None, []
+        return None, [], None
     if len(raw) > MAX_PRODUCT_OPTIONS:
-        raise ProductOptionError(f'商品選項最多 {MAX_PRODUCT_OPTIONS} 個')
+        raise ProductOptionError(f'商品選項（組合）最多 {MAX_PRODUCT_OPTIONS} 個')
 
-    label = str(data.get('option_label') or '').strip()
-    if not label:
-        raise ProductOptionError('請填寫選項名稱，例如「顏色」')
-    if len(label) > OPTION_LABEL_MAX_LENGTH:
-        raise ProductOptionError(f'選項名稱最多 {OPTION_LABEL_MAX_LENGTH} 個字')
+    label = _parse_label(data, 'option_label', '顏色')
+    two_level = bool(str(data.get('option_label2') or '').strip())
+    label2 = _parse_label(data, 'option_label2', '尺寸') if two_level else None
+    if two_level and label2 == label:
+        raise ProductOptionError('兩層選項的名稱不能一樣')
 
     options, names = [], set()
     for row in raw:
         if not isinstance(row, dict):
             raise ProductOptionError('選項格式錯誤')
-        name = str(row.get('name') or '').strip()
-        if not name:
-            raise ProductOptionError('每個選項都要填名稱')
+        value1 = _parse_value(row.get('value1') or row.get('name'), f'每個選項都要填{label}')
+        value2 = _parse_value(row.get('value2'), f'每個組合都要填{label2}') if two_level else None
+        name = combination_name(value1, value2)
         if len(name) > OPTION_NAME_MAX_LENGTH:
-            raise ProductOptionError(f'選項「{name}」太長，最多 {OPTION_NAME_MAX_LENGTH} 個字')
-        # 選項會跟商品名稱一起出現在物流單上，跟商品名稱一樣不能有綠界物流不接受的符號
-        if ECPAY_GOODS_NAME_FORBIDDEN_PATTERN.search(name):
-            raise ProductOptionError(f'選項「{name}」不可包含 ^ \' ` ! @ # % & * + \\ " < > | _ [ ] 等特殊符號')
+            raise ProductOptionError(f'組合「{name}」太長，兩層選項加起來最多 {OPTION_NAME_MAX_LENGTH - len(COMBINATION_SEPARATOR)} 個字')
         if name in names:
             raise ProductOptionError(f'選項「{name}」重複了')
         names.add(name)
@@ -87,10 +116,12 @@ def parse_options(data):
         options.append({
             'option_id': row.get('option_id') or None,
             'name': name,
+            'value1': value1,
+            'value2': value2,
             'stock': stock,
             'vendor_sku': (str(row.get('vendor_sku') or '').strip() or None),
         })
-    return label, options
+    return label, options, label2
 
 
 def apply_images(product, urls):
@@ -99,10 +130,10 @@ def apply_images(product, urls):
     product.save(update_fields=['image_urls', 'image_url'])
 
 
-def apply_options(product, label, options):
+def apply_options(product, label, options, label2=None):
     """
     依送來的清單同步選項：帶 option_id 的更新、沒帶的新增、清單裡沒有的停用（保留給舊訂單查名稱）。
-    有選項時 product.stock 改成選項庫存加總。
+    有選項時 product.stock 改成選項庫存加總。label2 有值代表兩層選項（每一列是一種組合）。
     """
     if options and product.is_bundle:
         raise ProductOptionError('組合商品不能設定選項')
@@ -116,6 +147,8 @@ def apply_options(product, label, options):
         if option is None:
             option = ProductOption(product=product)
         option.name = row['name']
+        option.value1 = row.get('value1') or row['name']
+        option.value2 = row.get('value2') or None
         option.stock = row['stock']
         option.vendor_sku = row['vendor_sku']
         option.sort_order = index
@@ -126,7 +159,8 @@ def apply_options(product, label, options):
     ProductOption.objects.filter(product=product).exclude(option_id__in=kept_ids).update(is_active=False)
 
     product.option_label = label if options else None
-    update_fields = ['option_label']
+    product.option_label2 = label2 if options and label2 else None
+    update_fields = ['option_label', 'option_label2']
     if options:
         product.stock = sum(row['stock'] for row in options)
         update_fields.append('stock')
@@ -147,7 +181,14 @@ def active_options(product):
 def serialize_options(product, include_sku=False):
     rows = []
     for option in active_options(product):
-        row = {'option_id': option.option_id, 'name': option.name, 'stock': option.stock}
+        row = {
+            'option_id': option.option_id,
+            'name': option.name,
+            # 兩層選項時商品頁用 value1／value2 組出兩排按鈕；舊資料沒有 value1 時退回 name
+            'value1': option.value1 or option.name,
+            'value2': option.value2 or None,
+            'stock': option.stock,
+        }
         if include_sku:
             row['vendor_sku'] = option.vendor_sku
         rows.append(row)

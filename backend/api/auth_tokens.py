@@ -40,6 +40,8 @@ PUBLIC_PATHS = {
     # 商城公開頁面：商品、分類、店家頁
     'consumer/products', 'consumer/vendor/store', 'consumer/product/categories',
     'consumer/product/detail', 'consumer/product/campaign',
+    # 商品簡介附件（型錄 PDF）轉送給商品頁的 pdf.js 繪製，訪客也要看得到
+    'consumer/product/descriptionFile',
     # 綠界的伺服器回呼與導回頁（靠 CheckMacValue 驗證）
     'payments/ecpay/notify', 'payments/ecpay/result', 'payments/ecpay/client-back',
 }

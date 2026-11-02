@@ -8,7 +8,7 @@ import { useToast } from '../vendor/components/ui/Toast'
 import { useConfirm } from '../vendor/components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
 import {
-  ProductImagesField, ProductOptionsField, imagesFromApi, imagesOptionsPayload, optionsFromApi, optionsStockTotal, validateOptions,
+  ProductImagesField, ProductOptionsField, imagesFromApi, imagesOptionsPayload, optionFormFromProduct, optionsFromApi, optionsStockTotal, validateOptions,
 } from '../vendor/components/ProductImagesOptionsEditor'
 import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
 import VendorPicker from './VendorPicker'
@@ -70,6 +70,7 @@ function mapProductFromApi(product) {
     // 多張照片（第一張是封面）與商品選項，見 vendor/components/ProductImagesOptionsEditor.jsx
     imageUrls: imagesFromApi(product),
     optionLabel: product.option_label || '',
+    optionLabel2: product.option_label2 || '',
     options: optionsFromApi(product),
     apiStatus: product.status,
     isPromoting: Boolean(product.is_promoting),
@@ -164,7 +165,8 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
   const emptyForm = {
     name: '', sku: '', vendorSku: '', category: '', adCategory: 'other', isReturnable: true, nonReturnableReason: '', price: '', discountedPrice: '',
     costPrice: '', stock: '', imageUrl: '', thumbnail: '📦',
-    imageUrls: [], hasOptions: false, optionLabel: '', options: []
+    imageUrls: [], hasOptions: false, optionLabel: '', optionLabel2: '', hasSecondLevel: false,
+    optionValues1: [], optionValues2: [], options: []
   }
 
   const [form, setForm] = useState(emptyForm)
@@ -210,9 +212,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
         imageUrl: editingProduct.imageUrl || '',
         thumbnail: editingProduct.thumbnail || '📦',
         imageUrls: editingProduct.imageUrls || [],
-        hasOptions: Boolean(editingProduct.optionLabel && editingProduct.options?.length),
-        optionLabel: editingProduct.optionLabel || '',
-        options: editingProduct.options || []
+        ...optionFormFromProduct(editingProduct)
       })
     } else {
       setForm(emptyForm)
