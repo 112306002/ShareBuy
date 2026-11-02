@@ -21,7 +21,7 @@ from payments.models import PaymentTransaction
 from payments.services import is_payment_effectively_failed, pick_relevant_payment, get_order_payment_status, mark_payment_refund_pending
 from api.auth_tokens import current_user_id
 from api.coupon_usage import COUPON_ALREADY_USED_ERROR, has_used_coupon
-from api.product_options import active_options, price_range, product_image_urls, selling_price, serialize_options
+from api.product_options import active_options, price_range, product_image_urls, quantity_unit_price, selling_price, serialize_options
 
 
 def _has_active_campaign(product_id):
@@ -434,6 +434,8 @@ def get_product_detail(request):
         'description_files': p.description_files or [],
         'price': p.price,
         'discounted_price': p.discounted_price,
+        # 買多優惠：買 N 件起每件 X 元，商品頁、購物車、結帳都依件數換算
+        'quantity_prices': p.quantity_prices or [],
         # 選項有不同售價時的範圍；選好選項後看 options[].price
         **dict(zip(('price_min', 'price_max'), price_range(p))),
         'stock': p.stock,
@@ -639,6 +641,8 @@ def view_cart(request):
             'Unit_price': item.unit_price,
             'Quantity': item.quantity,
             'subtotal': item.subtotal,
+            # 買多優惠看的是實際勾選要結帳的件數，所以交給前端依勾選換算；下單時後端再算一次
+            'quantity_prices': item.product.quantity_prices or [],
             'Vendor_id': item.product.vendor_id,
             'Vendor_name': vendor_name_by_id.get(item.product.vendor_id, item.product.vendor_id),
             # 選的商品選項（例如「藍色」）；選項被廠商拿掉就視為下架，要重新選
@@ -1245,6 +1249,16 @@ def create_order(request):
     # ============================
     line_items = []
 
+    # 買多優惠：同一筆訂單同商品不同選項的件數合計
+    total_quantity_by_product = {}
+
+    for item in items_data:
+        product_id = item.get('Product_id')
+        total_quantity_by_product[product_id] = (
+            total_quantity_by_product.get(product_id, 0)
+            + int(item.get('Quantity') or 1)
+        )
+
     for item in items_data:
         product_id = item.get('Product_id')
         quantity = int(
@@ -1255,8 +1269,10 @@ def create_order(request):
             product_id
         ]
 
-        # 選項有自己的售價就用選項的（見 product_options.selling_price）
-        unit_price = Decimal(selling_price(product, item.get('_option')))
+        # 選項有自己的售價就用選項的，達到買多優惠件數就用級距的單價（見 product_options）
+        unit_price = Decimal(
+            quantity_unit_price(product, total_quantity_by_product[product_id], item.get('_option'))
+        )
 
         base_subtotal = (
             unit_price * quantity

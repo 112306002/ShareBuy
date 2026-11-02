@@ -2,6 +2,7 @@ import { API_BASE_URL } from '../config';
 import React, { useMemo, useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { formatApiError } from '../errorMessage';
+import { productQuantityTotals, quantityUnitPrice } from './quantityPrice';
 
 function ImgIcon() {
   return (
@@ -112,6 +113,7 @@ export default function CartPage({
             name: `${item.product_name || `商品 ${item.Product_id}`}${item.option_name ? `（${item.option_name}）` : ''}`,
             imageUrl: item.image_url || "",
             price: parseFloat(item.Unit_price),
+            quantityPrices: item.quantity_prices || [],
             qty: item.Quantity,
             wish: wishedProductIds.has(String(item.Product_id)),
             removing: false,
@@ -201,9 +203,18 @@ export default function CartPage({
 
   const count = items.filter((it) => !it.removing).length;
 
+  // 買多優惠看勾選要結帳的件數；沒勾選的品項先用它自己的件數顯示
+  const unitPriceById = useMemo(() => {
+    const totals = productQuantityTotals(items.filter((it) => !it.removing && selectedIds.has(it.id)));
+    return Object.fromEntries(items.map((it) => [
+      it.id,
+      quantityUnitPrice(it.price, it.quantityPrices, selectedIds.has(it.id) ? totals[it.productId] : it.qty),
+    ]));
+  }, [items, selectedIds]);
+
   const subtotal = useMemo(
-    () => items.reduce((sum, it) => sum + (it.removing || !selectedIds.has(it.id) ? 0 : it.price * it.qty), 0),
-    [items, selectedIds]
+    () => items.reduce((sum, it) => sum + (it.removing || !selectedIds.has(it.id) ? 0 : unitPriceById[it.id] * it.qty), 0),
+    [items, selectedIds, unitPriceById]
   );
 
   const couponDiscount = couponApplied ? subtotal * couponDiscountRate : 0;
@@ -406,7 +417,7 @@ export default function CartPage({
 
                   {/* 商品列 */}
                   {group.items.map((it) => {
-                    const rowTotal = it.price * it.qty;
+                    const rowTotal = unitPriceById[it.id] * it.qty;
                     return (
                       <div
                         key={it.id}
@@ -462,13 +473,13 @@ export default function CartPage({
                               </div>
                             ) : (
                               // 手機版價格顯示在名稱下方
-                              <span className="md:hidden text-xs font-bold text-muted tracking-wide mt-1">{fmt(it.price)}</span>
+                              <span className="md:hidden text-xs font-bold text-muted tracking-wide mt-1">{fmt(unitPriceById[it.id])}</span>
                             )}
                           </div>
                         </div>
 
                         {/* 電腦版價格 (手機隱藏) */}
-                        <div className="hidden md:block text-center text-sm font-bold text-muted tracking-wide">{fmt(it.price)}</div>
+                        <div className="hidden md:block text-center text-sm font-bold text-muted tracking-wide">{fmt(unitPriceById[it.id])}</div>
 
                         {/* 下排操作區 (手機版)：數量 + 總價 + 刪除 */}
                         <div className="flex items-center justify-between pl-8 md:pl-0 w-full md:w-auto mt-1 md:mt-0">

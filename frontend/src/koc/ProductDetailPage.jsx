@@ -6,6 +6,7 @@ import api from '../api/index';
 import { trackAddToCart } from '../analytics';
 import ProductBriefFiles from '../ProductBriefFiles';
 import CollapsibleContent from '../CollapsibleContent';
+import { quantityUnitPrice } from '../shopping/quantityPrice';
 
 // 商品選項按鈕（一層、兩層共用）：售完的灰掉、劃線、不能點
 function OptionButton({ label, active, soldOut, onClick }) {
@@ -56,10 +57,14 @@ export default function ProductDetailPage({
     ? comboOf(selectedValue1, selectedValue2)
     : options.find(option => option.option_id === selectedOptionId) || null;
   // 實際單價：選好選項就用選項的售價（選項可以有不同售價），還沒選用商品售價
-  const unitPrice = selectedOption?.price ?? productDetail?.rawPrice ?? 0;
+  const basePrice = selectedOption?.price ?? productDetail?.rawPrice ?? 0;
+  // 買多優惠：達到件數就換成級距的單價
+  const quantityPrices = productDetail?.quantityPrices || [];
+  const unitPrice = quantityUnitPrice(basePrice, quantityPrices, Number(quantity) || 1);
   // 價格顯示：選好選項顯示那個價格；各選項價格不同又還沒選時顯示範圍
   const priceDisplay = (() => {
     if (!productDetail) return '';
+    if (unitPrice !== basePrice) return `NTD$ ${unitPrice}`;
     if (selectedOption) return `NTD$ ${selectedOption.price}`;
     const { priceMin, priceMax } = productDetail;
     if (priceMin && priceMax && priceMax > priceMin) return `NTD$ ${priceMin} – ${priceMax}`;
@@ -139,6 +144,7 @@ export default function ProductDetailPage({
           ...prev,
           priceMin: data.price_min,
           priceMax: data.price_max,
+          quantityPrices: Array.isArray(data.quantity_prices) ? data.quantity_prices : [],
           stock: Number(data.stock ?? prev.stock),
           description: data.description ?? prev.description,
           descriptionFiles: Array.isArray(data.description_files) ? data.description_files : [],
@@ -278,7 +284,7 @@ export default function ProductDetailPage({
     }
 
     const productId = Number(productDetail.id);
-    const price = Number(unitPrice);
+    const price = Number(basePrice);
     const qty = Number(quantity) || 1;
 
     if (!Number.isInteger(productId) || productId <= 0) {
@@ -306,6 +312,7 @@ export default function ProductDetailPage({
       name: selectedOption ? `${productDetail.name}（${selectedOption.name}）` : productDetail.name,
       price,
       qty,
+      quantityPrices,
       imageUrl: productDetail.imageUrl || "",
       buyNow: true,
     });
@@ -457,7 +464,17 @@ export default function ProductDetailPage({
               </button>
             </div>
 
-            <div className="font-black text-xl md:text-2xl text-ink mb-4 md:mb-6">{priceDisplay}</div>
+            <div className={`font-black text-xl md:text-2xl text-ink ${quantityPrices.length ? 'mb-2' : 'mb-4 md:mb-6'}`}>{priceDisplay}</div>
+
+            {quantityPrices.length > 0 && (
+              <ul className="flex flex-wrap gap-2 mb-4 md:mb-6 text-xs font-bold text-brand">
+                {quantityPrices.map(tier => (
+                  <li key={tier.min_quantity} className="px-2.5 py-1 rounded-full bg-brand-soft">
+                    買 {tier.min_quantity} 件起每件 NTD$ {tier.unit_price}
+                  </li>
+                ))}
+              </ul>
+            )}
 
             {hasOptions && !twoLevel && (
               <div className="mb-4 md:mb-6">

@@ -1,5 +1,5 @@
 """
-同一個消費者、同一組優惠碼限用一次：輸入優惠碼、下單時都要檢查，
+同一個消費者、同一個活動的優惠碼限用一次（換一位 KOC 的碼也算）：輸入優惠碼、下單時都要檢查，
 建立付款前再檢查一次；直接打 API 也不能重複使用。取消、還沒付款成功的訂單不算用過。
 """
 from datetime import timedelta
@@ -86,12 +86,30 @@ class CouponUsageLimitTest(TestCase):
         Order.objects.filter(order_id=order_id).update(order_status='cancelled')
         self.assertEqual(self._order().status_code, 201)
 
-    def test_other_buyer_and_other_code_still_work(self):
+    def test_other_koc_code_in_same_campaign_counts_as_used(self):
         self._paid_order()
-        self.assertEqual(self._order(code='KOC2').status_code, 201)
+        self.assertEqual(self._verify('KOC2').status_code, 400)
+        res = self._order(code='KOC2')
+        self.assertEqual(res.status_code, 400, res.content)
+        self.assertIn('限用一次', res.json()['err'])
+
+    def test_payment_rejected_when_other_koc_code_already_paid(self):
+        unpaid = self._order(code='KOC2').json()['orderId']
+        self._paid_order()
+        self.assertEqual(self._pay(unpaid).status_code, 400)
+
+    def test_other_buyer_and_other_campaign_still_work(self):
+        self._paid_order()
 
         other = User.objects.create(role='consumer', name='別人', email='o@c.test', password='x', phone='0922')
         self.assertEqual(self._order(client=AuthClient(user=other), buyer=other).status_code, 201)
+
+        vendor = Vendor.objects.get(vendor_id='V00001')
+        now = timezone.now()
+        campaign = Campaigns.objects.create(vendor=vendor, name='別的活動', budget=1000, reward_type='cash',
+                                            start_date=now - timedelta(days=1), end_date=now + timedelta(days=10))
+        self._coupon(campaign, 'k3@c.test', 'OTHER')
+        self.assertEqual(self._order(code='OTHER').status_code, 201)
 
     def _pay(self, order_id):
         with mock.patch('payments.views.create_order_payment'), mock.patch(

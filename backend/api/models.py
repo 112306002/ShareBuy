@@ -787,6 +787,8 @@ class Product(models.Model):
     image_url = models.CharField(max_length=500, blank=True, null=True)
     # 商品頁輪播的所有照片網址（最多 MAX_PRODUCT_IMAGES 張，第一張是封面）
     image_urls = models.JSONField(default=list, blank=True, db_column='image_urls')
+    # 買多優惠（促銷，跟優惠碼無關）：[{"min_quantity": 2, "unit_price": 900}, ...]，見 product_options.py
+    quantity_prices = models.JSONField(default=list, blank=True, db_column='quantity_prices')
     # 商品簡介的附件（廠商提供的商品說明圖、型錄 PDF），跟文字簡介 description 一起顯示在
     # 商城商品頁：[{url, name, kind: image|pdf, size}]，見 api/product_description_files.py
     description_files = models.JSONField(default=list, blank=True, db_column='description_files')

@@ -642,7 +642,10 @@ def _vendor_product_create_impl(request):
     新增商品
     URL: /vendor/product/create
     """
-    from api.product_options import ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options
+    from api.product_options import (
+        ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options, parse_quantity_prices,
+        validate_quantity_prices,
+    )
 
     data = request.data.copy()
 
@@ -669,17 +672,25 @@ def _vendor_product_create_impl(request):
     try:
         image_urls = parse_image_urls(request.data)
         parsed_options = parse_options(request.data)
+        quantity_prices = parse_quantity_prices(request.data)
     except ProductOptionError as error:
         return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
     if image_urls is None and data.get("image_url"):
         image_urls = [data.get("image_url")]
 
-    with transaction.atomic():
-        product = serializer.save()
-        if image_urls is not None:
-            apply_images(product, image_urls)
-        if parsed_options is not None:
-            apply_options(product, *parsed_options)
+    try:
+        with transaction.atomic():
+            product = serializer.save()
+            if image_urls is not None:
+                apply_images(product, image_urls)
+            if parsed_options is not None:
+                apply_options(product, *parsed_options)
+            if quantity_prices is not None:
+                product.quantity_prices = quantity_prices
+                product.save(update_fields=['quantity_prices'])
+            validate_quantity_prices(product)
+    except ProductOptionError as error:
+        return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
     return Response({
         "success": True,
@@ -730,7 +741,10 @@ def _vendor_product_update_impl(request):
             "err": "組合商品請到「組合商品」頁面修改"
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    from api.product_options import ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options
+    from api.product_options import (
+        ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options, parse_quantity_prices,
+        validate_quantity_prices,
+    )
 
     serializer = VendorProductUpdateSerializer(
         product,
@@ -747,6 +761,7 @@ def _vendor_product_update_impl(request):
     try:
         image_urls = parse_image_urls(request.data)
         parsed_options = parse_options(request.data)
+        quantity_prices = parse_quantity_prices(request.data)
     except ProductOptionError as error:
         return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -760,6 +775,10 @@ def _vendor_product_update_impl(request):
                 apply_images(product, image_urls)
             if parsed_options is not None:
                 apply_options(product, *parsed_options)
+            if quantity_prices is not None:
+                product.quantity_prices = quantity_prices
+                product.save(update_fields=['quantity_prices'])
+            validate_quantity_prices(product)
             if not had_varied_prices and has_varied_option_prices(product):
                 fixed_campaign = find_running_fixed_discount_campaign(product.product_id)
                 if fixed_campaign is not None:
@@ -1013,6 +1032,7 @@ def _vendor_product_getlist_impl(request):
             "option_label": product.option_label,
             "option_label2": product.option_label2,
             "options": serialize_options(product, include_sku=True),
+            "quantity_prices": product.quantity_prices or [],
         })
 
     return Response({

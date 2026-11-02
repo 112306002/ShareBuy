@@ -9,6 +9,7 @@ import {
 import { formatApiError, getErrorMessage } from '../errorMessage';
 import { gaItem, trackEvent, trackSelectPromotionOnce } from '../analytics';
 import { useToast } from "../vendor/components/ui/Toast";
+import { productQuantityTotals, quantityUnitPrice } from "./quantityPrice";
 
 function CheckIcon({ className = "" }) {
   return (
@@ -368,7 +369,7 @@ export default function CheckoutPage({
   // 購物車資料整理
   // ============================
   const normalizedCartItems = useMemo(() => {
-    return (cartItems || []).map((item) => ({
+    const items = (cartItems || []).map((item) => ({
       ...item,
 
       productId:
@@ -396,6 +397,13 @@ export default function CheckoutPage({
         item.Quantity ??
         1
       ),
+    }));
+
+    // 買多優惠：依這次結帳的件數換算單價
+    const totals = productQuantityTotals(items);
+    return items.map((item) => ({
+      ...item,
+      price: quantityUnitPrice(item.price, item.quantityPrices, totals[item.productId]),
     }));
   }, [cartItems]);
 
