@@ -164,7 +164,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
   const emptyForm = {
     name: '', sku: '', vendorSku: '', category: '', adCategory: 'other', isReturnable: true, nonReturnableReason: '', price: '', discountedPrice: '',
     stock: '', imageUrl: '', thumbnail: '📦',
-    imageUrls: [], hasOptions: false, optionLabel: '', optionLabel2: '', hasSecondLevel: false,
+    imageUrls: [], hasOptions: false, optionLabel: '', optionLabel2: '', hasSecondLevel: false, hasOptionPrices: false,
     optionValues1: [], optionValues2: [], options: []
   }
   

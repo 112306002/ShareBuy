@@ -21,6 +21,10 @@ export function formatNTD(amount) {
   return `NT$${Number.isFinite(value) ? Math.round(value).toLocaleString("zh-TW") : "0"}`;
 }
 
+// 選項有不同售價時顯示「NT$590 起」（price_min／price_max 由後端算好），否則照原本顯示售價
+export const priceText = (p) =>
+  p.price_max > p.price_min ? `${formatNTD(p.price_min)} 起` : formatNTD(p.discounted_price || p.price);
+
 // === Icons ===
 function SearchIcon() {
   return (
@@ -435,7 +439,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
     setActiveCategory("all");
   };
 
-  const getPriceNum = (p) => parseFloat(p.discounted_price || p.price) || 0;
+  const getPriceNum = (p) => parseFloat(p.price_min ?? (p.discounted_price || p.price)) || 0;
 
   const displayProducts = useMemo(() => {
     let result = [...products];
@@ -553,7 +557,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                       <p className="font-mono text-[10px] md:text-[11px] tracking-[0.18em] uppercase text-muted">{products[0].Vendor_name}</p>
                     )}
                     <div className="mt-3 flex items-baseline gap-2.5">
-                      <span className="font-display text-2xl md:text-[28px] font-bold text-brand-dark">{formatNTD(products[0].discounted_price || products[0].price)}</span>
+                      <span className="font-display text-2xl md:text-[28px] font-bold text-brand-dark">{priceText(products[0])}</span>
                       {products[0].discounted_price && Number(products[0].discounted_price) < Number(products[0].price) && (
                         <span className="text-sm text-muted line-through">{formatNTD(products[0].price)}</span>
                       )}
@@ -652,7 +656,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                     <ProductCard
                       key={p.product_id}
                       name={p.Product_name}
-                      price={formatNTD(p.discounted_price || p.price)}
+                      price={priceText(p)}
                       stock={p.stock}
                       isBundle={Boolean(p.is_bundle)}
                       bundleItems={p.bundle_items || []}
@@ -675,7 +679,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                     <ProductCard
                       key={p.product_id}
                       name={p.Product_name}
-                      price={formatNTD(p.discounted_price || p.price)}
+                      price={priceText(p)}
                       stock={p.stock}
                       isBundle={Boolean(p.is_bundle)}
                       bundleItems={p.bundle_items || []}
@@ -714,7 +718,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                   <ProductCard
                     key={p.product_id}
                     name={p.Product_name}
-                    price={formatNTD(p.discounted_price || p.price)}
+                    price={priceText(p)}
                     stock={p.stock}
                     isBundle={Boolean(p.is_bundle)}
                     bundleItems={p.bundle_items || []}

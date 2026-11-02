@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Search, Package, CalendarDays, Sparkles, MessageCircle } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 import { formatApiError } from '../errorMessage';
-import { ProductCard, formatNTD } from './ShopPage';
+import { ProductCard, formatNTD, priceText } from './ShopPage';
 import { addProductToCart } from './cartApi';
 import { trackAddToCart } from '../analytics';
 
@@ -13,7 +13,7 @@ const SORT_OPTIONS = [
   { value: 'price_desc', label: '價格：高到低' },
 ];
 
-const priceOf = (p) => Number(p.discounted_price || p.price) || 0;
+const priceOf = (p) => Number(p.price_min ?? (p.discounted_price || p.price)) || 0;
 
 // 載入中的商品卡片佔位
 function ProductSkeleton() {
@@ -233,7 +233,7 @@ export default function VendorStorePage({ userRole, onAddToCart }) {
                   <ProductCard
                     key={p.Product_id}
                     name={p.Product_name}
-                    price={formatNTD(p.discounted_price || p.price)}
+                    price={priceText(p)}
                     stock={p.stock}
                     imageUrl={p.image_url}
                     onAdd={() => (p.option_label ? openProduct(p) : handleAdd(p.Product_id, p))}
