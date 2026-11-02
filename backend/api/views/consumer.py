@@ -20,6 +20,7 @@ from .constants import restore_order_stock, find_stock_shortage, deduct_stock_fo
 from payments.models import PaymentTransaction
 from payments.services import is_payment_effectively_failed, pick_relevant_payment, get_order_payment_status, mark_payment_refund_pending
 from api.auth_tokens import current_user_id
+from api.coupon_usage import COUPON_ALREADY_USED_ERROR, has_used_coupon
 from api.product_options import active_options, price_range, product_image_urls, selling_price, serialize_options
 
 
@@ -38,6 +39,24 @@ def _is_campaign_promo_expired(campaign):
     """活動是否已經超過優惠碼效期（活動結束日 + promo_days 寬限期）"""
     deadline = campaign.end_date + timedelta(days=campaign.promo_days or 0)
     return timezone.now() > deadline
+
+
+def _apply_fixed_discount(lines, discount_value):
+    """
+    固定金額折扣每筆訂單只折一次：同一個商品有多行（不同選項）時按小計比例攤到各行，
+    尾差留給最後一行。退貨、分潤都看品項的 subtotal，所以要攤到每一行。
+    """
+    total = sum((line['base_subtotal'] for line in lines), Decimal('0'))
+    remaining = min(discount_value, total)
+    for index, line in enumerate(lines):
+        if index == len(lines) - 1:
+            share = remaining
+        else:
+            share = (line['base_subtotal'] * min(discount_value, total) / total).quantize(
+                Decimal('0.01'), rounding=ROUND_HALF_UP
+            )
+        line['final_subtotal'] = line['base_subtotal'] - share
+        remaining -= share
 
 
 def _get_coupon_owner_user_id(coupon):
@@ -889,18 +908,11 @@ def _verify_coupon(request):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    # 同一個消費者、同一組優惠碼，只能使用一次（跨訂單累計）；
-    # 用 Order.promotion_code 直接查歷史訂單，不用另外開一張使用紀錄表。
-    if user_id:
-        already_used = Order.objects.filter(
-            user_id=user_id,
-            promotion_code=promotion_code
-        ).exclude(order_status='cancelled').exists()
-        if already_used:
-            return Response(
-                {'success': False, 'err': '您已經使用過此優惠碼，每組優惠碼限用一次'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+    if user_id and has_used_coupon(user_id, promotion_code):
+        return Response(
+            {'success': False, 'err': COUPON_ALREADY_USED_ERROR},
+            status=status.HTTP_400_BAD_REQUEST
+        )
 
     try:
         campaign = coupon.kocmission.application.campaign
@@ -1305,6 +1317,16 @@ def create_order(request):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        # 第二層：即使繞過 verify_coupon 也不能重複使用
+        if has_used_coupon(user_id, promotion_code):
+            return Response(
+                {
+                    'success': False,
+                    'err': COUPON_ALREADY_USED_ERROR
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
         try:
             campaign = (
                 coupon
@@ -1345,6 +1367,8 @@ def create_order(request):
             )
         }
 
+        fixed_discount_lines = {}
+
         for line in line_items:
             campaign_product = (
                 campaign_products_by_product_id.get(
@@ -1376,10 +1400,11 @@ def create_order(request):
                 )
 
             else:
-                discounted = (
-                    line['base_subtotal']
-                    - discount_value
-                )
+                fixed_discount_lines.setdefault(
+                    campaign_product.product_id,
+                    (discount_value, [])
+                )[1].append(line)
+                continue
 
             line['final_subtotal'] = max(
                 discounted,
@@ -1388,6 +1413,9 @@ def create_order(request):
                 Decimal('0.01'),
                 rounding=ROUND_HALF_UP
             )
+
+        for discount_value, lines in fixed_discount_lines.values():
+            _apply_fixed_discount(lines, discount_value)
 
     items_total = sum(
         (

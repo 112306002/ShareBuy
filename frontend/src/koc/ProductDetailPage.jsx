@@ -589,7 +589,7 @@ export default function ProductDetailPage({
                       <p className="text-brand font-medium">
                         {campaignData.discount_type === 'percentage'
                           ? `${campaignData.discount_value}% off`
-                          : `折 $${campaignData.discount_value}`}
+                          : `每筆訂單折 $${campaignData.discount_value}`}
                       </p>
                     </div>
                   ) : userRole === 'koc' && (

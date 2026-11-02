@@ -9,7 +9,8 @@
 - 兩層選項：Product.option_label2 是第二層名稱（例如「尺寸」），每筆 ProductOption 是一種組合，
   value1／value2 是兩層各自的值，name 是「粉色 / M」。下游（購物車、訂單、物流、ERP）只看 option_id 與 name。
 - 選項售價（選填）：ProductOption.price 有值就是這個選項的售價，沒填用商品售價（selling_price）。
-  優惠碼照原本的規則套在實際售價上。
+  優惠碼照原本的規則套在實際售價上。選項售價不一樣的商品，活動折扣只能用百分比
+  （has_varied_option_prices）：固定金額折完可能讓三入比三個一入還貴。
 - 選項成本價（選填）：ProductOption.cost_price 只有平台上架人員能設定（parse_option_costs／apply_option_costs，
   平台端的商品新增／修改才會呼叫），沒填用商品的成本價（option_or_product_cost）。
 
@@ -274,6 +275,12 @@ def price_range(product):
     """商品的售價範圍 (最低, 最高)：選項有不同售價時列表顯示「NT$590 起」，沒選項時兩個值一樣。"""
     prices = [selling_price(product, option) for option in active_options(product)] or [selling_price(product)]
     return min(prices), max(prices)
+
+
+def has_varied_option_prices(product):
+    """選項的實際售價是否不只一種。直接查資料庫，才看得到同一個 request 剛寫入的選項。"""
+    options = ProductOption.objects.filter(product=product, is_active=True)
+    return len({selling_price(product, option) for option in options}) > 1
 
 
 def product_image_urls(product):

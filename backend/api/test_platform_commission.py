@@ -11,7 +11,7 @@ from django.test import TestCase, RequestFactory
 
 from api.koc_commission import get_commission_plan, platform_commission_setting, progressive_amount
 from api.models import Campaigns, Product, Vendor
-from api.views.vendor import vendor_campaign_create, vendor_campaign_getlist
+from api.views.vendor import vendor_campaign_create, vendor_campaign_getlist, vendor_campaign_update
 
 
 class PlatformCommissionTest(TestCase):
@@ -27,6 +27,28 @@ class PlatformCommissionTest(TestCase):
 
     def test_platform_setting_is_progressive_3_5_7(self):
         self.assertEqual(platform_commission_setting(), ('progressive', [[10, '3'], [50, '5'], [None, '7']]))
+
+    def test_draft_without_commission_fields_uses_platform_setting(self):
+        # 廠商端表單不送分潤欄位，新建、更新草稿都要存得起來
+        res = vendor_campaign_create(self.factory.post('/', {
+            'vendor_id': self.vendor.vendor_id, 'name': '草稿', 'status': 'draft',
+            'discount_type': 'percentage', 'discount_value': None, 'product_id': self.product.product_id,
+        }, content_type='application/json'))
+        self.assertIn(res.status_code, (200, 201), res.data)
+
+        campaign = Campaigns.objects.get(vendor=self.vendor)
+        self.assertEqual(campaign.status, 'draft')
+        self.assertEqual(campaign.commission_mode, 'progressive')
+        self.assertEqual(campaign.commission_tiers, [[10, '3'], [50, '5'], [None, '7']])
+
+        res = vendor_campaign_update(self.factory.post('/', {
+            'campaign_id': str(campaign.campaign_id), 'vendor_id': self.vendor.vendor_id, 'name': '草稿改名',
+            'status': 'draft', 'discount_type': 'percentage', 'discount_value': 10,
+            'product_id': self.product.product_id,
+        }, content_type='application/json'))
+        self.assertEqual(res.status_code, 200, res.data)
+        campaign.refresh_from_db()
+        self.assertEqual((campaign.name, campaign.status), ('草稿改名', 'draft'))
 
     def test_vendor_cannot_customise_commission(self):
         start = date.today() + timedelta(days=1)

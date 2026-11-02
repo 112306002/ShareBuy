@@ -424,9 +424,16 @@ export default function CheckoutPage({
       );
     }
 
-    return Math.max(
-      0,
-      baseSubtotal - rule.discount_value
+    // 固定金額每筆訂單只折一次：同商品多個選項時按小計比例攤到各行（跟後端 _apply_fixed_discount 一樣）
+    const productSubtotal =
+      normalizedCartItems
+        .filter((other) => other.productId === item.productId)
+        .reduce((sum, other) => sum + other.price * other.qty, 0);
+
+    return (
+      baseSubtotal -
+      (baseSubtotal / productSubtotal) *
+        Math.min(rule.discount_value, productSubtotal)
     );
   };
 

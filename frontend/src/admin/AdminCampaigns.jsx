@@ -366,6 +366,24 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         )
       : null
 
+  // 選項售價不同時活動折扣只能用百分比（固定金額折完可能讓三入比三個一入還貴）；
+  // 已發佈的舊活動維持原本的固定折扣，不自動改掉
+  const hasVariedOptionPrices =
+    new Set((selectedExistingProduct?.options || []).map(option => option.price)).size > 1
+
+  const keepsPublishedFixedDiscount =
+    isEditingPublished &&
+    initialData?.discountType === 'fixed' &&
+    String(initialData?.prodId) === String(form.prodId)
+
+  const fixedDiscountBlocked = hasVariedOptionPrices && !keepsPublishedFixedDiscount
+
+  useEffect(() => {
+    if (fixedDiscountBlocked && !locked && form.discountType === 'fixed') {
+      setForm(f => ({ ...f, discountType: 'percentage', discountValue: '' }))
+    }
+  }, [fixedDiscountBlocked, locked, form.discountType])
+
   const selectedBoundCampaigns = getOtherBoundCampaigns(selectedExistingProduct)
 
   const conflictingCampaigns =
@@ -1216,8 +1234,13 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                   className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all appearance-none disabled:opacity-60"
                 >
                   <option value="percentage">百分比折扣</option>
-                  <option value="fixed">直接折價</option>
+                  <option value="fixed" disabled={fixedDiscountBlocked}>直接折價（每筆訂單折一次）</option>
                 </select>
+                {fixedDiscountBlocked && (
+                  <p className="text-[11px] font-bold text-muted">
+                    此商品的選項售價不同，只能用百分比折扣
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-col gap-1.5">
