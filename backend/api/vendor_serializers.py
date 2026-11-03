@@ -1,6 +1,7 @@
 import re
 from rest_framework import serializers
 
+from api.bank_accounts import validate_bank_account_input
 from api.product_description_files import DescriptionFilesField
 from .models import Vendor, Product, Campaigns, CampaignProduct, Application, KOCMissionNew, Submissions
 from .views.constants import PRODUCT_CATEGORY_CODES
@@ -66,6 +67,9 @@ class VendorProfileUpdateSerializer(serializers.ModelSerializer):
             "bank_account",
             "bank_account_name",
         ]
+
+    def validate_bank_account(self, value):
+        return validate_bank_account_input(value)
 
     def validate_return_receiver_name(self, value):
         from .views.shipping import is_valid_ecpay_cvs_receiver_name

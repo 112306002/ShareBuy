@@ -59,6 +59,7 @@ from api.models import (
 from api.serializers import KOCApproveSerializer, KOCRejectSerializer
 from api.views.constants import CAMPAIGN_PENDING_DISCOUNT, ROLE_CODE_MAP, STAGE_CODE_MAP, SUBMISSION_REMINDER_DAYS, EARNINGS_STATUS_CODE_MAP, EARNINGS_STATUS_CHOICES_MAP, REMUNERATION_SERVICE_CONTENT, RETURN_REQUEST_WINDOW_DAYS, is_return_window_open, has_unresolved_return_request, sync_expired_promoting_missions, KOC_COMMISSION_RATE_PERCENT, MIN_PAYOUT_AMOUNT
 from api.emails import send_koc_approval_email, send_vendor_approval_email, send_tax_form_rejected_email
+from api.bank_accounts import mask_bank_account
 from api.views.admin_auth import record_admin_login
 from api.notifications import create_notification
 from api.payout_signature import (
@@ -1311,28 +1312,92 @@ def _next_supplemental_sequence(model_cls, vendor, period_start, period_end, typ
 # 還是要回來個別簽核「確認已匯款」（KOC 走 admin_confirm_koc_payout）。
 #
 # GET /platform/payouts/export?type=vendor|koc&status=pending
-# （status 預設 pending，也可以帶其他狀態匯出歷史紀錄；type 為必填）
+# （status 預設 KOC 是 pending、廠商是 ready，也可以帶其他狀態匯出歷史紀錄；type 為必填）
+# 廠商匯出的是貨款月結單（VendorPayoutBatch），匯款後走 admin_confirm_vendor_payout_batch。
 # ==============================================================================
+
+def _csv_safe(value):
+    # 名稱是使用者自己填的，開頭是這些符號時 Excel 會當成公式執行
+    text = str(value or '')
+    return f"'{text}" if text.startswith(('=', '+', '-', '@', '\t', '\r')) else text
+
+
+def _batch_account_check(batch):
+    # 月結單只留產生當下的帳戶快照（末五碼，舊單是末四碼），完整帳號一律是廠商現在的帳號。
+    # 廠商之後改過帳號要讓財務知道，不然簽核的帳戶和實際匯款的會對不上
+    vendor = batch.vendor
+    if not vendor.bank_account:
+        return '未設定帳戶'
+    last_digits = batch.destination_account_last5 or ''
+    unchanged = (
+        vendor.bank_code == batch.destination_bank_code
+        and bool(last_digits)
+        and vendor.bank_account[-len(last_digits):] == last_digits
+        and vendor.bank_account_name == batch.destination_account_name
+    )
+    return '一致' if unchanged else '月結單產生後已變更，請先確認'
+
+
+def _export_vendor_payout_transfers(admin_obj, export_status):
+    batches = (
+        VendorPayoutBatch.objects.select_related('vendor')
+        .filter(status=export_status)
+        .order_by('scheduled_payout_date', 'batch_id')
+    )
+    fieldnames = ['月結單號', '廠商編號', '廠商名稱', '銀行代碼', '銀行帳號', '戶名', '金額', '預計撥款日', '帳戶檢核']
+    rows = [{
+        '月結單號': batch.batch_id,
+        '廠商編號': batch.vendor_id,
+        '廠商名稱': _csv_safe(batch.vendor.company_name),
+        '銀行代碼': batch.vendor.bank_code or '',
+        '銀行帳號': batch.vendor.bank_account or '',
+        '戶名': _csv_safe(batch.vendor.bank_account_name),
+        '金額': batch.amount_due,
+        '預計撥款日': batch.scheduled_payout_date,
+        '帳戶檢核': _batch_account_check(batch),
+    } for batch in batches]
+    # 這裡拿得到完整銀行帳號，要留紀錄
+    AdminAuditLogs.objects.create(
+        admin_id=admin_obj,
+        action_type='export_vendor_payout_transfers',
+        action_reason=f'status={export_status}，共 {len(rows)} 筆',
+    )
+    output = io.StringIO()
+    writer = csv.DictWriter(output, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerows(rows)
+    response = HttpResponse('\ufeff' + output.getvalue(), content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="payout_transfers_vendor_{timezone.localdate()}.csv"'
+    return response
+
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_export_payout_transfers(request):
-    """此舊匯出端點目前只處理 KOC；Vendor 貨款改由月結批次處理。"""
-    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
+    """匯出 KOC 撥款或廠商貨款月結的匯款資料，這是唯一拿得到完整銀行帳號的地方。"""
+    admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
     if err:
         return err
     export_type = request.query_params.get('type')
+    if export_type == 'vendor':
+        return _export_vendor_payout_transfers(admin_obj, request.query_params.get('status', 'ready'))
     export_status = request.query_params.get('status', 'pending')
     if export_type != 'koc':
-        return Response({'success': False, 'err': "Vendor 貨款已改為月結批次，不再使用舊 VendorPayouts 匯出；type 請使用 'koc'"}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'success': False, 'err': "type 請使用 'koc' 或 'vendor'"}, status=status.HTTP_400_BAD_REQUEST)
     fieldnames = ['撥款單號','KOC用戶ID','KOC名稱','銀行代碼','銀行帳號','戶名','金額','申請日期']
     rows=[]
     payouts=(Payouts.objects.select_related('koc__koc_profile').filter(status=export_status).order_by('payout_date'))
     for p in payouts:
         user=p.koc; kp=getattr(user,'koc_profile',None)
-        rows.append({'撥款單號':p.payout_id,'KOC用戶ID':user.user_id,'KOC名稱':user.display_name or user.name,
+        rows.append({'撥款單號':p.payout_id,'KOC用戶ID':user.user_id,'KOC名稱':_csv_safe(user.display_name or user.name),
                      '銀行代碼':(kp.bank_number if kp else '') or '','銀行帳號':(kp.bank_account if kp else '') or '',
-                     '戶名':user.name or '','金額':p.amount,'申請日期':p.payout_date})
+                     '戶名':_csv_safe(user.name),'金額':p.amount,'申請日期':p.payout_date})
+    # 這裡拿得到完整銀行帳號，要留紀錄
+    AdminAuditLogs.objects.create(
+        admin_id=admin_obj,
+        action_type='export_koc_payout_transfers',
+        action_reason=f'status={export_status}，共 {len(rows)} 筆',
+    )
     output=io.StringIO(); writer=csv.DictWriter(output,fieldnames=fieldnames); writer.writeheader(); writer.writerows(rows)
     response=HttpResponse('\ufeff'+output.getvalue(),content_type='text/csv; charset=utf-8')
     response['Content-Disposition']=f'attachment; filename="payout_transfers_koc_{timezone.localdate()}.csv"'
@@ -1711,8 +1776,8 @@ def admin_list_monthly_payout_ready_vendors(request):
                 'Adjustment_amount': Decimal('0.00'),
                 'Amount_due': Decimal('0.00'),
                 'Bank_code': receivable.vendor.bank_code or '',
-                'Bank_account_last4': (
-                    receivable.vendor.bank_account[-4:]
+                'Bank_account_last5': (
+                    receivable.vendor.bank_account[-5:]
                     if receivable.vendor.bank_account
                     else ''
                 ),
@@ -1970,8 +2035,8 @@ def admin_generate_vendor_payout_batch(request):
                 destination_bank_code=(
                     vendor.bank_code or ''
                 ),
-                destination_account_last4=(
-                    vendor.bank_account[-4:]
+                destination_account_last5=(
+                    vendor.bank_account[-5:]
                     if vendor.bank_account
                     else ''
                 ),
@@ -2196,8 +2261,8 @@ def admin_list_vendor_payout_batches(request):
                 or ''
             ),
 
-            'Bank_account_last4': (
-                batch.destination_account_last4
+            'Bank_account_last5': (
+                batch.destination_account_last5
                 or ''
             ),
 
@@ -2401,7 +2466,7 @@ def admin_confirm_vendor_payout_batch(request):
                     'amount_due': str(batch.amount_due),
                     'payout_method': batch.payout_method,
                     'destination_bank_code': batch.destination_bank_code or '',
-                    'destination_account_last4': batch.destination_account_last4 or '',
+                    'destination_account_last5': batch.destination_account_last5 or '',
                     'destination_account_name': batch.destination_account_name or '',
                     'transaction_reference': batch.transaction_reference or '',
                     'previous_status': previous_status,
@@ -3267,7 +3332,7 @@ def admin_list_koc_payouts(request):
             'Koc_user_id': user.user_id,
             'Koc_name': user.display_name or user.name,
             'Bank_display': (
-                f"{koc_profile.bank_number} {koc_profile.bank_account}"
+                f"{koc_profile.bank_number} {mask_bank_account(koc_profile.bank_account)}"
                 if koc_profile and koc_profile.bank_account else '未設定'
             ),
             'Amount': p.amount,
@@ -3362,7 +3427,7 @@ def admin_confirm_koc_payout(request):
                 'koc_name': koc_user.display_name or koc_user.name,
                 'account_name': koc_user.name or '',
                 'bank_number': (koc.bank_number if koc else '') or '',
-                'bank_account': (koc.bank_account if koc else '') or '',
+                'bank_account_last5': (koc.bank_account[-5:] if koc else '') or '',
                 'amount': payout.amount,
                 'payout_date': str(payout.payout_date),
                 'previous_status': 'pending',
@@ -5599,6 +5664,8 @@ AUDIT_ACTION_LABELS = {
     'approve_vendor': '核准廠商入駐',
     'reject_vendor': '退回廠商申請',
     'review_vendor': '更新廠商確認狀態',
+    'export_koc_payout_transfers': '匯出 KOC 撥款帳號 CSV',
+    'export_vendor_payout_transfers': '匯出廠商貨款帳號 CSV',
     'generate_vendor_monthly_payout_batch': '產生廠商月撥款批次',
     'confirm_vendor_monthly_payout': '確認廠商月撥款',
     'vendor_monthly_payout_failed': '廠商月撥款失敗',

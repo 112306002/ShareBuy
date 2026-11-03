@@ -3,6 +3,7 @@ import logging
 import random, string, re, uuid
 import secrets
 from django.contrib.auth.hashers import make_password, check_password
+from api.bank_accounts import bank_info_changed, deny_bank_change, mask_bank_account
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -587,7 +588,7 @@ def vendor_profile_get(request):
             "return_receiver_name": vendor.return_receiver_name,
             "return_receiver_phone": vendor.return_receiver_phone,
             "bank_code": vendor.bank_code,
-            "bank_account": vendor.bank_account,
+            "bank_account_masked": mask_bank_account(vendor.bank_account),
             "bank_account_name": vendor.bank_account_name,
             "created_at": vendor.created_at,
         }
@@ -627,6 +628,18 @@ def vendor_profile_update(request):
             "success": False,
             "err": serializer_error_message(serializer.errors)
         }, status=status.HTTP_400_BAD_REQUEST)
+
+    if bank_info_changed(
+        {
+            "bank_code": vendor.bank_code,
+            "bank_account": vendor.bank_account,
+            "bank_account_name": vendor.bank_account_name,
+        },
+        request.data,
+    ):
+        denied = deny_bank_change(f"vendor:{vendor.vendor_id}", vendor.password, request.data.get("current_password"))
+        if denied:
+            return denied
 
     serializer.save()
 
@@ -5103,7 +5116,7 @@ def get_vendor_receivable_overview(request):
             vendor.bank_account
         ),
         "bank_display": (
-            f"{vendor.bank_code} ****{vendor.bank_account[-4:]}"
+            f"{vendor.bank_code} {mask_bank_account(vendor.bank_account)}"
             if vendor.bank_account
             else "未設定"
         ),
@@ -5262,8 +5275,8 @@ def get_vendor_receivables(request):
                 batch.destination_bank_code
                 or ''
             ),
-            "bank_account_last4": (
-                batch.destination_account_last4
+            "bank_account_last5": (
+                batch.destination_account_last5
                 or ''
             ),
             "bank_account_name": (

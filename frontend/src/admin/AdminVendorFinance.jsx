@@ -5,6 +5,7 @@ import {
   ArrowDownToLine,
   CheckCircle2,
   Clock3,
+  Download,
   Loader2,
   RefreshCw,
   ReceiptText,
@@ -25,6 +26,7 @@ import {
   getPendingVendorAdjustments,
   getFinanceVendorList,
 
+  exportVendorPayoutTransfers,
   getPayoutSignatures,
   getPayoutSignatureDetail,
 } from '../api/platform'
@@ -554,7 +556,7 @@ export default function AdminVendorFinance() {
             label: '收款帳戶',
             value: [
               batch.Bank_code,
-              batch.Bank_account_last4 && `末四碼 ${batch.Bank_account_last4}`,
+              batch.Bank_account_last5 && `帳號末碼 ${batch.Bank_account_last5}`,
               batch.Bank_account_name,
             ].filter(Boolean).join('／'),
           },
@@ -686,6 +688,47 @@ export default function AdminVendorFinance() {
       setSignatureDetail(res.data?.signature || null)
     } catch (err) {
       showToast(getErrorMessage(err, '讀取簽核紀錄失敗'), 'error')
+    }
+  }
+
+
+  const downloadCsv = (res, prefix) => {
+      const blob =
+        new Blob([res.data], {
+          type: 'text/csv;charset=utf-8;',
+        })
+
+      const url =
+        window.URL.createObjectURL(blob)
+
+      const link =
+        document.createElement('a')
+
+      link.href = url
+
+      link.download =
+        `${prefix}_${new Date()
+          .toISOString()
+          .slice(0, 10)}.csv`
+
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+
+      window.URL.revokeObjectURL(url)
+  }
+
+  const handleExportVendor = async () => {
+    try {
+      const res =
+        await exportVendorPayoutTransfers({
+          Admin_id: adminId,
+          status: 'ready',
+        })
+
+      downloadCsv(res, 'vendor_payouts')
+    } catch (err) {
+      showToast(err.response?.data?.err || '匯出廠商貨款 CSV 失敗', 'error')
     }
   }
 
@@ -1066,7 +1109,7 @@ export default function AdminVendorFinance() {
                                   }{' '}
                                   ****
                                   {
-                                    vendor.Bank_account_last4
+                                    vendor.Bank_account_last5
                                   }
                                 </p>
 
@@ -1114,14 +1157,30 @@ export default function AdminVendorFinance() {
 
           {/* 已產生貨款月結 */}
           <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
-            <div className="border-b border-edge bg-mist px-5 py-4">
-              <h2 className="text-sm font-black text-ink">
-                貨款月結紀錄
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-edge bg-mist px-5 py-4">
+              <div>
+                <h2 className="text-sm font-black text-ink">
+                  貨款月結紀錄
+                </h2>
 
-              <p className="mt-1 text-[10px] text-muted">
-                每個廠商每個月份一張貨款月結單。
-              </p>
+                <p className="mt-1 text-[10px] text-muted">
+                  每個廠商每個月份一張貨款月結單。匯出待撥款月結單的完整帳號，匯出會留下操作紀錄。
+                </p>
+              </div>
+
+              <ActionButton
+                onClick={handleExportVendor}
+                disabled={
+                  !payoutBatches.some(
+                    (batch) => batch.Status === 'ready'
+                  )
+                }
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Download size={13} />
+                  匯出 CSV
+                </span>
+              </ActionButton>
             </div>
 
             {filteredPayoutBatches.length ===
@@ -1245,7 +1304,7 @@ export default function AdminVendorFinance() {
                               }{' '}
                               ****
                               {
-                                batch.Bank_account_last4
+                                batch.Bank_account_last5
                               }
                             </p>
 

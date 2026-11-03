@@ -1617,11 +1617,12 @@ class VendorPayoutBatch(models.Model):
         db_column='destination_bank_code'
     )
 
-    destination_account_last4 = models.CharField(
-        max_length=4,
+    # 2026-11 之前產生的月結單只有末四碼
+    destination_account_last5 = models.CharField(
+        max_length=5,
         null=True,
         blank=True,
-        db_column='destination_account_last4'
+        db_column='destination_account_last5'
     )
 
     destination_account_name = models.CharField(
