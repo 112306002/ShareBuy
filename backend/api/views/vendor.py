@@ -21,6 +21,7 @@ from api.product_description_files import DescriptionFileError, DescriptionFiles
 logger = logging.getLogger(__name__)
 
 from api.views.constants import (
+    CAMPAIGN_PENDING_DISCOUNT,
     sync_expired_promoting_missions,
     restore_order_stock,
     resync_bundle_stock,
@@ -1759,7 +1760,18 @@ def _is_valid_uuid(value):
         return False
 
 
-def _save_campaign_draft(request, campaign=None):
+def _keep_discount_payload(request_data, campaign_product=None):
+    """
+    優惠碼折扣由平台出，只有平台能設定（平台端的 admin_campaign_create / update 帶 platform=True）。
+    廠商的請求一律不吃折扣欄位，換成活動目前的折扣；新活動先存 0，等平台設定。
+    """
+    payload = request_data.copy()
+    payload["discount_type"] = campaign_product.discount_type if campaign_product else "percentage"
+    payload["discount_value"] = campaign_product.discount_value if campaign_product else 0
+    return payload
+
+
+def _save_campaign_draft(request, campaign=None, platform=False):
     serializer = VendorCampaignDraftSerializer(data=request.data)
 
     if not serializer.is_valid():
@@ -1805,6 +1817,11 @@ def _save_campaign_draft(request, campaign=None):
 
     discount_type = data.get("discount_type") or "percentage"
     discount_value = data.get("discount_value") or Decimal("0")
+
+    if not platform:
+        kept = CampaignProduct.objects.filter(campaign=campaign).first() if campaign else None
+        discount_type = kept.discount_type if kept else "percentage"
+        discount_value = kept.discount_value if kept else Decimal("0")
 
     try:
         with transaction.atomic():
@@ -1879,7 +1896,7 @@ def _save_campaign_draft(request, campaign=None):
     }, status=status.HTTP_200_OK)
 
 
-def _vendor_campaign_create_impl(request):
+def _vendor_campaign_create_impl(request, platform=False):
     """
     建立任務。
 
@@ -1890,10 +1907,10 @@ def _vendor_campaign_create_impl(request):
     status=draft 走 _save_campaign_draft（欄位可以先空著）。
     """
     if request.data.get("status") == "draft":
-        return _save_campaign_draft(request)
+        return _save_campaign_draft(request, platform=platform)
 
     serializer = VendorCampaignCreateSerializer(
-        data=request.data
+        data=request.data if platform else _keep_discount_payload(request.data)
     )
 
     if not serializer.is_valid():
@@ -1903,6 +1920,10 @@ def _vendor_campaign_create_impl(request):
         }, status=status.HTTP_400_BAD_REQUEST)
 
     data = serializer.validated_data
+
+    # 廠商送出後要等平台設定折扣才上線
+    if not platform and data["status"] == "active":
+        data["status"] = CAMPAIGN_PENDING_DISCOUNT
 
     vendor_id = data["vendor_id"]
     product_id = data.get("product_id")
@@ -1964,7 +1985,7 @@ def _vendor_campaign_create_impl(request):
 
 
     # 所有折扣驗證都在寫入資料庫前完成
-    if data["discount_value"] <= 0:
+    if platform and data["discount_value"] <= 0:
         return Response({
             "success": False,
             "err": {
@@ -1973,7 +1994,8 @@ def _vendor_campaign_create_impl(request):
         }, status=status.HTTP_400_BAD_REQUEST)
 
     if (
-        data["discount_type"] == "fixed"
+        platform
+        and data["discount_type"] == "fixed"
         and data["discount_value"] > product_price
     ):
         return Response({
@@ -1984,7 +2006,8 @@ def _vendor_campaign_create_impl(request):
         }, status=status.HTTP_400_BAD_REQUEST)
 
     if (
-        data["discount_type"] == "fixed"
+        platform
+        and data["discount_type"] == "fixed"
         and existing_product is not None
         and has_varied_option_prices(existing_product)
     ):
@@ -2096,7 +2119,7 @@ def vendor_campaign_create(request):
     return _vendor_campaign_create_impl(request)
 
 
-def _vendor_campaign_update_impl(request):
+def _vendor_campaign_update_impl(request, platform=False):
     """
     修改任務。
 
@@ -2124,10 +2147,25 @@ def _vendor_campaign_update_impl(request):
                 "err": "已發佈的活動不能改回草稿"
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        return _save_campaign_draft(request, campaign=draft)
+        return _save_campaign_draft(request, campaign=draft, platform=platform)
+
+    payload = request.data
+    if not platform:
+        kept_campaign = Campaigns.objects.filter(
+            campaign_id=request.data.get("campaign_id"),
+            vendor_id=request.data.get("vendor_id"),
+        ).first() if _is_valid_uuid(request.data.get("campaign_id")) else None
+        payload = _keep_discount_payload(
+            request.data,
+            CampaignProduct.objects.filter(campaign=kept_campaign).first() if kept_campaign else None,
+        )
+    # 編輯待設定折扣的活動時表單會帶目前的狀態；平台存檔就是上線，廠商存檔下面會維持待設定
+    if payload.get("status") == CAMPAIGN_PENDING_DISCOUNT:
+        payload = payload.copy()
+        payload["status"] = "active"
 
     serializer = VendorCampaignUpdateSerializer(
-        data=request.data
+        data=payload
     )
 
     if not serializer.is_valid():
@@ -2165,6 +2203,20 @@ def _vendor_campaign_update_impl(request):
         kocmission__application__campaign=campaign,
         usage_count__gt=0
     ).exists()
+
+    if not platform:
+        if campaign.status in ("draft", CAMPAIGN_PENDING_DISCOUNT):
+            data["status"] = CAMPAIGN_PENDING_DISCOUNT
+        elif product_data or (
+            campaign_product
+            and product_id is not None
+            and str(campaign_product.product_id) != str(product_id)
+        ):
+            # 折扣是平台依這個商品設定的，上線後由廠商換商品會讓折扣對不上
+            return Response({
+                "success": False,
+                "err": "活動已上線，如需更換商品請聯繫平台"
+            }, status=status.HTTP_400_BAD_REQUEST)
 
     # KOC 分潤由平台統一決定，編輯活動時不會改動分潤設定。
 
@@ -2224,7 +2276,7 @@ def _vendor_campaign_update_impl(request):
         product_price = product_data["price"]
 
 
-    if data["discount_value"] <= 0:
+    if platform and data["discount_value"] <= 0:
         return Response({
             "success": False,
             "err": {
@@ -2233,7 +2285,8 @@ def _vendor_campaign_update_impl(request):
         }, status=status.HTTP_400_BAD_REQUEST)
 
     if (
-        data["discount_type"] == "fixed"
+        platform
+        and data["discount_type"] == "fixed"
         and data["discount_value"] > product_price
     ):
         return Response({
@@ -2245,7 +2298,7 @@ def _vendor_campaign_update_impl(request):
 
     # 已發佈的舊活動折扣沒動就放行（單純改名稱、預算不該被擋），草稿發佈時一定要檢查
     keeps_published_fixed_discount = (
-        campaign.status not in CAMPAIGN_NON_OCCUPYING_STATUSES
+        campaign.status == "active"
         and campaign_product is not None
         and existing_product is not None
         and campaign_product.product_id == existing_product.product_id
@@ -2254,7 +2307,8 @@ def _vendor_campaign_update_impl(request):
     )
 
     if (
-        data["discount_type"] == "fixed"
+        platform
+        and data["discount_type"] == "fixed"
         and existing_product is not None
         and not keeps_published_fixed_discount
         and has_varied_option_prices(existing_product)
@@ -2437,7 +2491,7 @@ def _vendor_campaign_delete_impl(request):
             "err": "Campaign not found"
         }, status=status.HTTP_404_NOT_FOUND)
 
-    if campaign.status != "draft":
+    if campaign.status not in ("draft", CAMPAIGN_PENDING_DISCOUNT):
         return Response({
             "success": False,
             "err": "Only draft campaigns can be deleted"

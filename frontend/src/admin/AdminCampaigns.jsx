@@ -6,7 +6,7 @@ import { formatCurrency, budgetUsedPct, cn } from '../vendor/lib/utils'
 import {
   getAdminVendorList,
   getAdminProductList, getAdminBundleList, createAdminBundle,
-  getAdminCampaignList, createAdminCampaign, updateAdminCampaign, deleteAdminCampaign,
+  getAdminCampaignList, getAdminPendingDiscountCampaigns, createAdminCampaign, updateAdminCampaign, deleteAdminCampaign,
 } from '../api/platform'
 import { useToast } from '../vendor/components/ui/Toast'
 import { commissionModeHint, commissionTiersText } from '../commissionText'
@@ -51,6 +51,7 @@ function Badge({ status }) {
     promo:  { label: '推廣中', cls: 'bg-cream text-ink', dot: 'bg-brand' },
     closed: { label: '已結案 (已失效)', cls: 'bg-white border border-edge text-muted', dot: 'bg-edge' },
     draft:  { label: '草稿', cls: 'bg-white border border-edge text-muted', dot: 'bg-muted' },
+    pending_discount: { label: '待平台設定折扣', cls: 'bg-mist border border-edge text-ink', dot: 'bg-gold' },
   }[status] || { label: status, cls: 'bg-mist text-muted', dot: 'bg-muted/50' }
   
   return (
@@ -373,6 +374,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
   const keepsPublishedFixedDiscount =
     isEditingPublished &&
+    initialData?.status !== 'pending_discount' &&
     initialData?.discountType === 'fixed' &&
     String(initialData?.prodId) === String(form.prodId)
 
@@ -632,7 +634,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         prodId:
           response.data.product_id || productId || form.prodId,
         isBundle: prodMode === 'bundle',
-        status: isEditingPublished ? form.status : 'active',
+        status: response.data.status || (isEditingPublished ? form.status : 'active'),
         spent: form.spent || 0,
         kocCount: form.kocCount || 0,
         orders: form.orders || 0,
@@ -1216,6 +1218,14 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
         {step === 2 && (
           <>
+            {initialData?.status === 'pending_discount' && (
+              <div className="bg-mist border border-edge rounded-xl p-4 text-xs font-bold text-muted space-y-2">
+                <p>廠商已送出這個活動，存檔後就會上線。廠商填文案時不知道折扣，請確認文案有沒有寫到不同的折扣數字。</p>
+                {form.promoCopy.trim() && (
+                  <p className="whitespace-pre-wrap font-medium text-ink">{form.promoCopy}</p>
+                )}
+              </div>
+            )}
             {locked && (
               <div className="flex items-start gap-2 bg-mist border border-edge rounded-xl p-4 text-xs font-bold text-muted">
                 <Lock size={14} className="shrink-0 mt-0.5" />
@@ -1507,7 +1517,8 @@ export default function AdminCampaigns() {
   }
 
   const handleCardClick = (c) => {
-    if (c.status === 'draft') {
+    // 廠商送出、待設定折扣的活動跟草稿一樣直接開表單，平台填好折扣存檔就上線
+    if (c.status === 'draft' || c.status === 'pending_discount') {
       setEditingDraft(c)
       setWizardOpen(true)
     } else {
@@ -1547,6 +1558,10 @@ export default function AdminCampaigns() {
         product.koc_commission_rate !== undefined
           ? String(product.koc_commission_rate)
           : '',
+      // 廠商送出、待平台設定的活動折扣存成 0；讀回來當成沒填
+      ...(campaign.status === 'pending_discount' && !(Number(product.discount_value) > 0)
+        ? { discountValue: '' }
+        : {}),
       // 分潤方式（後端的 commission：mode / label / tiers）與編輯表單用的欄位
       commission: campaign.commission || null,
 
@@ -1608,6 +1623,64 @@ export default function AdminCampaigns() {
 
   usePolling(() => loadCampaigns({ silent: true }), CATALOG_SYNC_INTERVAL_MS, Boolean(vendorId))
 
+  // 跨廠商的「待設定折扣」清單：活動要平台設定折扣才上線，不用先選廠商也要看得到
+  const [pendingDiscounts, setPendingDiscounts] = useState([])
+  const [campaignToOpen, setCampaignToOpen] = useState(null)
+
+  async function loadPendingDiscounts() {
+    try {
+      const response = await getAdminPendingDiscountCampaigns(adminId)
+      setPendingDiscounts(response.data.campaigns || [])
+    } catch (error) {
+      // 主要內容還能用，清單下次同步時再抓
+      console.error('待設定折扣清單載入失敗', error)
+    }
+  }
+
+  useEffect(() => {
+    loadPendingDiscounts()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wizardOpen])
+
+  usePolling(loadPendingDiscounts, CATALOG_SYNC_INTERVAL_MS, true)
+
+  // 點清單會切到那個廠商，等活動載入後才開表單
+  useEffect(() => {
+    const campaign = campaignToOpen && items.find(item => item.id === campaignToOpen)
+    if (campaign) {
+      setCampaignToOpen(null)
+      setEditingDraft(campaign)
+      setWizardOpen(true)
+    }
+  }, [campaignToOpen, items])
+
+  const pendingDiscountPanel = pendingDiscounts.length > 0 && (
+    <div className="bg-mist border border-edge rounded-2xl p-4 sm:p-5">
+      <div className="text-sm font-bold text-ink mb-3">
+        待設定折扣（{pendingDiscounts.length}）
+        <span className="ml-2 text-[11px] font-bold text-muted">廠商已送出，設定優惠碼折扣後才會上線</span>
+      </div>
+      <div className="flex flex-col gap-2">
+        {pendingDiscounts.map(campaign => (
+          <button
+            key={campaign.campaign_id}
+            type="button"
+            onClick={() => {
+              handleVendorChange(String(campaign.vendor_id))
+              setCampaignToOpen(campaign.campaign_id)
+            }}
+            className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-left bg-white border border-edge hover:border-brand rounded-xl px-4 py-3 transition-colors"
+          >
+            <span className="text-sm font-bold text-ink">{campaign.vendor_name}｜{campaign.name}</span>
+            <span className="text-xs font-bold text-muted">
+              {campaign.product_names.join('、') || '尚未綁定商品'}・{campaign.start_date} 開始
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+
   useEffect(() => {
       async function loadProducts() {
         if (!vendorId) {
@@ -1647,6 +1720,7 @@ export default function AdminCampaigns() {
           </div>
           <VendorPicker vendors={vendors} loading={vendorsLoading} value={vendorId} onChange={handleVendorChange} />
         </div>
+        {pendingDiscountPanel}
         <div className="py-20 text-center text-sm font-bold text-muted">請先在上方選擇要管理的廠商</div>
       </div>
     )
@@ -1723,6 +1797,8 @@ export default function AdminCampaigns() {
         </div>
         </div>
       </div>
+
+      {pendingDiscountPanel}
 
       {items.length > 0 && searchText && shownItems.length === 0 && (
         <div className="py-10 text-center text-sm font-bold text-muted">

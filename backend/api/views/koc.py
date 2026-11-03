@@ -489,6 +489,14 @@ def apply_mission(request):
         # 招募人數已達上限，直接擋掉新申請（前端「已額滿」提示只是體驗層，
         # 這裡才是真正的防線，避免使用者繞過前端直接打 API）
         campaign_obj = Campaigns.objects.filter(campaign_id=campaign_id).first()
+        # 平台還沒設定優惠碼折扣的活動不能申請（清單看不到，這裡擋直接打 API）
+        if campaign_obj and campaign_obj.status == 'pending_discount':
+            return Response({
+                "success": False,
+                "err": "此活動尚未開放申請",
+                "application_id": "",
+                "status": "pending"
+            }, status=400)
         if campaign_obj and campaign_obj.recruit_limit is not None:
             approved_count = Application.objects.filter(
                 campaign_id=campaign_id, status="approved"

@@ -12,7 +12,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from api.models import (
-    Campaigns, CampaignProduct, Cart, CartItem, Order, OrderItem, Product, ProductBundleItem,
+    Admins, Campaigns, CampaignProduct, Cart, CartItem, Order, OrderItem, Product, ProductBundleItem,
     ProductOption, User, Vendor,
 )
 from api.test_auth_helpers import AuthClient
@@ -355,6 +355,12 @@ class VariedPriceCampaignDiscountTest(ProductOptionsBase):
     def _post(self, path, payload):
         return self.client.post(path, payload, content_type='application/json')
 
+    def _platform_post(self, path, payload):
+        # 優惠碼折扣只有平台能設定
+        admin = Admins.objects.create(name='上架', email='catalog@opt.test', password='x', role='catalog', status='active')
+        client = AuthClient(admin=admin)
+        return client.post(path, {**payload, 'Admin_id': admin.pk}, content_type='application/json')
+
     def _bind(self, product, status='active', discount_type='fixed', discount_value=100):
         now = timezone.now()
         campaign = Campaigns.objects.create(vendor=self.vendor, name='綁定活動', budget=1000, reward_type='cash',
@@ -376,23 +382,24 @@ class VariedPriceCampaignDiscountTest(ProductOptionsBase):
 
     def test_create_rejects_fixed_when_prices_differ(self):
         product = self._product()
-        res = self._post('/api/vendor/campaign/create', self._campaign_payload(product))
+        res = self._platform_post('/api/platform/campaign/create', self._campaign_payload(product))
         self.assertEqual(res.status_code, 400, res.content)
         self.assertFalse(CampaignProduct.objects.filter(product=product).exists())
 
-        res = self._post('/api/vendor/campaign/create', self._campaign_payload(product, discount_type='percentage',
-                                                                                discount_value='15'))
+        Admins.objects.all().delete()
+        res = self._platform_post('/api/platform/campaign/create', self._campaign_payload(
+            product, discount_type='percentage', discount_value='15'))
         self.assertIn(res.status_code, (200, 201), res.content)
 
     def test_create_allows_fixed_when_prices_same(self):
         product = self._product(large_price=590)
-        res = self._post('/api/vendor/campaign/create', self._campaign_payload(product))
+        res = self._platform_post('/api/platform/campaign/create', self._campaign_payload(product))
         self.assertIn(res.status_code, (200, 201), res.content)
 
     def test_publishing_draft_rejects_fixed(self):
         product = self._product()
         campaign = self._bind(product, status='draft')
-        res = self._post('/api/vendor/campaign/update', self._campaign_payload(product, campaign_id=str(campaign.campaign_id)))
+        res = self._platform_post('/api/platform/campaign/update', self._campaign_payload(product, campaign_id=str(campaign.campaign_id)))
         self.assertEqual(res.status_code, 400, res.content)
         campaign.refresh_from_db()
         self.assertEqual(campaign.status, 'draft')
@@ -401,13 +408,14 @@ class VariedPriceCampaignDiscountTest(ProductOptionsBase):
         product = self._product()
         campaign = self._bind(product)
         payload = self._campaign_payload(product, campaign_id=str(campaign.campaign_id), name='新名稱')
-        res = self._post('/api/vendor/campaign/update', payload)
+        res = self._platform_post('/api/platform/campaign/update', payload)
         self.assertEqual(res.status_code, 200, res.content)
         campaign.refresh_from_db()
         self.assertEqual(campaign.name, '新名稱')
 
+        Admins.objects.all().delete()
         payload['discount_value'] = '50'
-        res = self._post('/api/vendor/campaign/update', payload)
+        res = self._platform_post('/api/platform/campaign/update', payload)
         self.assertEqual(res.status_code, 400, res.content)
 
     def test_product_update_rejects_new_price_gap_during_fixed_campaign(self):

@@ -143,6 +143,10 @@ export const createAdminBundle = (data) => {
 // 活動管理（admin 代操任一廠商的活動／KOC 報名審核）
 // ======================================================
 
+export const getAdminPendingDiscountCampaigns = (adminId) => {
+  return api.get('/platform/campaign/pending-discount', { params: { Admin_id: adminId } })
+}
+
 export const getAdminCampaignList = (adminId, vendorId, status) => {
   return api.get('/platform/campaign/getlist', {
     params: {

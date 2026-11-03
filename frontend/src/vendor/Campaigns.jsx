@@ -32,6 +32,7 @@ function Badge({ status }) {
     promo:  { label: '推廣中', cls: 'bg-cream text-ink', dot: 'bg-brand' },
     closed: { label: '已結案 (已失效)', cls: 'bg-white border border-edge text-muted', dot: 'bg-edge' },
     draft:  { label: '草稿', cls: 'bg-white border border-edge text-muted', dot: 'bg-muted' },
+    pending_discount: { label: '待平台設定折扣', cls: 'bg-mist border border-edge text-ink', dot: 'bg-gold' },
   }[status] || { label: status, cls: 'bg-mist text-muted', dot: 'bg-muted/50' }
   
   return (
@@ -119,7 +120,7 @@ function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }) {
   )
 }
 
-const STEPS = ['任務與時程', '推廣商品', '折扣設定', '確認發佈']
+const STEPS = ['任務與時程', '推廣商品', '確認送出']
 
 // ─── 發佈任務精靈 ────────────────────────────────────────────────────────
 // 組合內容的一列：商品 + 數量
@@ -276,16 +277,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       ? Number(form.prodDiscountedPrice)
       : null
 
-  // 活動折扣是疊加在「目前實際售價」上——如果商品已經有通路優惠價，
-  // 就以優惠價為基準去算折扣後金額，而不是用原價。
-  const originalPrice = channelDiscountedPrice ?? listPrice
-  const discountValue = Number(form.discountValue) || 0
-  const estimatedPrice =
-    form.discountType === 'percentage'
-      ? originalPrice * (1 - discountValue / 100)
-      : originalPrice - discountValue
-
-  const safeEstimatedPrice = Math.max(estimatedPrice, 0)
 
 
 
@@ -312,24 +303,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
           product => String(product.product_id) === String(form.prodId)
         )
       : null
-
-  // 選項售價不同時活動折扣只能用百分比（固定金額折完可能讓三入比三個一入還貴）；
-  // 已發佈的舊活動維持原本的固定折扣，不自動改掉
-  const hasVariedOptionPrices =
-    new Set((selectedExistingProduct?.options || []).map(option => option.price)).size > 1
-
-  const keepsPublishedFixedDiscount =
-    isEditingPublished &&
-    initialData?.discountType === 'fixed' &&
-    String(initialData?.prodId) === String(form.prodId)
-
-  const fixedDiscountBlocked = hasVariedOptionPrices && !keepsPublishedFixedDiscount
-
-  useEffect(() => {
-    if (fixedDiscountBlocked && !locked && form.discountType === 'fixed') {
-      setForm(f => ({ ...f, discountType: 'percentage', discountValue: '' }))
-    }
-  }, [fixedDiscountBlocked, locked, form.discountType])
 
   const selectedBoundCampaigns = getOtherBoundCampaigns(selectedExistingProduct)
 
@@ -570,7 +543,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         prodId:
           response.data.product_id || productId || form.prodId,
         isBundle: prodMode === 'bundle',
-        status: isEditingPublished ? form.status : 'active',
+        status: response.data.status || (isEditingPublished ? form.status : 'pending_discount'),
         spent: form.spent || 0,
         kocCount: form.kocCount || 0,
         orders: form.orders || 0,
@@ -606,8 +579,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       promo_copy_files: form.promoCopyFiles || [],
       budget: numberOrNull(form.budget),
       reward_type: 'commission',
-      discount_type: form.discountType || 'percentage',
-      discount_value: numberOrNull(form.discountValue),
       promo_days: numberOrNull(form.promoDays),
       start_date: form.startDate || null,
       end_date: form.recruitEndDate || null,
@@ -658,8 +629,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       budget: Number(form.budget),
       reward_type: 'commission',
 
-      discount_type: form.discountType,
-      discount_value: Number(form.discountValue),
 
       promo_days: Number(form.promoDays),
       start_date: form.startDate,
@@ -1144,11 +1113,11 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                   onChange={set('promoCopy')}
                   maxLength={5000}
                   rows={7}
-                  placeholder={'例：\n☀️ 夏天出門最怕曬黑又黏膩？\n這瓶防曬我已經用了一整個月，清爽到幾乎感覺不到有擦！\n✔ SPF50+ PA++++\n✔ 敏感肌也能用\n👉 用我的專屬折扣碼下單再折 15%'}
+                  placeholder={'例：\n☀️ 夏天出門最怕曬黑又黏膩？\n這瓶防曬我已經用了一整個月，清爽到幾乎感覺不到有擦！\n✔ SPF50+ PA++++\n✔ 敏感肌也能用\n👉 用我的專屬折扣碼下單更優惠'}
                   className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all resize-y placeholder:text-muted/50 whitespace-pre-wrap"
                 />
                 <p className="text-[10px] text-muted ml-1">
-                  選填。可直接貼上，或匯入純文字檔；換行與 emoji 都會保留。
+                  選填。可直接貼上，或匯入純文字檔；換行與 emoji 都會保留。優惠碼折扣由平台設定，文案請不要寫折扣數字。
                 </p>
                 <DescriptionFilesEditor
                   files={form.promoCopyFiles || []}
@@ -1164,80 +1133,12 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         </>}
 
         {step === 2 && (
-          <>
-            {locked && (
-              <div className="flex items-start gap-2 bg-mist border border-edge rounded-xl p-4 text-xs font-bold text-muted">
-                <Lock size={14} className="shrink-0 mt-0.5" />
-                此活動已有優惠碼被使用，折扣無法再修改
-              </div>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-bold text-muted uppercase tracking-wider">
-                  優惠方式 *
-                </label>
-                <select
-                  disabled={locked}
-                  value={form.discountType}
-                  onChange={set('discountType')}
-                  className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all appearance-none disabled:opacity-60"
-                >
-                  <option value="percentage">百分比折扣</option>
-                  <option value="fixed" disabled={fixedDiscountBlocked}>直接折價（每筆訂單折一次）</option>
-                </select>
-                {fixedDiscountBlocked && (
-                  <p className="text-[11px] font-bold text-muted">
-                    此商品的選項售價不同，只能用百分比折扣
-                  </p>
-                )}
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <Input
-                  label={form.discountType === 'percentage' ? '折扣比例 (%) *' : '直接折價金額 (NT$) *'}
-                  type="number"
-                  min="0.01"
-                  max={form.discountType === 'percentage' ? '100' : originalPrice || undefined}
-                  step="0.01"
-                  disabled={locked}
-                  value={form.discountValue}
-                  onChange={set('discountValue')}
-                  placeholder={form.discountType === 'percentage' ? '例：15' : '例：150'}
-                />
-                {form.discountValue !== '' && Number(form.discountValue) <= 0 && (
-                  <p className="flex items-center gap-1 text-[11px] font-bold text-red-600">
-                    <AlertCircle size={12} className="shrink-0" />
-                    {form.discountType === 'percentage' ? '折扣比例必須大於 0%' : '直接折價金額必須大於 0 元'}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="bg-mist border border-edge rounded-xl p-4 sm:p-5 mt-4 space-y-3">
-              <div className="flex justify-between items-center text-sm">
-                <span className="text-muted font-bold">商品原價</span>
-                <span className={cn('font-bold', channelDiscountedPrice ? 'text-muted line-through' : 'text-ink')}>
-                  {listPrice > 0 ? formatCurrency(listPrice) : '—'}
-                </span>
-              </div>
-              {channelDiscountedPrice && (
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-muted font-bold">通路優惠價</span>
-                  <span className="font-bold text-brand">{formatCurrency(channelDiscountedPrice)}</span>
-                </div>
-              )}
-              <div className="flex justify-between items-center text-sm">
-                <span className="text-muted font-bold">優惠結帳預估價</span>
-                <span className="font-black text-ink text-lg">
-                  {originalPrice > 0 && form.discountValue !== '' ? formatCurrency(safeEstimatedPrice) : '—'}
-                </span>
-              </div>
-            </div>
-          </>
-        )}
-
-        {step === 3 && (
           <div className="space-y-4">
+            {!isEditingPublished && (
+              <p className="bg-mist border border-edge rounded-xl px-4 py-3 text-xs font-bold text-muted">
+                優惠碼折扣由平台設定。送出後活動會先顯示「待平台設定折扣」，平台設定好才會上線、開放 KOC 申請。
+              </p>
+            )}
             <div className="bg-brand-soft border border-brand/20 rounded-2xl p-4 sm:p-5">
               <h4 className="text-xs font-black text-brand uppercase tracking-wider mb-3 flex items-center gap-2"><Calendar size={14}/> 任務週期預覽</h4>
               <div className="space-y-4 relative before:absolute before:inset-y-2 before:left-[7px] before:w-0.5 before:bg-brand/20">
@@ -1299,7 +1200,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 disabled={
                   (step === 0 && (!form.name || !form.startDate || !form.recruitEndDate)) ||
                   (step === 1 && (!form.prodName || hasScheduleConflict || Boolean(bundleError))) ||
-                  (step === 2 && (form.discountValue === '' || Number(form.discountValue) <= 0 || (form.discountType === 'percentage' && Number(form.discountValue) > 100) || (form.discountType === 'fixed' && Number(form.discountValue) > originalPrice))) ||
                   isSaving
                 }
                 className="gap-1.5 px-8 w-full sm:w-auto"
@@ -1314,7 +1214,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
               >
                 {isEditingPublished
                   ? <><Save size={14}/>儲存修改</>
-                  : <><Plus size={14}/>確認發佈任務</>}
+                  : <><Plus size={14}/>確認送出任務</>}
               </Button>
           }
         </div>
@@ -1367,9 +1267,9 @@ export default function Campaigns() {
 
   const handleDeleteDraft = async campaign => {
     const confirmed = await confirm({
-      title: `刪除草稿「${campaign.name || '未命名任務'}」？`,
-      description: '刪除後草稿內容將無法復原。',
-      confirmText: '刪除草稿',
+      title: `刪除「${campaign.name || '未命名任務'}」？`,
+      description: '刪除後內容將無法復原。',
+      confirmText: '刪除',
       danger: true,
     })
 
@@ -1385,10 +1285,10 @@ export default function Campaigns() {
         previous.filter(item => item.id !== campaign.id)
       )
 
-      toast.success('草稿已刪除')
+      toast.success('已刪除')
     } catch (error) {
       toast.error(
-        getErrorMessage(error, '刪除草稿失敗')
+        getErrorMessage(error, '刪除失敗')
       )
     }
   }
@@ -1778,7 +1678,7 @@ export default function Campaigns() {
                 <div className="flex items-center gap-2 self-start">
                   <Badge status={displayStatus} />
 
-                  {c.status === 'draft' && (
+                  {(c.status === 'draft' || c.status === 'pending_discount') && (
                     <button
                       type="button"
                       onClick={event => {
@@ -1786,7 +1686,7 @@ export default function Campaigns() {
                         handleDeleteDraft(c)
                       }}
                       className="p-2 rounded-full text-muted hover:text-red-600 hover:bg-red-50 transition-colors"
-                      title="刪除草稿"
+                      title="刪除"
                     >
                       <Trash2 size={16} />
                     </button>
@@ -1877,7 +1777,7 @@ export default function Campaigns() {
                               handleDeleteDraft(c)
                             }}
                             className="p-2 rounded-full bg-white border border-edge text-muted hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors shadow-sm sm:opacity-0 group-hover:opacity-100"
-                            title="刪除草稿"
+                            title="刪除"
                           >
                             <Trash2 size={14} />
                           </button>
@@ -1949,9 +1849,11 @@ export default function Campaigns() {
                       )}
                     </span>
                     <span className="text-brand">
-                      {selectedTask.discountType === 'fixed'
-                        ? `直接折價 ${formatCurrency(Number(selectedTask.discountValue || 0))}`
-                        : `折扣優惠 ${selectedTask.discountValue || 0}%`}
+                      {selectedTask.status === 'pending_discount'
+                        ? '優惠碼折扣：待平台設定'
+                        : selectedTask.discountType === 'fixed'
+                          ? `直接折價 ${formatCurrency(Number(selectedTask.discountValue || 0))}`
+                          : `折扣優惠 ${selectedTask.discountValue || 0}%`}
                     </span>
                   </div>
                 </div>
