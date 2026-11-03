@@ -6,6 +6,8 @@ import sys
 
 from django.core.exceptions import ImproperlyConfigured
 
+from config.network_security import allowed_hosts, cors_allowed_origins, database_ssl_options
+
 load_dotenv()
 
 import pymysql
@@ -28,7 +30,9 @@ if not SECRET_KEY:
         raise ImproperlyConfigured("正式環境必須設定 SECRET_KEY 環境變數")
 
 
-ALLOWED_HOSTS = ["*"]
+# 不在名單內的 Host 一律回 400。request.build_absolute_uri()（例如綠界選店的回傳網址）
+# 會用到 Host，全開的話外人可以偽造
+ALLOWED_HOSTS = allowed_hosts(DEBUG)
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -45,13 +49,14 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # 放第一個，登入失敗（401）、次數限制（429）這類提早回應的請求才會帶到 HSTS 等安全標頭
+    "django.middleware.security.SecurityMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
     # 登入、註冊、驗證碼 API 的次數限制（見 api/rate_limit.py）
     "api.rate_limit.RateLimitMiddleware",
     # 廠商／平台管理員／消費者 API 要帶登入 token，且只能存取自己的資料（見 api/auth_tokens.py）
     "api.auth_tokens.AuthTokenMiddleware",
-    "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -59,13 +64,9 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
-# 開發階段先全開
-CORS_ALLOW_ALL_ORIGINS = True
-
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-]
+# 只有名單內的前端網站能用瀏覽器呼叫 API；本機開發（DEBUG）維持全開
+CORS_ALLOW_ALL_ORIGINS = DEBUG
+CORS_ALLOWED_ORIGINS = cors_allowed_origins(DEBUG)
 
 ROOT_URLCONF = "config.urls"
 
@@ -111,7 +112,8 @@ DATABASES = {
         # 設成正數讓連線在多個 request 之間保留重複使用，大幅降低每次請求的延遲。
         'CONN_MAX_AGE': 600,
         'OPTIONS': {
-            'ssl': {'ssl-mode': 'REQUIRED'},
+            # 憑證驗證要設定 DB_SSL_CA，見 config/network_security.py
+            'ssl': database_ssl_options(BASE_DIR),
         },
         'CONN_HEALTH_CHECKS': True,
     }
@@ -293,3 +295,6 @@ CREDIT_CARD_FEE_RATE_PERCENT = os.getenv("CREDIT_CARD_FEE_RATE_PERCENT", "2.75")
 # Render 在前面處理 HTTPS 再轉給 Django；信任它帶的 X-Forwarded-Proto，
 # request.build_absolute_uri()（例如綠界選店的回傳網址）才會是 https
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# 要求瀏覽器之後只用 HTTPS 連後端。Render 的後端服務不會自己加這個標頭（靜態前端才有）
+SECURE_HSTS_SECONDS = 0 if DEBUG else 31536000
