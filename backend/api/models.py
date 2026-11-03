@@ -143,6 +143,7 @@ class Campaigns(models.Model):
     vendor = models.ForeignKey('Vendor', on_delete=models.CASCADE, db_column='vendor_id', related_name='campaigns')
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True, null=True)
+    # 已停用：折扣由平台出，活動預算不再設定也不顯示；欄位保留舊資料
     budget = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     reward_type = models.CharField(max_length=100)
     promo_days = models.IntegerField(default=7, db_column='promo_days')

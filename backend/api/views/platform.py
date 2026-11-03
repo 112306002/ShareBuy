@@ -57,7 +57,7 @@ from api.models import (
 )
 
 from api.serializers import KOCApproveSerializer, KOCRejectSerializer
-from api.views.constants import ROLE_CODE_MAP, STAGE_CODE_MAP, SUBMISSION_REMINDER_DAYS, EARNINGS_STATUS_CODE_MAP, EARNINGS_STATUS_CHOICES_MAP, REMUNERATION_SERVICE_CONTENT, RETURN_REQUEST_WINDOW_DAYS, is_return_window_open, has_unresolved_return_request, sync_expired_promoting_missions, KOC_COMMISSION_RATE_PERCENT, MIN_PAYOUT_AMOUNT
+from api.views.constants import CAMPAIGN_PENDING_DISCOUNT, ROLE_CODE_MAP, STAGE_CODE_MAP, SUBMISSION_REMINDER_DAYS, EARNINGS_STATUS_CODE_MAP, EARNINGS_STATUS_CHOICES_MAP, REMUNERATION_SERVICE_CONTENT, RETURN_REQUEST_WINDOW_DAYS, is_return_window_open, has_unresolved_return_request, sync_expired_promoting_missions, KOC_COMMISSION_RATE_PERCENT, MIN_PAYOUT_AMOUNT
 from api.emails import send_koc_approval_email, send_vendor_approval_email, send_tax_form_rejected_email
 from api.views.admin_auth import record_admin_login
 from api.notifications import create_notification
@@ -380,6 +380,36 @@ def admin_campaign_getlist(request):
     return _vendor_campaign_getlist_impl(request)
 
 
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def admin_campaign_pending_discount(request):
+    """跨廠商列出廠商已送出、等平台設定優惠碼折扣的活動（設定好才上線）。"""
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='query')
+    if err:
+        return err
+    campaigns = (
+        Campaigns.objects
+        .filter(status=CAMPAIGN_PENDING_DISCOUNT)
+        .select_related('vendor')
+        .prefetch_related('campaign_products__product')
+        .order_by('start_date')
+    )
+    return Response({
+        'success': True,
+        'campaigns': [
+            {
+                'campaign_id': str(campaign.campaign_id),
+                'name': campaign.name,
+                'vendor_id': campaign.vendor_id,
+                'vendor_name': campaign.vendor.company_name,
+                'product_names': [cp.product.product_name for cp in campaign.campaign_products.all()],
+                'start_date': campaign.start_date.date().isoformat(),
+            }
+            for campaign in campaigns
+        ],
+    })
+
+
 def _review_mode_from_request(request):
     """上架人員設定的審核方式（廠商審核／交給平台）；沒帶就不改。"""
     review_mode = request.data.get('review_mode')
@@ -423,7 +453,7 @@ def admin_campaign_create(request):
     review_mode, err = _review_mode_from_request(request)
     if err:
         return err
-    response = _vendor_campaign_create_impl(request)
+    response = _vendor_campaign_create_impl(request, platform=True)
     if response.data.get('success') and review_mode:
         _set_campaign_review_mode(response.data.get('campaign_id'), review_mode)
     # 只有「建立活動時一併建立的新商品」才套用這裡的成本價；綁既有商品不會改它原本的成本價
@@ -442,7 +472,7 @@ def admin_campaign_update(request):
     review_mode, err = _review_mode_from_request(request)
     if err:
         return err
-    response = _vendor_campaign_update_impl(request)
+    response = _vendor_campaign_update_impl(request, platform=True)
     if response.data.get('success') and review_mode:
         response.data['auto_approved_count'] = _set_campaign_review_mode(request.data.get('campaign_id'), review_mode)
     return response
@@ -3994,7 +4024,6 @@ def admin_vendor_detail(request):
             "Vendor_id": campaign.vendor_id,
             "Name": campaign.name,
             "Description": campaign.description,
-            "Budget": campaign.budget,
             "Reward_type": campaign.reward_type,
             "Start_date": campaign.start_date,
             "End_date": campaign.end_date,
