@@ -34,6 +34,17 @@ if not SECRET_KEY:
 # 會用到 Host，全開的話外人可以偽造
 ALLOWED_HOSTS = allowed_hosts(DEBUG)
 
+# 銀行帳號的加密金鑰（見 api/encrypted_fields.py），逗號分隔可放多把，第一把用來加密。
+# 不共用 SECRET_KEY：兩者要能分開更換。本機若連同一個資料庫，要設定和正式環境相同的金鑰
+FIELD_ENCRYPTION_KEYS = [key.strip() for key in os.getenv("FIELD_ENCRYPTION_KEY", "").split(",") if key.strip()]
+if not FIELD_ENCRYPTION_KEYS:
+    if "test" in sys.argv[1:2]:
+        FIELD_ENCRYPTION_KEYS = ["Fw7nUQ0m3dX1m0bq0wXb0kq1w2nWQnJc0mS5cJ3m1Sg="]
+    elif not DEBUG:
+        raise ImproperlyConfigured("正式環境必須設定 FIELD_ENCRYPTION_KEY 環境變數")
+# 舊明文全部搬移完後，在環境變數設成 False
+FIELD_ENCRYPTION_ALLOW_PLAINTEXT = os.getenv("FIELD_ENCRYPTION_ALLOW_PLAINTEXT", "True").lower() in ["true", "1", "t"]
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",

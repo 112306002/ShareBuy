@@ -17,7 +17,7 @@ class UpdateKOCProfileSerializer(serializers.Serializer):
     phone = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     email = serializers.EmailField(required=False, allow_null=True)
     address = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    bank_account = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    bank_account = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=50)
     bank_number = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     fb_account = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     fb_url = serializers.CharField(required=False, allow_blank=True, allow_null=True)

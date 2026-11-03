@@ -2,6 +2,8 @@ from django.db import models, transaction
 from decimal import Decimal
 import uuid
 
+from api.encrypted_fields import EncryptedCharField
+
 # ==============================================================================
 # 1. User / KOC / Campaigns / Order / OrderItem
 # ==============================================================================
@@ -92,7 +94,7 @@ class KOC(models.Model):
     threads_account = models.CharField(max_length=100, blank=True, default='', db_column='threads_account')
     threads_url = models.CharField(max_length=300, blank=True, default='', db_column='threads_url')
     bank_number = models.CharField(max_length=50, blank=True, default='', db_column='bank_number')
-    bank_account = models.CharField(max_length=50, blank=True, default='', db_column='bank_account')
+    bank_account = EncryptedCharField(max_length=50, blank=True, default='', db_column='bank_account')
     address = models.TextField(blank=True, null=True)
     approval_status = models.CharField(
         max_length=50,
@@ -1087,7 +1089,7 @@ class Vendor(models.Model):
 
     # 金流：撥款銀行帳戶
     bank_code = models.CharField(max_length=10, blank=True, default='', db_column='bank_code')
-    bank_account = models.CharField(max_length=50, blank=True, default='', db_column='bank_account')
+    bank_account = EncryptedCharField(max_length=50, blank=True, default='', db_column='bank_account')
     bank_account_name = models.CharField(max_length=100, blank=True, default='', db_column='bank_account_name')
 
     # 金流：平台抽成比例（每個廠商可談不同費率，單位：百分比，例如 5.00 代表 5%）
