@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShoppingCart, User, Heart, MessageCircle, Headset, Settings, LogOut, Bell, Package, Briefcase, Menu, X, TrendingUp, Sparkles, FileText, Lock, BadgeCheck } from 'lucide-react';
+import { ShoppingCart, User, Heart, MessageCircle, Headset, Settings, LogIn, LogOut, Bell, Package, Briefcase, Menu, X, TrendingUp, Sparkles, FileText, Lock, BadgeCheck } from 'lucide-react';
 
 import LogoIcon from '../assets/logo.jpg';
 import HeaderPreview from './HeaderPreview';
@@ -313,13 +313,24 @@ export default function Header({
                   <Lock size={16} strokeWidth={2.5} />
                   登入與安全
                 </button>
-                <button
-                  onClick={() => { setProfileMenuOpen(false); onLogout?.(); }}
-                  className="w-full flex items-center gap-3 px-5 py-3 text-sm font-bold text-brand hover:bg-brand-softer transition-colors text-left"
-                >
-                  <LogOut size={16} strokeWidth={2.5} />
-                  登出系統
-                </button>
+                {/* 未登入的訪客沒有東西可以登出，改成前往登入 */}
+                {userRole === 'guest' ? (
+                  <button
+                    onClick={() => { setProfileMenuOpen(false); handleNavigate('login'); }}
+                    className="w-full flex items-center gap-3 px-5 py-3 text-sm font-bold text-brand hover:bg-brand-softer transition-colors text-left"
+                  >
+                    <LogIn size={16} strokeWidth={2.5} />
+                    登入 / 註冊
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => { setProfileMenuOpen(false); onLogout?.(); }}
+                    className="w-full flex items-center gap-3 px-5 py-3 text-sm font-bold text-brand hover:bg-brand-softer transition-colors text-left"
+                  >
+                    <LogOut size={16} strokeWidth={2.5} />
+                    登出系統
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -467,13 +478,23 @@ export default function Header({
               登入與安全
             </button>
 
-            <button
-              onClick={() => { setMobileMenuOpen(false); onLogout?.(); }}
-              className="flex items-center gap-3 p-3 rounded-xl font-bold text-brand hover:bg-brand-softer transition-colors"
-            >
-              <LogOut size={20} strokeWidth={2.5} />
-              登出系統
-            </button>
+            {userRole === 'guest' ? (
+              <button
+                onClick={() => { setMobileMenuOpen(false); handleNavigate('login'); }}
+                className="flex items-center gap-3 p-3 rounded-xl font-bold text-brand hover:bg-brand-softer transition-colors"
+              >
+                <LogIn size={20} strokeWidth={2.5} />
+                登入 / 註冊
+              </button>
+            ) : (
+              <button
+                onClick={() => { setMobileMenuOpen(false); onLogout?.(); }}
+                className="flex items-center gap-3 p-3 rounded-xl font-bold text-brand hover:bg-brand-softer transition-colors"
+              >
+                <LogOut size={20} strokeWidth={2.5} />
+                登出系統
+              </button>
+            )}
           </div>
 
         </div>
