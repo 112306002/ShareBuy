@@ -1838,20 +1838,20 @@ export default function AdminCampaigns() {
           }
 
           return (
-            <Card key={c.id} hoverable onClick={() => handleCardClick(c)} className="p-6 sm:p-8 flex flex-col gap-6">
+            <Card key={c.id} hoverable onClick={() => handleCardClick(c)} className="min-w-0 p-6 sm:p-8 flex flex-col gap-6">
               <div className="flex flex-col sm:flex-row items-start justify-between gap-4">
-                <div className="w-full sm:w-auto">
+                <div className="w-full min-w-0 sm:flex-1">
                   <h3 className={cn("font-bold text-lg mb-1 truncate", c.status === 'draft' ? "text-muted" : "text-ink")}>
                     {c.name || '未命名任務'}
                   </h3>
-                  <div className="text-xs font-bold text-muted flex items-center gap-2">
+                  <div className="min-w-0 text-xs font-bold text-muted flex items-center gap-2" title={c.prodName || undefined}>
                     <Package size={14} className="shrink-0" /> <span className="truncate">綁定：{c.prodName || '尚未選擇商品'}</span>
                   </div>
                   <div className="mt-2">
                     <ReviewModeTag mode={c.reviewMode} />
                   </div>
                 </div>
-                <div className="flex items-center gap-2 self-start">
+                <div className="flex shrink-0 items-center gap-2 self-start">
                   <Badge status={displayStatus} />
 
                   {c.status === 'draft' && (
