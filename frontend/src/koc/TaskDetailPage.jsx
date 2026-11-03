@@ -475,14 +475,14 @@ export default function TaskDetailPage({ task, onBack }) {
           </div>
 
           <div className="bg-white rounded-2xl xl:rounded-3xl p-5 xl:p-6 border-2 border-brand-pale">
-            <div className="grid grid-cols-2 md:flex md:items-center gap-4 xl:gap-8 text-ink">
+            {/* 每一欄不換行，寬度不夠時整欄移到下一排 */}
+            <div className="flex flex-wrap items-start gap-x-8 xl:gap-x-10 gap-y-4 text-ink whitespace-nowrap">
               <div>
                 <p className="text-muted text-[10px] xl:text-xs font-bold mb-1">任務截止日</p>
                 <p className="font-mono text-sm xl:text-base font-bold flex items-center gap-1.5 xl:gap-2">
                   <Calendar size={14} className="xl:w-4 xl:h-4"/> {deadline || '未設定'}
                 </p>
               </div>
-              <div className="hidden md:block w-px h-8 bg-edge"></div>
               <div>
                 <p className="text-muted text-[10px] xl:text-xs font-bold mb-1">專屬優惠碼</p>
                 <div className="flex items-center gap-2">
@@ -500,19 +500,15 @@ export default function TaskDetailPage({ task, onBack }) {
                 </div>
               </div>
               {discountText && (
-                <>
-                  <div className="hidden md:block w-px h-8 bg-edge"></div>
-                  <div className="border-t border-edge md:border-0 pt-3 md:pt-0">
-                    <p className="text-muted text-[10px] xl:text-xs font-bold mb-1">優惠碼折扣</p>
-                    <p className="font-mono text-sm xl:text-base font-bold text-brand">{discountText}</p>
-                  </div>
-                </>
+                <div>
+                  <p className="text-muted text-[10px] xl:text-xs font-bold mb-1">優惠碼折扣</p>
+                  <p className="font-mono text-sm xl:text-base font-bold text-brand">{discountText}</p>
+                </div>
               )}
-              <div className="hidden md:block w-px h-8 bg-edge"></div>
-              <div className={`${discountText ? '' : 'col-span-2'} md:col-span-1 border-t border-edge md:border-0 pt-3 md:pt-0`}>
+              <div>
                 <p className="text-muted text-[10px] xl:text-xs font-bold mb-1">{isPromoting ? '目前累積分潤' : '預估分潤收益'}</p>
                 <p className="font-mono font-semibold text-sm xl:text-base text-gold">
-                  {isPromoting ? `NT$ ${earningsTotal.toLocaleString()}` : `NT$ ${task.reward || '依實際轉換計算'}`}
+                  {isPromoting ? `NT$ ${earningsTotal.toLocaleString()}` : (task.reward ? `NT$ ${task.reward}` : '依實際轉換計算')}
                 </p>
               </div>
             </div>
