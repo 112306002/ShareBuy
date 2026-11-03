@@ -31,6 +31,7 @@ import {
   generateKocPayouts,
   confirmAdminKocPayout,
   exportKocPayoutTransfers,
+  exportVendorPayoutTransfers,
   getPayoutSignatures,
   getPayoutSignatureDetail,
 } from '../api/platform'
@@ -805,7 +806,7 @@ export default function AdminFinance() {
             label: '收款帳戶',
             value: [
               batch.Bank_code,
-              batch.Bank_account_last4 && `末四碼 ${batch.Bank_account_last4}`,
+              batch.Bank_account_last5 && `帳號末碼 ${batch.Bank_account_last5}`,
               batch.Bank_account_name,
             ].filter(Boolean).join('／'),
           },
@@ -995,14 +996,7 @@ export default function AdminFinance() {
   }
 
 
-  const handleExportKoc = async () => {
-    try {
-      const res =
-        await exportKocPayoutTransfers({
-          Admin_id: adminId,
-          status: 'pending',
-        })
-
+  const downloadCsv = (res, prefix) => {
       const blob =
         new Blob([res.data], {
           type: 'text/csv;charset=utf-8;',
@@ -1017,7 +1011,7 @@ export default function AdminFinance() {
       link.href = url
 
       link.download =
-        `koc_payouts_${new Date()
+        `${prefix}_${new Date()
           .toISOString()
           .slice(0, 10)}.csv`
 
@@ -1026,8 +1020,33 @@ export default function AdminFinance() {
       link.remove()
 
       window.URL.revokeObjectURL(url)
+  }
+
+  const handleExportKoc = async () => {
+    try {
+      const res =
+        await exportKocPayoutTransfers({
+          Admin_id: adminId,
+          status: 'pending',
+        })
+
+      downloadCsv(res, 'koc_payouts')
     } catch (err) {
       showToast(err.response?.data?.err || '匯出 KOC 撥款 CSV 失敗', 'error')
+    }
+  }
+
+  const handleExportVendor = async () => {
+    try {
+      const res =
+        await exportVendorPayoutTransfers({
+          Admin_id: adminId,
+          status: 'ready',
+        })
+
+      downloadCsv(res, 'vendor_payouts')
+    } catch (err) {
+      showToast(err.response?.data?.err || '匯出廠商貨款 CSV 失敗', 'error')
     }
   }
 
@@ -1396,7 +1415,7 @@ export default function AdminFinance() {
                                   }{' '}
                                   ****
                                   {
-                                    vendor.Bank_account_last4
+                                    vendor.Bank_account_last5
                                   }
                                 </p>
 
@@ -1444,14 +1463,30 @@ export default function AdminFinance() {
 
           {/* 已產生貨款月結 */}
           <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
-            <div className="border-b border-edge bg-mist px-5 py-4">
-              <h2 className="text-sm font-black text-ink">
-                貨款月結紀錄
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-edge bg-mist px-5 py-4">
+              <div>
+                <h2 className="text-sm font-black text-ink">
+                  貨款月結紀錄
+                </h2>
 
-              <p className="mt-1 text-[10px] text-muted">
-                每個廠商每個月份一張貨款月結單。
-              </p>
+                <p className="mt-1 text-[10px] text-muted">
+                  每個廠商每個月份一張貨款月結單。匯出待撥款月結單的完整帳號，匯出會留下操作紀錄。
+                </p>
+              </div>
+
+              <ActionButton
+                onClick={handleExportVendor}
+                disabled={
+                  !payoutBatches.some(
+                    (batch) => batch.Status === 'ready'
+                  )
+                }
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Download size={13} />
+                  匯出 CSV
+                </span>
+              </ActionButton>
             </div>
 
             {payoutBatches.length ===
@@ -1575,7 +1610,7 @@ export default function AdminFinance() {
                               }{' '}
                               ****
                               {
-                                batch.Bank_account_last4
+                                batch.Bank_account_last5
                               }
                             </p>
 

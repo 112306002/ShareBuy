@@ -380,6 +380,16 @@ export const getPayoutSignatureDetail = (params = {}) => {
 }
 
 // KOC 銀行批次轉帳 CSV
+export const exportVendorPayoutTransfers = (params = {}) => {
+  return api.get('/platform/payouts/export', {
+    params: {
+      type: 'vendor',
+      ...params,
+    },
+    responseType: 'blob',
+  })
+}
+
 export const exportKocPayoutTransfers = (params = {}) => {
   return api.get('/platform/payouts/export', {
     params: {

@@ -45,6 +45,17 @@ export default function ProfileInfo({ isKOC = false }) {
     igUsername: "",
     threadsUsername: "",
   });
+  // 後端只回傳遮蔽後的帳號；要按「變更銀行帳戶」、輸入密碼才能改
+  const [savedBank, setSavedBank] = useState({ code: "", masked: "" });
+  const [changingBank, setChangingBank] = useState(false);
+  const [bankPassword, setBankPassword] = useState("");
+  const bankEditable = editing && changingBank;
+
+  const stopChangingBank = (bank = savedBank) => {
+    setForm((f) => ({ ...f, bankCode: bank.code, bankAccount: "" }));
+    setBankPassword("");
+    setChangingBank(false);
+  };
 
   // 頁面載入時撈個人資料
   useEffect(() => {
@@ -62,11 +73,12 @@ export default function ProfileInfo({ isKOC = false }) {
             email: res.data.email || '',
             address: res.data.address || '',
             bankCode: res.data.bank_number || '',
-            bankAccount: res.data.bank_account || '',
+            bankAccount: '',
             fbUrl: res.data.fb_account || '',
             igUsername: res.data.ig_account || '',
             threadsUsername: res.data.threads_account || '',
           });
+          setSavedBank({ code: res.data.bank_number || '', masked: res.data.bank_account_masked || '' });
         }
       } catch (err) {
         console.error('載入個人資料失敗', err);
@@ -84,6 +96,10 @@ export default function ProfileInfo({ isKOC = false }) {
 
   // 確認更新：打 update_koc_profile API
   const handleUpdate = async () => {
+    if (bankEditable && (!form.bankCode || !form.bankAccount.trim() || !bankPassword)) {
+      showToast("✗ 請選擇銀行並輸入完整帳號和目前密碼");
+      return;
+    }
     try {
       const res = await api.post('/koc/profile/updateProfile', {
         user_id: user_id,
@@ -92,8 +108,9 @@ export default function ProfileInfo({ isKOC = false }) {
         phone: form.phone,
         email: form.email,
         address: form.address,
-        bank_number: form.bankCode,
-        bank_account: form.bankAccount,
+        ...(bankEditable
+          ? { bank_number: form.bankCode, bank_account: form.bankAccount.trim(), current_password: bankPassword }
+          : {}),
         fb_account: form.fbUrl,       
         ig_account: form.igUsername,  
         threads_account: form.threadsUsername,  
@@ -102,19 +119,25 @@ export default function ProfileInfo({ isKOC = false }) {
       if (res.data.success) {
         showToast("✓ 資料已更新");
         setEditing(false);
+        if (bankEditable) {
+          const account = form.bankAccount.trim();
+          const bank = { code: form.bankCode, masked: account.length > 5 ? `****${account.slice(-5)}` : "****" };
+          setSavedBank(bank);
+          stopChangingBank(bank);
+        }
       } else {
         showToast("✗ 更新失敗：" + (formatApiError(res.data.err) || '請稍後再試'));
       }
     } catch (err) {
       console.error('更新失敗', err);
-      showToast("✗ 更新失敗，請稍後再試");
+      showToast("✗ 更新失敗：" + (formatApiError(err.response?.data?.err) || '請稍後再試'));
     }
   };
 
   const clearAll = () => {
     setForm({ 
       displayName: "", realName: "", phone: "", email: "", address: "", 
-      bankCode: "", bankAccount: "", fbUrl: "", igUsername: "", threadsUsername: "" 
+      bankCode: bankEditable ? "" : form.bankCode, bankAccount: "", fbUrl: "", igUsername: "", threadsUsername: "" 
     });
     showToast("已清空所有欄位");
   };
@@ -133,7 +156,10 @@ export default function ProfileInfo({ isKOC = false }) {
       <div className="mb-6 md:mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 sm:gap-0">
         <h2 className="text-2xl md:text-[28px] font-display font-bold text-ink">個人資訊</h2>
         <button
-          onClick={() => setEditing(!editing)}
+          onClick={() => {
+            if (editing && changingBank) stopChangingBank();
+            setEditing(!editing);
+          }}
           className={`w-full sm:w-auto rounded-xl md:rounded-full px-8 py-3 text-xs md:text-sm font-bold transition-all shadow-sm ${
             editing
               ? "bg-brand text-white"
@@ -251,9 +277,9 @@ export default function ProfileInfo({ isKOC = false }) {
                 <select
                   value={form.bankCode}
                   onChange={(e) => setForm({ ...form, bankCode: e.target.value })}
-                  disabled={!editing}
+                  disabled={!bankEditable}
                   className={`w-full rounded-xl md:rounded-2xl border px-4 md:px-5 py-3 md:py-3.5 text-xs md:text-sm outline-none transition-all appearance-none ${
-                    !editing 
+                    !bankEditable 
                       ? "bg-cream border-edge text-muted cursor-not-allowed opacity-80" 
                       : "bg-white border-edge text-ink focus:border-brand focus:ring-4 focus:ring-brand/10 shadow-sm"
                   }`}
@@ -267,12 +293,32 @@ export default function ProfileInfo({ isKOC = false }) {
 
               <Field
                 label="銀行帳戶號碼"
-                value={form.bankAccount}
+                value={bankEditable ? form.bankAccount : savedBank.masked}
                 onChange={(v) => setForm({ ...form, bankAccount: v })}
-                disabled={!editing}
-                placeholder="銀行帳戶號碼"
+                disabled={!bankEditable}
+                placeholder={bankEditable ? "請輸入完整帳號" : "尚未設定"}
               />
+              {bankEditable && (
+                <Field
+                  label="目前密碼（變更銀行帳戶需要驗證）"
+                  type="password"
+                  value={bankPassword}
+                  onChange={setBankPassword}
+                  placeholder="請輸入登入密碼"
+                />
+              )}
             </div>
+            {editing && (
+              <div className="flex justify-end -mt-2 mb-6 md:mb-8">
+                <button
+                  type="button"
+                  onClick={() => (changingBank ? stopChangingBank() : setChangingBank(true))}
+                  className="text-xs md:text-sm font-bold text-brand hover:text-brand-dark"
+                >
+                  {changingBank ? "取消變更銀行帳戶" : "變更銀行帳戶"}
+                </button>
+              </div>
+            )}
           </div>
         )}
 

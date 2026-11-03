@@ -80,7 +80,7 @@ function Input({ label, ...props }) {
       </label>
 
       <input
-        className="w-full bg-mist border border-edge rounded-xl sm:rounded-2xl px-4 sm:px-5 py-3 sm:py-3.5 text-[13px] sm:text-sm font-medium text-ink outline-none focus:border-brand focus:bg-white focus:ring-4 focus:ring-brand/10 transition-all placeholder:text-muted/50 hover:border-brand/30"
+        className="w-full bg-mist border border-edge rounded-xl sm:rounded-2xl px-4 sm:px-5 py-3 sm:py-3.5 text-[13px] sm:text-sm font-medium text-ink outline-none focus:border-brand focus:bg-white focus:ring-4 focus:ring-brand/10 transition-all placeholder:text-muted/50 hover:border-brand/30 disabled:cursor-not-allowed disabled:opacity-70 disabled:hover:border-edge"
         {...props}
       />
     </div>
@@ -162,6 +162,10 @@ export default function Settings() {
     bank_account: '',
     bank_account_name: '',
   })
+  // 後端只回傳遮蔽後的帳號；要按「變更收款帳戶」、輸入密碼才能改
+  const [savedBank, setSavedBank] = useState({ code: '', name: '', masked: '' })
+  const [changingBank, setChangingBank] = useState(false)
+  const [bankPassword, setBankPassword] = useState('')
   const storeWindowRef = useRef(null)
   const pageRef = useRef(null)
   const [activeSection, setActiveSection] = useState(SETTINGS_SECTIONS[0].id)
@@ -222,9 +226,14 @@ export default function Settings() {
           return_receiver_phone: vendor.return_receiver_phone || '',
 
           bank_code: vendor.bank_code || '',
-          bank_account: vendor.bank_account || '',
+          bank_account: '',
           bank_account_name:
             vendor.bank_account_name || '',
+        })
+        setSavedBank({
+          code: vendor.bank_code || '',
+          name: vendor.bank_account_name || '',
+          masked: vendor.bank_account_masked || '',
         })
       } catch (err) {
         setError(
@@ -413,20 +422,26 @@ export default function Settings() {
         return
       }
 
-      if (
-        profile.bank_account &&
-        !profile.bank_code
-      ) {
-        setError('請填寫銀行代碼')
-        return
-      }
+      if (changingBank) {
+        if (!profile.bank_code) {
+          setError('請填寫銀行代碼')
+          return
+        }
 
-      if (
-        profile.bank_account &&
-        !profile.bank_account_name.trim()
-      ) {
-        setError('請填寫銀行戶名')
-        return
+        if (!profile.bank_account.trim()) {
+          setError('請輸入完整銀行帳號')
+          return
+        }
+
+        if (!profile.bank_account_name.trim()) {
+          setError('請填寫銀行戶名')
+          return
+        }
+
+        if (!bankPassword) {
+          setError('請輸入目前密碼')
+          return
+        }
       }
 
       await updateVendorProfile({
@@ -469,15 +484,27 @@ export default function Settings() {
           profile.return_receiver_name.trim(),
         return_receiver_phone: returnReceiverPhone,
 
-        bank_code:
-          profile.bank_code.trim(),
-
-        bank_account:
-          profile.bank_account.trim(),
-
-        bank_account_name:
-          profile.bank_account_name.trim(),
+        ...(changingBank
+          ? {
+              bank_code: profile.bank_code.trim(),
+              bank_account: profile.bank_account.trim(),
+              bank_account_name: profile.bank_account_name.trim(),
+              current_password: bankPassword,
+            }
+          : {}),
       })
+
+      if (changingBank) {
+        const newAccount = profile.bank_account.trim()
+        setSavedBank({
+          code: profile.bank_code.trim(),
+          name: profile.bank_account_name.trim(),
+          masked: newAccount.length > 5 ? `****${newAccount.slice(-5)}` : '****',
+        })
+        setProfile(previous => ({ ...previous, bank_account: '' }))
+        setChangingBank(false)
+        setBankPassword('')
+      }
 
       setMessage('資料更新成功')
     } catch (err) {
@@ -963,6 +990,7 @@ export default function Settings() {
                   label="銀行代碼"
                   name="bank_code"
                   value={profile.bank_code}
+                  disabled={!changingBank}
                   onChange={event =>
                     setProfile(previous => ({
                       ...previous,
@@ -980,7 +1008,8 @@ export default function Settings() {
                 <Input
                   label="銀行帳號"
                   name="bank_account"
-                  value={profile.bank_account}
+                  value={changingBank ? profile.bank_account : savedBank.masked}
+                  disabled={!changingBank}
                   onChange={event =>
                     setProfile(previous => ({
                       ...previous,
@@ -991,7 +1020,8 @@ export default function Settings() {
                     }))
                   }
                   inputMode="numeric"
-                  placeholder="請輸入完整銀行帳號"
+                  placeholder={changingBank ? '請輸入完整銀行帳號' : '尚未設定'}
+                  autoComplete="off"
                 />
 
 
@@ -1001,27 +1031,72 @@ export default function Settings() {
                     label="銀行戶名"
                     name="bank_account_name"
                     value={profile.bank_account_name}
+                    disabled={!changingBank}
                     onChange={handleProfileChange}
                     placeholder="需與銀行帳戶戶名完全一致"
                   />
 
                 </div>
 
+                {changingBank && (
+                  <div className="md:col-span-2">
+
+                    <Input
+                      label="目前密碼（變更收款帳戶需要驗證）"
+                      type="password"
+                      value={bankPassword}
+                      onChange={event => setBankPassword(event.target.value)}
+                      autoComplete="current-password"
+                      placeholder="請輸入登入密碼"
+                    />
+
+                  </div>
+                )}
+
               </div>
 
 
-              <div className="pt-2 sm:pt-4 flex justify-end">
+              <div className="pt-2 sm:pt-4 flex flex-col sm:flex-row justify-end gap-3">
 
-                <Button
-                  variant="brand"
-                  onClick={handleSaveProfile}
-                  disabled={saving}
-                  className="w-full sm:w-auto"
-                >
-                  {saving
-                    ? '儲存中...'
-                    : '儲存收款帳戶'}
-                </Button>
+                {changingBank ? (
+                  <>
+                    <Button
+                      onClick={() => {
+                        setProfile(previous => ({
+                          ...previous,
+                          bank_code: savedBank.code,
+                          bank_account: '',
+                          bank_account_name: savedBank.name,
+                        }))
+                        setBankPassword('')
+                        setChangingBank(false)
+                      }}
+                      disabled={saving}
+                      className="w-full sm:w-auto border border-edge bg-white text-ink hover:bg-mist"
+                    >
+                      取消
+                    </Button>
+
+                    <Button
+                      variant="brand"
+                      onClick={handleSaveProfile}
+                      disabled={saving}
+                      className="w-full sm:w-auto"
+                    >
+                      {saving
+                        ? '儲存中...'
+                        : '儲存收款帳戶'}
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    variant="brand"
+                    onClick={() => setChangingBank(true)}
+                    className="w-full sm:w-auto"
+                  >
+                    變更收款帳戶
+                  </Button>
+                )}
 
               </div>
 

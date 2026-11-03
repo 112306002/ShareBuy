@@ -1086,7 +1086,7 @@ export default function Finance() {
                   }{' '}
                   ****
                   {
-                    selectedBatch.bank_account_last4 ||
+                    selectedBatch.bank_account_last5 ||
                     '—'
                   }
                   <br />

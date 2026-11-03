@@ -3,6 +3,7 @@ from datetime import timedelta
 from urllib.parse import urlencode
 
 from django.conf import settings
+from api.bank_accounts import bank_info_changed, deny_bank_change, mask_bank_account
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.http import HttpResponseRedirect
@@ -119,7 +120,7 @@ def get_koc_profile(request):
         "approval_status": koc.approval_status if koc else None,
         "reject_reason": koc.reject_reason if koc else None,
         "address": koc.address if koc else None,
-        "bank_account": koc.bank_account if koc else None,
+        "bank_account_masked": mask_bank_account(koc.bank_account) if koc else '',
         "bank_number": koc.bank_number if koc else None,
         "ig_account": koc.ig_account if koc else None,
         "fb_account": koc.fb_account if koc else None,
@@ -155,6 +156,12 @@ def update_koc_profile(request):
             "success": False,
             "err": "此使用者尚未成為 KOC"
         }, status=http_status.HTTP_404_NOT_FOUND)
+
+    # 要先檢查，密碼錯就整筆都不存
+    if bank_info_changed({"bank_account": koc.bank_account, "bank_number": koc.bank_number}, data):
+        denied = deny_bank_change(f"koc:{koc.koc_id}", user.password, data.get('current_password'))
+        if denied:
+            return denied
 
     # 更新 User 表欄位
     if data.get('user_name'):

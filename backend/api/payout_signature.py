@@ -27,6 +27,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 
+from api.bank_accounts import mask_bank_account
 from api.models import PayoutSignature
 from api.r2_storage import download_private_bytes, upload_private_bytes
 
@@ -220,6 +221,13 @@ def load_signature_image(sig):
     return SIGNATURE_IMAGE_PREFIX + base64.b64encode(raw).decode('ascii'), image_valid
 
 
+def _masked_payload(payload):
+    # 舊的簽核紀錄存了完整帳號，紀錄本身不能改（會對不上 record_hash），只在輸出時遮蔽
+    if isinstance(payload, dict) and payload.get('bank_account'):
+        return {**payload, 'bank_account': mask_bank_account(payload['bank_account'])}
+    return payload
+
+
 def serialize_payout_signature(sig, include_image=False):
     data = {
         'Signature_id': sig.signature_id,
@@ -234,7 +242,7 @@ def serialize_payout_signature(sig, include_image=False):
         'Action_label': ACTION_LABELS.get(sig.action, sig.action),
         'Amount': float(sig.amount),
         'Payee_name': sig.payee_name,
-        'Payload': sig.payload,
+        'Payload': _masked_payload(sig.payload),
         'Statement': sig.statement,
         'Auth_method': sig.auth_method,
         'Ip_address': sig.ip_address,
