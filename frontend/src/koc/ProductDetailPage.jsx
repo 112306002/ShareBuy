@@ -7,6 +7,7 @@ import { trackAddToCart } from '../analytics';
 import ProductBriefFiles from '../ProductBriefFiles';
 import CollapsibleContent from '../CollapsibleContent';
 import { quantityUnitPrice } from '../shopping/quantityPrice';
+import { couponDiscountText } from './couponDiscount';
 
 // 商品選項按鈕（一層、兩層共用）：售完的灰掉、劃線、不能點
 function OptionButton({ label, active, soldOut, onClick }) {
@@ -603,16 +604,14 @@ export default function ProductDetailPage({
                   {/* 優惠折扣只給這個活動接案成功的 KOC 看（後端決定）；還沒接案的 KOC 顯示解鎖提示，消費者不顯示 */}
                   {campaignData.discount_unlocked ? (
                     <div>
-                      <h3 className="font-bold text-ink mb-1 md:mb-2">優惠折扣</h3>
+                      <h3 className="font-bold text-ink mb-1 md:mb-2">優惠碼折扣</h3>
                       <p className="text-brand font-medium">
-                        {campaignData.discount_type === 'percentage'
-                          ? `${campaignData.discount_value}% off`
-                          : `每筆訂單折 $${campaignData.discount_value}`}
+                        {couponDiscountText(campaignData.discount_type, campaignData.discount_value) || '—'}
                       </p>
                     </div>
                   ) : userRole === 'koc' && (
                     <div>
-                      <h3 className="font-bold text-ink mb-1 md:mb-2">優惠折扣</h3>
+                      <h3 className="font-bold text-ink mb-1 md:mb-2">優惠碼折扣</h3>
                       <p className="inline-flex items-center gap-1.5 text-muted">
                         <Lock size={13} className="shrink-0" /> 接案成功後解鎖
                       </p>

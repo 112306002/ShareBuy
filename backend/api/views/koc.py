@@ -898,8 +898,18 @@ def mission_get_detail(request):
         "draft_content": draft.text_content if draft else None,  # 新增這個
         "promotion_code": coupon.promotion_code if coupon else None,
         "coupon_status": coupon.status if coupon else None,
+        # 這組優惠碼的折扣（平台設定），任務頁顯示給 KOC 推廣時參考
+        **_mission_coupon_discount(mission),
         "earnings_total": earnings_total,
     }, status=http_status.HTTP_200_OK)
+
+def _mission_coupon_discount(mission):
+    rule = CampaignProduct.objects.filter(campaign_id=mission.application.campaign_id).order_by("pk").first()
+    return {
+        "discount_type": rule.discount_type if rule else None,
+        "discount_value": float(rule.discount_value) if rule else None,
+    }
+
 
 def _mission_promo_copy(campaign):
     """
