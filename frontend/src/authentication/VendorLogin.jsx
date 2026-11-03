@@ -328,7 +328,7 @@ export default function VendorLogin() {
                     value={form.email}
                     onChange={handleChange}
                     placeholder="公司聯絡信箱"
-                    autoComplete="email"
+                    autoComplete="username"
                     required
                     className="w-full bg-white/70 backdrop-blur-sm border border-edge rounded-xl md:rounded-2xl py-3 md:py-3.5 pl-10 md:pl-11 pr-4 text-sm outline-none transition-all duration-300 placeholder:text-muted/50 focus:border-brand focus:bg-white focus:ring-4 focus:ring-brand/10 hover:border-ink/30 font-medium text-ink"
                   />
@@ -414,6 +414,7 @@ export default function VendorLogin() {
                 value={form.password}
                 onChange={handleChange}
                 placeholder="密碼"
+                autoComplete={isLogin ? "current-password" : "new-password"}
                 required
                 className="w-full bg-white/70 backdrop-blur-sm border border-edge rounded-xl md:rounded-2xl py-3 md:py-3.5 pl-10 md:pl-11 pr-4 text-sm outline-none transition-all duration-300 placeholder:text-muted/50 focus:border-brand focus:bg-white focus:ring-4 focus:ring-brand/10 hover:border-ink/30 font-medium text-ink"
               />

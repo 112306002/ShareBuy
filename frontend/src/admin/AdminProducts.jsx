@@ -1,7 +1,7 @@
 import { API_BASE_URL } from '../config';
 import React, { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Plus, Search, LayoutGrid, List, Edit3, Trash2, X, Package, ShoppingCart, TrendingUp, Archive } from 'lucide-react'
+import { Plus, Search, LayoutGrid, List, Edit3, Trash2, X, Package, ShoppingCart, TrendingUp, Archive, Check, ChevronLeft, ChevronRight } from 'lucide-react'
 import { formatCurrency, cn } from '../vendor/lib/utils'
 import { getAdminVendorList, getAdminProductList, createAdminProduct, deleteAdminProduct, updateAdminProduct } from '../api/platform'
 import { useToast } from '../vendor/components/ui/Toast'
@@ -160,6 +160,9 @@ function CostTag({ costPrice }) {
 }
 
 
+// 新增／修改商品分成四頁，避免所有欄位擠在同一頁
+const PRODUCT_STEPS = ['基本資訊', '商品規格', '價格庫存', '退貨設定']
+
 // ─── 簡化版的新增商品 Modal (存入資料庫) ──────────────────────────────────────────
 function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptions = [] }) {
   const { toast } = useToast()
@@ -173,6 +176,9 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
   const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [step, setStep] = useState(0)
+  const [attempted, setAttempted] = useState(false)
+  const bodyRef = useRef(null)
 
   const productNameError = validateProductNameForEcpay(form.name)
   const set = k => e => setForm(f => ({ ...f, [k]: e.target.value }))
@@ -219,7 +225,14 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
       setForm(emptyForm)
     }
     setError('')
+    setStep(0)
+    setAttempted(false)
   }, [editingProduct, open])
+
+  // 換頁時回到最上面
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ top: 0 })
+  }, [step])
 
   async function finish() {
     try {
@@ -231,7 +244,13 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
         || validateOptions(form)
         || validateQuantityPrices(form)
         || costPriceError
-      if (validationError) { setError(validationError); toast.error(validationError); return; }
+      if (validationError) {
+        setAttempted(true)
+        // 自動跳到有問題的那一頁
+        const badStep = stepErrors.findIndex(Boolean)
+        if (badStep >= 0) setStep(badStep)
+        setError(validationError); toast.error(validationError); return;
+      }
       setSaving(true)
       await onComplete(form)
       setForm(emptyForm)
@@ -254,11 +273,26 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
   const salePrice = Number(form.discountedPrice || form.price || 0)
   const costAboveSale = !costPriceError && salePrice > 0 && costNumber > salePrice
 
+  // 每一頁各自的錯誤（只用來決定跳到哪頁、在分頁上顯示紅點，檢查規則跟送出時相同）
+  const optionsError = validateOptions(form)
+  const optionsErrorOnPriceStep = /庫存|售價|價格|成本/.test(optionsError || '')
+  const stepErrors = [
+    productNameError,
+    optionsErrorOnPriceStep ? '' : optionsError,
+    (!form.price ? '請填寫售價' : '')
+      || (!form.hasOptions && form.stock === '' ? '請填寫庫存' : '')
+      || (optionsErrorOnPriceStep ? optionsError : '')
+      || validateQuantityPrices(form)
+      || costPriceError,
+    '',
+  ]
+  const lastStep = PRODUCT_STEPS.length - 1
+
   if (!open) return null
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200">
       <div className="absolute inset-0 bg-ink/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-3xl bg-white rounded-[1.5rem] sm:rounded-[2rem] shadow-2xl overflow-hidden border border-edge animate-in zoom-in-95 duration-300 flex flex-col max-h-[95vh] sm:max-h-[92vh]">
+      <div className="relative w-full max-w-3xl bg-white rounded-[1.5rem] sm:rounded-[2rem] shadow-2xl overflow-hidden border border-edge animate-in zoom-in-95 duration-300 flex flex-col h-[95vh] sm:h-[min(92vh,760px)]">
 
         <div className="px-4 sm:px-8 pt-5 sm:pt-8 pb-4 sm:pb-5 border-b border-edge bg-mist flex justify-between items-start sm:items-center shrink-0">
           <div>
@@ -270,8 +304,34 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
           <button onClick={onClose} className="p-2 rounded-full text-muted hover:bg-edge hover:text-ink transition-colors -mr-2 sm:mr-0"><X size={18}/></button>
         </div>
 
-        <div className="px-4 sm:px-8 py-5 sm:py-6 overflow-y-auto flex-1 space-y-6">
-          <FormSection step="1" title="基本資訊" description="商品照片、名稱與分類，會顯示在商城與 KOC 申請頁。">
+        <div className="flex gap-1 border-b border-edge bg-mist px-2 sm:px-8 shrink-0">
+          {PRODUCT_STEPS.map((label, i) => {
+            const active = step === i
+            const hasError = attempted && stepErrors[i]
+            return (
+              <button
+                key={label}
+                type="button"
+                onClick={() => setStep(i)}
+                className={`relative flex flex-1 flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 border-b-[3px] px-1 py-2.5 sm:py-3.5 text-[11px] sm:text-sm font-bold whitespace-nowrap transition-colors ${
+                  active ? 'border-brand text-brand' : 'border-transparent text-muted hover:text-ink'
+                }`}
+              >
+                <span className={`flex h-5 w-5 sm:h-6 sm:w-6 items-center justify-center rounded-full text-[10px] sm:text-xs font-black ${
+                  active ? 'bg-brand text-white' : i < step ? 'bg-brand-soft text-brand' : 'bg-edge text-muted'
+                }`}>
+                  {i < step && !hasError ? <Check size={12} strokeWidth={3} /> : i + 1}
+                </span>
+                {label}
+                {hasError && <span className="absolute right-1 top-1.5 sm:static h-1.5 w-1.5 rounded-full bg-red-600" />}
+              </button>
+            )
+          })}
+        </div>
+
+        <div ref={bodyRef} className="px-4 sm:px-8 py-5 sm:py-6 overflow-y-auto flex-1 space-y-6">
+          {step === 0 && (
+          <FormSection title="基本資訊" description="商品照片、名稱與分類，會顯示在商城與 KOC 申請頁。">
             <ProductImagesField
               imageUrls={form.imageUrls}
               onChange={urls => setForm(prev => ({ ...prev, imageUrls: urls, imageUrl: urls[0] || '', thumbnail: urls[0] || '📦' }))}
@@ -305,13 +365,16 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
             </div>
             <Input label="廠商料號（選填）" value={form.vendorSku} onChange={set('vendorSku')} placeholder="廠商 ERP 裡的料號，串接 ERP 時用來對庫存" />
           </FormSection>
+          )}
 
-          <FormSection step="2" title="商品規格" description="先選這個商品是單一規格，還是有顏色、尺寸等多種選項（最多兩層）。">
+          {step === 1 && (
+          <FormSection title="商品規格" description="先選這個商品是單一規格，還是有顏色、尺寸等多種選項（最多兩層）。">
             <ProductSpecField form={form} setForm={setForm} />
           </FormSection>
+          )}
 
+          {step === 2 && (
           <FormSection
-            step="3"
             title="價格與庫存"
             description={form.hasOptions ? '預設所有選項同價；庫存在下表各選項分別填寫。' : '填寫售價與庫存。'}
           >
@@ -351,8 +414,10 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
               </div>
             )}
           </FormSection>
+          )}
 
-          <FormSection step="4" title="七天鑑賞期退貨" description="依消保法規定，不可退貨須為法定例外情況之一。">
+          {step === 3 && (
+          <FormSection title="七天鑑賞期退貨" description="依消保法規定，不可退貨須為法定例外情況之一。">
             <div className="flex flex-col gap-1.5 w-full">
               <div className="flex gap-3">
                 <button
@@ -397,22 +462,34 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
               )}
             </div>
           </FormSection>
+          )}
         </div>
 
         {/* 錯誤訊息放在按鈕正上方：以前放在表單最底下，表單長的時候看不到，按了像沒反應 */}
         {error && (
           <p className="px-4 sm:px-8 py-2.5 border-t border-red-100 bg-red-50 text-sm font-bold text-red-600 shrink-0">{error}</p>
         )}
-        <div className="px-4 sm:px-8 py-4 sm:py-5 border-t border-edge flex flex-col sm:flex-row gap-3 sm:gap-4 bg-mist justify-end shrink-0">
-          <Button variant="ghost" onClick={onClose} className="w-full sm:w-auto order-2 sm:order-1">取消</Button>
-          <Button
-            variant="brand"
-            onClick={finish}
-            disabled={saving}
-            className="w-full sm:w-auto order-1 sm:order-2"
-          >
-            {saving ? '儲存中...' : editingProduct ? '儲存修改' : '新增商品'}
-          </Button>
+        <div className="px-4 sm:px-8 py-3.5 sm:py-5 border-t border-edge flex items-center justify-between gap-3 bg-mist shrink-0">
+          {step === 0 ? (
+            <Button variant="ghost" onClick={onClose}>取消</Button>
+          ) : (
+            <Button variant="ghost" onClick={() => setStep(step - 1)} className="gap-1"><ChevronLeft size={16} />上一步</Button>
+          )}
+          <div className="flex items-center gap-2 sm:gap-3">
+            <span className="hidden sm:inline text-xs font-bold text-muted">{step + 1} / {PRODUCT_STEPS.length}</span>
+            {editingProduct && step < lastStep && (
+              <Button variant="outline" onClick={finish} disabled={saving}>
+                {saving ? '儲存中...' : '儲存修改'}
+              </Button>
+            )}
+            {step < lastStep ? (
+              <Button variant="brand" onClick={() => setStep(step + 1)} className="gap-1 px-5">下一步<ChevronRight size={16} /></Button>
+            ) : (
+              <Button variant="brand" onClick={finish} disabled={saving} className="px-5">
+                {saving ? '儲存中...' : editingProduct ? '儲存修改' : '新增商品'}
+              </Button>
+            )}
+          </div>
         </div>
       </div>
     </div>

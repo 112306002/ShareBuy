@@ -52,6 +52,8 @@ from .views.platform import (
     get_all_missions,
     get_earnings_tracking,
     admin_list_vendor_receivables,
+    admin_list_pending_vendor_adjustments,
+    admin_list_finance_vendors,
     admin_list_monthly_payout_ready_vendors,
     admin_generate_vendor_payout_batch,
     admin_list_vendor_payout_batches,
@@ -192,6 +194,8 @@ urlpatterns = [
 
     # Vendor 貨款月結：ShareBuy 依成本價每月撥款給廠商
     path('platform/vendor/receivables', admin_list_vendor_receivables, name='platform-vendor-receivables'),
+    path('platform/vendor/payout-adjustments/pending', admin_list_pending_vendor_adjustments, name='platform-vendor-payout-adjustments-pending'),
+    path('platform/vendor/finance-list', admin_list_finance_vendors, name='platform-vendor-finance-list'),
     path('platform/vendor/payout-batches/ready', admin_list_monthly_payout_ready_vendors, name='platform-vendor-payout-batches-ready'),
     path('platform/vendor/payout-batch/generate', admin_generate_vendor_payout_batch, name='platform-vendor-payout-batch-generate'),
     path('platform/vendor/payout-batches', admin_list_vendor_payout_batches, name='platform-vendor-payout-batches'),

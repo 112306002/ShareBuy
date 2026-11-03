@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, Users, Store, UserCheck,
-  ClipboardList, CreditCard, LogOut, History,
+  ClipboardList, CreditCard, Banknote, LogOut, History,
   ShieldAlert, Headset, FileText, Menu, X,
   ChevronLeft, ChevronRight, ShieldCheck, Package, Megaphone, RotateCcw, ShoppingBag
 } from 'lucide-react';
@@ -23,7 +23,8 @@ import AdminCampaigns from './admin/AdminCampaigns';
 import AdminReturns from './admin/AdminReturns';
 import AdminOrders from './admin/AdminOrders';
 import AdminMissions from './admin/AdminMissions';
-import AdminFinance from './admin/AdminFinance';
+import AdminVendorFinance from './admin/AdminVendorFinance';
+import AdminKocFinance from './admin/AdminKocFinance';
 import AdminLogs from './admin/AdminLogs';
 import AdminSupport from './admin/AdminSupport';
 import AdminTaxForms from './admin/AdminTaxForms';
@@ -152,7 +153,8 @@ export default function AdminApp() {
     { id: 'support', group: '訂單客服', label: '客服聊天室', icon: <Headset size={20} />, path: '/admin/support', roles: ['super_admin', 'support'] },
     { id: 'orders', group: '訂單客服', label: '訂單管理', icon: <ShoppingBag size={20} />, path: '/admin/orders', roles: ['super_admin', 'support', 'finance'] },
     { id: 'returns', group: '訂單客服', label: '退貨處理', icon: <RotateCcw size={20} />, path: '/admin/returns', roles: ['super_admin', 'support'] },
-    { id: 'finance', group: '財務', label: '財務與撥款', icon: <CreditCard size={20} />, path: '/admin/finance', roles: ['super_admin', 'finance'] },
+    { id: 'vendorFinance', group: '財務', label: '廠商財務管理', icon: <CreditCard size={20} />, path: '/admin/finance/vendor', roles: ['super_admin', 'finance'] },
+    { id: 'kocFinance', group: '財務', label: 'KOC 財務管理', icon: <Banknote size={20} />, path: '/admin/finance/koc', roles: ['super_admin', 'finance'] },
     { id: 'taxForms', group: '財務', label: '勞報單審核', icon: <FileText size={20} />, path: '/admin/tax-forms', roles: ['super_admin', 'finance'] },
     { id: 'logs', group: 'system', label: '操作紀錄', icon: <History size={20} />, path: '/admin/logs', roles: ['super_admin', 'reviewer', 'finance', 'catalog', 'support'] },
     { id: 'security', group: 'system', label: '登入與安全性', icon: <ShieldCheck size={20} />, path: '/admin/security', roles: ['super_admin', 'reviewer', 'finance', 'catalog', 'support'] },
@@ -424,9 +426,15 @@ export default function AdminApp() {
               </ProtectedRoute>
             } />
 
-            <Route path="/finance" element={
+            <Route path="/finance/vendor" element={
               <ProtectedRoute allowedRoles={['super_admin', 'finance']} adminRole={adminRole}>
-                <AdminFinance />
+                <AdminVendorFinance />
+              </ProtectedRoute>
+            } />
+
+            <Route path="/finance/koc" element={
+              <ProtectedRoute allowedRoles={['super_admin', 'finance']} adminRole={adminRole}>
+                <AdminKocFinance />
               </ProtectedRoute>
             } />
 

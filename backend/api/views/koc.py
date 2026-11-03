@@ -1358,6 +1358,9 @@ def get_mission_stage_counts(request):
     sync_expired_promoting_missions()
 
     user_id = request.query_params.get('User_id')
+    # 跟 get_application_list 用同一套前置處理，不然徽章數字會把「已經超時自動
+    # 核准、只是還沒被任何列表 API 觸發轉換」的申請也算進去，跟列表對不起來
+    _auto_approve_overdue_for_user(user_id)
 
     if not user_id:
         return Response({
