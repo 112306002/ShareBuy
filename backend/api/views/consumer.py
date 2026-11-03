@@ -24,14 +24,20 @@ from api.product_options import active_options, product_image_urls, serialize_op
 
 
 def _has_active_campaign(product_id):
-    """商品是否目前綁定一個「進行中」的活動（狀態 active 且落在 start_date ~ end_date 之間）"""
+    """
+    商品是否還能透過活動被看到／加入購物車：活動在 start_date ~ end_date 之間（狀態
+    'active'），或活動剛結束、狀態已被排程工作轉成 'closed'，但還在 promo_days 寬限期內
+    （跟 checkout 套用優惠碼時的 _is_campaign_promo_expired 用同一套規則——優惠碼在寬限期
+    內都還能用，商品本身卻在這段期間就查不到的話，KOC 推廣連結跟已發出的優惠碼在寬限期內
+    會直接失效，跟原本「寬限期內仍可推廣/折抵」的設計互相矛盾）。
+    """
     now = timezone.now()
-    return CampaignProduct.objects.filter(
+    candidates = CampaignProduct.objects.filter(
         product_id=product_id,
-        campaign__status='active',
+        campaign__status__in=['active', 'closed'],
         campaign__start_date__lte=now,
-        campaign__end_date__gte=now
-    ).exists()
+    ).select_related('campaign')
+    return any(not _is_campaign_promo_expired(cp.campaign) for cp in candidates)
 
 
 def _is_campaign_promo_expired(campaign):

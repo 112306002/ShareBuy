@@ -204,11 +204,13 @@ function ProductDetailRoute({ userRole, onAddToCart, onBuyNow, favorites, onTogg
     let cancelled = false;
     const fetchProduct = async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/consumer/products`);
-        const data = await res.json();
-        const found = Array.isArray(data) ? data.find(p => String(p.Product_id) === String(id)) : null;
+        // 直接查單一商品（而不是撈整個商城列表再用 id 比對）：KOC 推廣連結、分享連結
+        // 都是這樣落地的，商品只要還在「活動結束後的寬限期」內就查得到，不受商城
+        // 列表只顯示「活動仍在進行中」商品的較嚴格篩選影響。
+        const res = await fetch(`${API_BASE_URL}/api/consumer/product/detail?Product_id=${encodeURIComponent(id)}`)
+        const data = res.ok ? await res.json() : null
         if (!cancelled) {
-          if (found) setProduct(found);
+          if (data && data.Product_id) setProduct(data);
           else navigate('/shop', { replace: true });
         }
       } catch (err) {
