@@ -277,8 +277,12 @@ def selling_price(product, option=None):
 
 
 def price_range(product):
-    """商品的售價範圍 (最低, 最高)：選項有不同售價時列表顯示「NT$590 起」，沒選項時兩個值一樣。"""
+    """
+    商品的售價範圍 (最低, 最高)：選項有不同售價或有買多優惠時列表顯示「NT$590 起」，都沒有時兩個值一樣。
+    買多優惠的最低價是最高級距的單價。
+    """
     prices = [selling_price(product, option) for option in active_options(product)] or [selling_price(product)]
+    prices += [tier['unit_price'] for tier in product.quantity_prices or []]
     return min(prices), max(prices)
 
 

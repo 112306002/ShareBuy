@@ -8,6 +8,7 @@ import TierProgressCard from './TierProgressCard';
 import AiCheckPanel from './AiCheckPanel';
 import ProductBriefFiles from '../ProductBriefFiles';
 import CollapsibleContent from '../CollapsibleContent';
+import { couponDiscountText } from './couponDiscount';
 
 function InfoTooltip({ text }) {
   return (
@@ -378,6 +379,7 @@ export default function TaskDetailPage({ task, onBack }) {
   const stage = STAGE_NUM_TO_KEY[detail.stage];
   const linkFeedback = stage === 'publishing' ? detail?.vendor_feedback : null;
   const promoCode = detail?.promotion_code || task.promoCode || null;
+  const discountText = couponDiscountText(detail?.discount_type, detail?.discount_value);
 
   const handleCopyPromoLink = () => {
     if (!promoCode) return;
@@ -497,8 +499,17 @@ export default function TaskDetailPage({ task, onBack }) {
                   )}
                 </div>
               </div>
+              {discountText && (
+                <>
+                  <div className="hidden md:block w-px h-8 bg-edge"></div>
+                  <div className="border-t border-edge md:border-0 pt-3 md:pt-0">
+                    <p className="text-muted text-[10px] xl:text-xs font-bold mb-1">優惠碼折扣</p>
+                    <p className="font-mono text-sm xl:text-base font-bold text-brand">{discountText}</p>
+                  </div>
+                </>
+              )}
               <div className="hidden md:block w-px h-8 bg-edge"></div>
-              <div className="col-span-2 md:col-span-1 border-t border-edge md:border-0 pt-3 md:pt-0">
+              <div className={`${discountText ? '' : 'col-span-2'} md:col-span-1 border-t border-edge md:border-0 pt-3 md:pt-0`}>
                 <p className="text-muted text-[10px] xl:text-xs font-bold mb-1">{isPromoting ? '目前累積分潤' : '預估分潤收益'}</p>
                 <p className="font-mono font-semibold text-sm xl:text-base text-gold">
                   {isPromoting ? `NT$ ${earningsTotal.toLocaleString()}` : `NT$ ${task.reward || '依實際轉換計算'}`}

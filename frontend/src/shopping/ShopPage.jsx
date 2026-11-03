@@ -21,7 +21,7 @@ export function formatNTD(amount) {
   return `NT$${Number.isFinite(value) ? Math.round(value).toLocaleString("zh-TW") : "0"}`;
 }
 
-// 選項有不同售價時顯示「NT$590 起」（price_min／price_max 由後端算好），否則照原本顯示售價
+// 選項有不同售價或有買多優惠時顯示「NT$590 起」（price_min／price_max 由後端算好），否則照原本顯示售價
 export const priceText = (p) =>
   p.price_max > p.price_min ? `${formatNTD(p.price_min)} 起` : formatNTD(p.discounted_price || p.price);
 

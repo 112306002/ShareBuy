@@ -161,3 +161,19 @@ class QuantityPricesTest(TestCase):
 
         res = self.client.get('/api/consumer/cart/view', {'User_id': self.buyer.user_id})
         self.assertEqual(res.json()['items'][0]['quantity_prices'], TIERS)
+
+    def test_price_range_shows_lowest_tier_price(self):
+        product = self._product()
+        plain = self._product(product_name='沒有優惠', quantity_prices=[])
+        now = timezone.now()
+        campaign = Campaigns.objects.create(vendor=self.vendor, name='活動', budget=1000, reward_type='cash',
+                                            start_date=now - timedelta(days=1), end_date=now + timedelta(days=5))
+        CampaignProduct.objects.create(campaign=campaign, product=product)
+        CampaignProduct.objects.create(campaign=campaign, product=plain)
+
+        listed = {p['Product_id']: p for p in self.client.get('/api/consumer/products').json()}
+        self.assertEqual((listed[product.product_id]['price_min'], listed[product.product_id]['price_max']), (800, 1000))
+        self.assertEqual((listed[plain.product_id]['price_min'], listed[plain.product_id]['price_max']), (1000, 1000))
+        detail = self.client.get('/api/consumer/product/detail', {'Product_id': product.product_id}).json()
+        self.assertEqual((detail['price_min'], detail['price_max']), (800, 1000))
+
