@@ -113,12 +113,12 @@ function Thumb({ emoji, size = 'md' }) {
   )
 }
 
-function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }) {
+function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg', fixedHeight = false }) {
   if (!open) return null
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200">
       <div className="absolute inset-0 bg-ink/60 backdrop-blur-sm" onClick={onClose} />
-      <div className={cn("relative w-full bg-white rounded-[1.5rem] sm:rounded-[2rem] shadow-2xl overflow-hidden border border-edge animate-in zoom-in-95 duration-300 flex flex-col max-h-[95vh] sm:max-h-[90vh]", maxWidth)}>
+      <div className={cn("relative w-full bg-white rounded-[1.5rem] sm:rounded-[2rem] shadow-2xl overflow-hidden border border-edge animate-in zoom-in-95 duration-300 flex flex-col", fixedHeight ? "h-[95vh] sm:h-[min(90vh,780px)]" : "max-h-[95vh] sm:max-h-[90vh]", maxWidth)}>
         {title && (
           <div className="px-4 sm:px-8 pt-5 sm:pt-8 pb-4 sm:pb-5 border-b border-edge bg-mist flex justify-between items-center shrink-0">
             <h2 className="font-display text-lg sm:text-2xl font-bold text-ink">{title}</h2>
@@ -131,7 +131,7 @@ function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }) {
   )
 }
 
-const STEPS = ['任務與時程', '推廣商品', '分潤與折扣', '確認發佈']
+const STEPS = ['任務與時程', '推廣商品', '推廣文案', '分潤與折扣', '確認發佈']
 
 const REVIEW_MODE_OPTIONS = [
   { value: 'vendor', label: '廠商確認', hint: '廠商在「申請確認」自己確認合作或婉拒 KOC 的接案申請' },
@@ -698,7 +698,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
   if (!open) return null
   return (
-    <Modal open={open} onClose={onClose} maxWidth="max-w-xl">
+    <Modal open={open} onClose={onClose} maxWidth="max-w-xl" fixedHeight>
       <div className="px-4 sm:px-8 pt-6 sm:pt-8 pb-4 sm:pb-5 border-b border-edge bg-mist shrink-0">
         <div className="flex items-center justify-between mb-4 sm:mb-6">
           <h2 className="font-display text-xl sm:text-2xl font-bold text-ink">
@@ -1091,8 +1091,18 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
             </>
           )}
 
+        </>}
+
+        {step === 2 && <>
+          {form.prodName && (
+            <div className="flex items-center gap-2 rounded-xl bg-mist border border-edge px-4 py-2.5 text-xs font-bold text-muted">
+              推廣商品
+              <span className="text-ink truncate">{form.prodName}</span>
+            </div>
+          )}
+
           {/* ── 商品簡介與給 KOC 的推廣文案 ── */}
-          <div className="pt-4 mt-2 border-t border-edge flex flex-col gap-4">
+          <div className="flex flex-col gap-4">
             <div>
               <div className="text-sm font-bold text-ink">商品簡介與推廣文案</div>
               <p className="text-[11px] text-muted mt-0.5">
@@ -1202,7 +1212,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
           </div>
         </>}
 
-        {step === 2 && (
+        {step === 3 && (
           <>
             {initialData?.status === 'pending_discount' && (
               <div className="bg-mist border border-edge rounded-xl p-4 text-xs font-bold text-muted space-y-2">
@@ -1315,7 +1325,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
           </>
         )}
 
-        {step === 3 && (
+        {step === 4 && (
           <div className="space-y-4">
             <div className="bg-brand-soft border border-brand/20 rounded-2xl p-4 sm:p-5">
               <h4 className="text-xs font-black text-brand uppercase tracking-wider mb-3 flex items-center gap-2"><Calendar size={14}/> 任務週期預覽</h4>
@@ -1378,7 +1388,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 disabled={
                   (step === 0 && (!form.name || !form.startDate || !form.recruitEndDate)) ||
                   (step === 1 && (!form.prodName || hasScheduleConflict || Boolean(bundleError) || (prodMode === 'new' && Boolean(newProductCostError)))) ||
-                  (step === 2 && (form.discountValue === '' || Number(form.discountValue) <= 0 || (form.discountType === 'percentage' && Number(form.discountValue) > 100) || (form.discountType === 'fixed' && Number(form.discountValue) > originalPrice))) ||
+                  (step === 3 && (form.discountValue === '' || Number(form.discountValue) <= 0 || (form.discountType === 'percentage' && Number(form.discountValue) > 100) || (form.discountType === 'fixed' && Number(form.discountValue) > originalPrice))) ||
                   isSaving
                 }
                 className="gap-1.5 px-8 w-full sm:w-auto"
