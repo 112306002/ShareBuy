@@ -1,7 +1,7 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react'
 import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, ArrowRight, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, Search } from 'lucide-react'
-import { formatCurrency, budgetUsedPct, cn } from './lib/utils'
+import { formatCurrency, cn } from './lib/utils'
 import { getVendorProducts, getVendorBundles, createVendorBundle, getVendorCampaigns, createVendorCampaign, updateVendorCampaign, deleteVendorCampaign, getVendorApplications, reviewVendorApplication} from '../api/vendor'
 import { useToast } from './components/ui/Toast'
 import KocHistoryPanel from './KocHistoryPanel'
@@ -94,14 +94,6 @@ function Thumb({ emoji, size = 'md' }) {
   )
 }
 
-function ProgressBar({ value }) {
-  return (
-    <div className="h-1.5 bg-cream rounded-full overflow-hidden w-full">
-      <div className="h-full bg-brand rounded-full transition-all duration-1000" style={{ width: `${value}%` }} />
-    </div>
-  )
-}
-
 function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }) {
   if (!open) return null
   return (
@@ -144,7 +136,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     promoCopy: '',
     promoCopyFromDescription: false,
     promoCopyFiles: [],
-    budget: '',
 
     startDate: getTodayString(),
     recruitEndDate: '',
@@ -167,7 +158,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
     status: 'draft',
     couponUsed: false,
-    spent: 0,
     kocCount: 0,
     orders: 0,
     gmv: 0
@@ -498,7 +488,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         prodId: savedProductId,
         isBundle: prodMode === 'bundle' && Boolean(savedProductId),
         status: 'draft',
-        spent: form.spent || 0,
         kocCount: form.kocCount || 0,
         orders: form.orders || 0,
         gmv: form.gmv || 0
@@ -544,7 +533,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
           response.data.product_id || productId || form.prodId,
         isBundle: prodMode === 'bundle',
         status: response.data.status || (isEditingPublished ? form.status : 'pending_discount'),
-        spent: form.spent || 0,
         kocCount: form.kocCount || 0,
         orders: form.orders || 0,
         gmv: form.gmv || 0
@@ -577,7 +565,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       promo_copy: (form.promoCopy || '').trim(),
       promo_copy_from_description: Boolean(form.promoCopyFromDescription),
       promo_copy_files: form.promoCopyFiles || [],
-      budget: numberOrNull(form.budget),
       reward_type: 'commission',
       promo_days: numberOrNull(form.promoDays),
       start_date: form.startDate || null,
@@ -626,7 +613,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       promo_copy: form.promoCopy.trim(),
       promo_copy_from_description: Boolean(form.promoCopyFromDescription),
       promo_copy_files: form.promoCopyFiles || [],
-      budget: Number(form.budget),
       reward_type: 'commission',
 
 
@@ -699,7 +685,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         
         {step === 0 && <>
           <Input label="任務名稱 *" value={form.name} onChange={set('name')} placeholder="例：夏季防曬大作戰" />
-          <Input label="總預算 (NT$) *" type="number" value={form.budget} onChange={set('budget')} placeholder="50000" />
           
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input 
@@ -1445,7 +1430,6 @@ export default function Campaigns() {
       promoCopy: campaign.promo_copy || '',
       promoCopyFromDescription: Boolean(campaign.promo_copy_from_description),
       promoCopyFiles: campaign.promo_copy_files || [],
-      budget: Number(campaign.budget || 0),
 
       startDate: campaign.start_date || '',
       recruitEndDate: campaign.end_date || '',
@@ -1475,10 +1459,9 @@ export default function Campaigns() {
       prodImageUrl: product.image_url || '',
       thumbnail: product.image_url || '📦',
 
-      // 草稿存檔時沒填的預算 / 折扣，後端會存成 0；讀回來當成沒填
+      // 草稿存檔時沒填的折扣，後端會存成 0；讀回來當成沒填
       ...(campaign.status === 'draft'
         ? {
-            budget: Number(campaign.budget || 0) > 0 ? Number(campaign.budget) : '',
             discountValue:
               product.discount_value !== undefined && Number(product.discount_value) > 0
                 ? String(product.discount_value)
@@ -1488,7 +1471,6 @@ export default function Campaigns() {
 
       status: campaign.status || 'draft',
       couponUsed: Boolean(campaign.coupon_used),
-      spent: 0,
       kocCount: 0,
       orders: 0,
       gmv: 0
@@ -1657,7 +1639,6 @@ export default function Campaigns() {
       {view === 'grid' && section.show && (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
         {section.items.map(c => {
-          const pct = budgetUsedPct(c.spent, c.budget)
           
           let displayStatus = c.status;
           if (c.status === 'active' && c.startDate > getTodayString()) {
@@ -1694,7 +1675,7 @@ export default function Campaigns() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 sm:gap-4 text-center opacity-90">
+              <div className="grid grid-cols-2 gap-2 sm:gap-4 text-center opacity-90">
                 <div className="bg-mist border border-edge rounded-2xl p-3 sm:p-4">
                   <div className="text-[11px] font-bold text-muted mb-1.5 uppercase tracking-widest">GMV</div>
                   <div className="font-black text-xs sm:text-sm text-ink truncate">{c.status === 'draft' ? '—' : formatCurrency(c.gmv)}</div>
@@ -1702,10 +1683,6 @@ export default function Campaigns() {
                 <div className="bg-mist border border-edge rounded-2xl p-3 sm:p-4">
                   <div className="text-[11px] font-bold text-muted mb-1.5 uppercase tracking-widest">訂單</div>
                   <div className="font-black text-xs sm:text-sm text-ink">{c.status === 'draft' ? '—' : c.orders}</div>
-                </div>
-                <div className="bg-mist border border-edge rounded-2xl p-3 sm:p-4">
-                  <div className="text-[11px] font-bold text-muted mb-1.5 uppercase tracking-widest">進度</div>
-                  <div className="font-black text-xs sm:text-sm text-brand">{c.status === 'draft' ? '—' : `${pct}%`}</div>
                 </div>
               </div>
             </Card>
@@ -1720,14 +1697,13 @@ export default function Campaigns() {
             <table className="w-full text-left border-collapse min-w-[700px]">
               <thead>
                 <tr className="bg-mist border-b border-edge">
-                  {['任務名稱', '綁定商品', '狀態', 'GMV', '訂單', '進度', '操作'].map(h => (
+                  {['任務名稱', '綁定商品', '狀態', 'GMV', '訂單', '操作'].map(h => (
                     <th key={h} className="p-4 sm:p-5 text-xs font-bold text-muted tracking-widest whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-edge">
                 {section.items.map(c => {
-                  const pct = budgetUsedPct(c.spent, c.budget)
 
                   let displayStatus = c.status
                   if (c.status === 'active' && c.startDate > getTodayString()) {
@@ -1762,10 +1738,6 @@ export default function Campaigns() {
 
                       <td className="p-4 sm:p-5 text-sm font-black text-ink">
                         {c.status === 'draft' ? '—' : c.orders}
-                      </td>
-
-                      <td className="p-4 sm:p-5 text-sm font-black text-brand">
-                        {c.status === 'draft' ? '—' : `${pct}%`}
                       </td>
 
                       <td className="p-4 sm:p-5">
@@ -1860,13 +1832,7 @@ export default function Campaigns() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="border border-edge rounded-2xl p-4 sm:p-5">
-                <div className="text-xs font-bold text-muted uppercase tracking-widest mb-2">預算使用狀況</div>
-                <div className="text-2xl font-black text-ink mb-2">{formatCurrency(selectedTask.spent)}</div>
-                <ProgressBar value={budgetUsedPct(selectedTask.spent, selectedTask.budget)} />
-                <div className="text-xs text-muted font-bold mt-2 text-right">總預算 {formatCurrency(selectedTask.budget)}</div>
-              </div>
+            <div className="grid grid-cols-1 gap-4">
               <div className="border border-edge rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
                 <div>
                   <div className="text-xs font-bold text-muted uppercase tracking-widest mb-2">已參與 KOC</div>

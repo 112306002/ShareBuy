@@ -1680,7 +1680,7 @@ def _commission_base_rate(commission_tiers):
 #
 # 資料表欄位不能是空值的部分，存草稿時補預設值：
 # - start_date 沒填 → 今天；end_date 沒填 → 同 start_date
-# - budget / discount_value 沒填 → 0（前端讀回草稿時把 0 當成沒填）
+# - discount_value 沒填 → 0（前端讀回草稿時把 0 當成沒填）
 # - 分潤一律用平台設定（platform_commission_setting），廠商不能自訂
 # - 沒選商品，或新商品資料沒填完整 → 先不綁商品（不會建立半套商品出現在商城）
 
@@ -1695,7 +1695,6 @@ class VendorCampaignDraftSerializer(serializers.Serializer):
     promo_copy_files = DescriptionFilesField()
     product_description = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=5000)
     product_description_files = DescriptionFilesField()
-    budget = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, allow_null=True)
     reward_type = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     discount_type = serializers.ChoiceField(choices=["percentage", "fixed"], required=False, allow_null=True)
     discount_value = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, allow_null=True)
@@ -1847,7 +1846,6 @@ def _save_campaign_draft(request, campaign=None, platform=False):
             campaign.promo_copy_from_description = bool(data.get("promo_copy_from_description"))
             if data.get("promo_copy_files") is not None:
                 campaign.promo_copy_files = data["promo_copy_files"]
-            campaign.budget = data.get("budget") or Decimal("0")
             campaign.reward_type = data.get("reward_type") or "commission"
             campaign.promo_days = data.get("promo_days") or 7
             campaign.start_date = start_datetime
@@ -2075,7 +2073,6 @@ def _vendor_campaign_create_impl(request, platform=False):
                 promo_copy=(data.get("promo_copy") or "").strip(),
                 promo_copy_from_description=bool(data.get("promo_copy_from_description")),
                 promo_copy_files=data.get("promo_copy_files") or [],
-                budget=data["budget"],
                 reward_type=data.get(
                     "reward_type",
                     "commission"
@@ -2391,7 +2388,6 @@ def _vendor_campaign_update_impl(request, platform=False):
             campaign.promo_copy_from_description = bool(data.get("promo_copy_from_description"))
             if data.get("promo_copy_files") is not None:
                 campaign.promo_copy_files = data["promo_copy_files"]
-            campaign.budget = data["budget"]
             campaign.reward_type = data.get(
                 "reward_type",
                 "commission"
@@ -2620,7 +2616,6 @@ def _vendor_campaign_getlist_impl(request):
             "promo_copy": campaign.promo_copy,
             "promo_copy_from_description": campaign.promo_copy_from_description,
             "promo_copy_files": campaign.promo_copy_files or [],
-            "budget": str(campaign.budget),
             "reward_type": campaign.reward_type,
             "promo_days": campaign.promo_days,
             "start_date": (

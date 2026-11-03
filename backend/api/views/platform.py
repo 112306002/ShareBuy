@@ -3926,7 +3926,6 @@ def admin_vendor_detail(request):
             "Vendor_id": campaign.vendor_id,
             "Name": campaign.name,
             "Description": campaign.description,
-            "Budget": campaign.budget,
             "Reward_type": campaign.reward_type,
             "Start_date": campaign.start_date,
             "End_date": campaign.end_date,

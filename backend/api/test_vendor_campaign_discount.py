@@ -29,7 +29,7 @@ class VendorCampaignDiscountTest(TestCase):
     def _payload(self, **overrides):
         start = date.today() - timedelta(days=1)
         payload = {
-            'vendor_id': 'V00001', 'name': '活動', 'budget': '1000', 'promo_days': 7, 'status': 'active',
+            'vendor_id': 'V00001', 'name': '活動', 'promo_days': 7, 'status': 'active',
             'start_date': str(start), 'end_date': str(start + timedelta(days=30)),
             'product_id': self.product.product_id,
         }
