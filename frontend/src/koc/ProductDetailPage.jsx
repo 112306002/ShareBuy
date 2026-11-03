@@ -67,7 +67,8 @@ export default function ProductDetailPage({
     if (unitPrice !== basePrice) return `NTD$ ${unitPrice}`;
     if (selectedOption) return `NTD$ ${selectedOption.price}`;
     const { priceMin, priceMax } = productDetail;
-    if (priceMin && priceMax && priceMax > priceMin) return `NTD$ ${priceMin} – ${priceMax}`;
+    // 買多優惠有自己的級距說明，這裡還是顯示買一件的價格；範圍只給選項不同價的商品用
+    if (!quantityPrices.length && priceMin && priceMax && priceMax > priceMin) return `NTD$ ${priceMin} – ${priceMax}`;
     return productDetail.price;
   })();
   const hasOptions = options.length > 0;
