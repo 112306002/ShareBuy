@@ -2469,6 +2469,158 @@ def _vendor_campaign_update_impl(request, platform=False):
 def vendor_campaign_update(request):
     return _vendor_campaign_update_impl(request)
 
+
+# ==============================================================================
+# 活動下架／重新上架：廠商或平台都可以把一個活動暫時下架（商品不佔檔期、消費者看不到），
+# 下架當下所有還沒結案的 KOC 任務（不論是上傳作品階段還是推廣中）直接一併移到「已結案」，
+# 不算 KOC 違規——這是廠商/平台的決定，不是 KOC 沒做好。重新上架時，只要活動本身還沒
+# 真的過期（含 promo_days 寬限期），就把這些任務復原回下架前的階段；真的過期的話就不
+# 恢復，維持已結案，呼叫端要把這個狀況用 skipped_mission_count 告訴使用者。
+#
+# 'delisted' 是全新的狀態值，跟系統自動寫入的 'closed'（到期失效）是分開的語意。
+# ==============================================================================
+
+def _delist_campaign_missions(campaign):
+    """把活動底下所有還沒結案的任務記下目前階段、改成已結案。冪等（沒有符合條件的任務就是 no-op）。"""
+    missions = KOCMissionNew.objects.filter(
+        application__campaign=campaign
+    ).exclude(stage='completed')
+
+    count = 0
+    for mission in missions:
+        mission.stage_before_delist = mission.stage
+        mission.stage = 'completed'
+        mission.end_reason = 'campaign_delisted'
+        mission.save(update_fields=['stage_before_delist', 'stage', 'end_reason'])
+        count += 1
+
+    return count
+
+
+def _relist_campaign_missions(campaign):
+    """
+    把這個活動因為下架而結案的任務復原回原本階段。
+
+    活動如果已經真的過期（超過 end_date + promo_days 寬限期），就不恢復，維持已結案；
+    回傳 (restored_count, skipped_count)。
+    """
+    deadline = campaign.end_date + timedelta(days=campaign.promo_days or 0)
+    if timezone.now() > deadline:
+        skipped = KOCMissionNew.objects.filter(
+            application__campaign=campaign,
+            end_reason='campaign_delisted',
+            stage_before_delist__isnull=False,
+        ).count()
+        return 0, skipped
+
+    missions = KOCMissionNew.objects.filter(
+        application__campaign=campaign,
+        end_reason='campaign_delisted',
+        stage_before_delist__isnull=False,
+    )
+
+    restored = 0
+    for mission in missions:
+        mission.stage = mission.stage_before_delist
+        mission.stage_before_delist = None
+        mission.end_reason = None
+        mission.save(update_fields=['stage', 'stage_before_delist', 'end_reason'])
+        restored += 1
+
+    return restored, 0
+
+
+def _get_campaign_for_delist(request, platform):
+    campaign_id = request.data.get("campaign_id")
+    if not campaign_id:
+        return None, Response({
+            "success": False,
+            "err": "campaign_id is required"
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    qs = Campaigns.objects.all()
+    if not platform:
+        vendor_id = request.data.get("vendor_id")
+        if not vendor_id:
+            return None, Response({
+                "success": False,
+                "err": "vendor_id is required"
+            }, status=status.HTTP_400_BAD_REQUEST)
+        qs = qs.filter(vendor_id=vendor_id)
+
+    campaign = qs.filter(campaign_id=campaign_id).first()
+    if not campaign:
+        return None, Response({
+            "success": False,
+            "err": "找不到這個活動"
+        }, status=status.HTTP_404_NOT_FOUND)
+
+    return campaign, None
+
+
+def _delist_campaign_impl(request, platform=False):
+    campaign, err = _get_campaign_for_delist(request, platform)
+    if err:
+        return err
+
+    if campaign.status not in ("active", CAMPAIGN_PENDING_DISCOUNT):
+        return Response({
+            "success": False,
+            "err": f"活動目前狀態是「{campaign.status}」，不能下架"
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    with transaction.atomic():
+        campaign.status = "delisted"
+        campaign.save(update_fields=["status"])
+        moved_count = _delist_campaign_missions(campaign)
+
+    return Response({
+        "success": True,
+        "err": "",
+        "campaign_id": str(campaign.campaign_id),
+        "status": campaign.status,
+        "moved_mission_count": moved_count,
+    }, status=status.HTTP_200_OK)
+
+
+def _relist_campaign_impl(request, platform=False):
+    campaign, err = _get_campaign_for_delist(request, platform)
+    if err:
+        return err
+
+    if campaign.status != "delisted":
+        return Response({
+            "success": False,
+            "err": f"活動目前狀態是「{campaign.status}」，不是下架狀態，無法重新上架"
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    with transaction.atomic():
+        campaign.status = "active"
+        campaign.save(update_fields=["status"])
+        restored_count, skipped_count = _relist_campaign_missions(campaign)
+
+    return Response({
+        "success": True,
+        "err": "",
+        "campaign_id": str(campaign.campaign_id),
+        "status": campaign.status,
+        "restored_mission_count": restored_count,
+        "skipped_mission_count": skipped_count,
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def vendor_campaign_delist(request):
+    return _delist_campaign_impl(request, platform=False)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def vendor_campaign_relist(request):
+    return _relist_campaign_impl(request, platform=False)
+
+
 def _vendor_campaign_delete_impl(request):
     """
     刪除任務草稿

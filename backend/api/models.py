@@ -114,6 +114,9 @@ class KOC(models.Model):
     # 距離「上一次觸發停權」以來的違規次數：每次觸發停權就會歸零重新算，
     # 決定下一次要再違規幾次才會又被停權（見 record_koc_violation）。
     violation_count_since_suspension = models.IntegerField(default=0, db_column='violation_count_since_suspension')
+    # 上次打開「已結案」分頁的時間：首頁的已結案徽章數字只算這之後才結案的任務，
+    # 不是歷史結案總數（看過就不會一直留著舊的數字）。null 代表從沒看過，全部都算新的。
+    completed_tasks_seen_at = models.DateTimeField(null=True, blank=True, db_column='completed_tasks_seen_at')
 
     class Meta:
         db_table = 'Koc'
@@ -374,6 +377,7 @@ class KOCMissionNew(models.Model):
         ('cancelled', 'KOC取消'),  # 舊資料殘留；KOC 已不能再自行取消任務，新資料不會再產生這個值
         ('admin_closed', '平台終止'),  # 管理員強制結案（見 platform.admin_force_close_mission）
         ('koc_returned', 'KOC退貨終止'),  # KOC 退掉申請任務用的訂單（見 platform.close_missions_for_koc_return）
+        ('campaign_delisted', '活動已下架'),  # 所屬活動被廠商/平台下架（見 vendor._delist_campaign_missions）
     ]
 
     kocmission_id = models.AutoField(primary_key=True, db_column='kocmission_id')
@@ -408,6 +412,15 @@ class KOCMissionNew(models.Model):
     # 作為 KOC 過往失信次數統計的依據。
     publishing_started_at = models.DateTimeField(null=True, blank=True, db_column='publishing_started_at')
     missed_publishing_deadline = models.BooleanField(default=False, db_column='missed_publishing_deadline')
+
+    # 活動被下架前的階段快照：只在 end_reason='campaign_delisted' 時有值。
+    # 重新上架時，如果活動還沒真的過期（含 promo_days 寬限期），把 stage 復原成這裡存的值；
+    # 真的過期的話就不恢復，維持 completed。恢復後這個欄位會清空。
+    stage_before_delist = models.CharField(max_length=50, null=True, blank=True, db_column='stage_before_delist')
+
+    # 這筆任務最後一次被更動的時間，每次 save() 都會自動更新。目前用來判斷任務是
+    # 「什麼時候」結案的（跟 KOC.completed_tasks_seen_at 比較，算首頁已結案徽章的未讀數）。
+    updated_at = models.DateTimeField(auto_now=True, db_column='updated_at')
 
     class Meta:
         db_table = 'Koc_Mission'

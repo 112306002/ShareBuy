@@ -140,6 +140,16 @@ export const deleteVendorCampaign = (data) => {
   return api.post('/vendor/campaign/delete', data)
 }
 
+// 下架：還沒結案的 KOC 任務會一併移到已結案，不算 KOC 違規
+export const delistVendorCampaign = (data) => {
+  return api.post('/vendor/campaign/delist', data)
+}
+
+// 重新上架：如果活動還沒真的過期，下架時移走的任務會復原回原本階段
+export const relistVendorCampaign = (data) => {
+  return api.post('/vendor/campaign/relist', data)
+}
+
 // ======================================================
 // KOC 報名
 // ======================================================

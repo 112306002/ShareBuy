@@ -11,6 +11,7 @@ from .koc import (
     mission_get_detail,
     get_mission_list,
     get_mission_stage_counts,
+    mark_completed_tasks_seen,
     remove_application,
     get_revenue_total,
     get_revenue_history,
