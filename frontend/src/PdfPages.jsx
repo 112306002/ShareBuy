@@ -134,7 +134,7 @@ export default function PdfPages({ file }) {
           </p>
         ) : !pdf ? (
           <div className="flex items-center justify-center gap-2 py-10 text-xs font-bold text-muted">
-            <Loader2 size={14} className="animate-spin" /> PDF 載入中...
+            <Loader2 size={14} className="animate-spin" /> 詳細資訊載入中...
           </div>
         ) : (
           Array.from({ length: pageCount }, (_, index) => (

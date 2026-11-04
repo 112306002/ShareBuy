@@ -1,14 +1,14 @@
 import { API_BASE_URL } from '../config';
 import React, { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Plus, Search, LayoutGrid, List, Edit3, Trash2, X, Package, ShoppingCart, TrendingUp, Archive } from 'lucide-react'
+import { Plus, Search, LayoutGrid, List, Edit3, Trash2, X, Package, ShoppingCart, TrendingUp, Archive, Check, ChevronLeft, ChevronRight } from 'lucide-react'
 import { formatCurrency, cn } from '../vendor/lib/utils'
 import { getAdminVendorList, getAdminProductList, createAdminProduct, deleteAdminProduct, updateAdminProduct } from '../api/platform'
 import { useToast } from '../vendor/components/ui/Toast'
 import { useConfirm } from '../vendor/components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
 import {
-  ProductImagesField, ProductOptionsField, imagesFromApi, imagesOptionsPayload, optionsFromApi, optionsStockTotal, validateOptions,
+  FormSection, OptionPriceStockTable, OptionPriceToggles, ProductImagesField, ProductSpecField, QuantityPricesField, imagesFromApi, imagesOptionsPayload, optionFormFromProduct, optionsFromApi, optionsStockTotal, validateOptions, validateQuantityPrices,
 } from '../vendor/components/ProductImagesOptionsEditor'
 import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
 import VendorPicker from './VendorPicker'
@@ -70,7 +70,9 @@ function mapProductFromApi(product) {
     // 多張照片（第一張是封面）與商品選項，見 vendor/components/ProductImagesOptionsEditor.jsx
     imageUrls: imagesFromApi(product),
     optionLabel: product.option_label || '',
+    optionLabel2: product.option_label2 || '',
     options: optionsFromApi(product),
+    quantityPrices: product.quantity_prices || [],
     apiStatus: product.status,
     isPromoting: Boolean(product.is_promoting),
     status:
@@ -158,18 +160,25 @@ function CostTag({ costPrice }) {
 }
 
 
+// 新增／修改商品分成四頁，避免所有欄位擠在同一頁
+const PRODUCT_STEPS = ['基本資訊', '商品規格', '價格庫存', '退貨設定']
+
 // ─── 簡化版的新增商品 Modal (存入資料庫) ──────────────────────────────────────────
 function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptions = [] }) {
   const { toast } = useToast()
   const emptyForm = {
     name: '', sku: '', vendorSku: '', category: '', adCategory: 'other', isReturnable: true, nonReturnableReason: '', price: '', discountedPrice: '',
     costPrice: '', stock: '', imageUrl: '', thumbnail: '📦',
-    imageUrls: [], hasOptions: false, optionLabel: '', options: []
+    imageUrls: [], quantityPrices: [], hasOptions: false, optionLabel: '', optionLabel2: '', hasSecondLevel: false, hasOptionPrices: false,
+    optionValues1: [], optionValues2: [], options: [], hasOptionCosts: false
   }
 
   const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [step, setStep] = useState(0)
+  const [attempted, setAttempted] = useState(false)
+  const bodyRef = useRef(null)
 
   const productNameError = validateProductNameForEcpay(form.name)
   const set = k => e => setForm(f => ({ ...f, [k]: e.target.value }))
@@ -210,15 +219,20 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
         imageUrl: editingProduct.imageUrl || '',
         thumbnail: editingProduct.thumbnail || '📦',
         imageUrls: editingProduct.imageUrls || [],
-        hasOptions: Boolean(editingProduct.optionLabel && editingProduct.options?.length),
-        optionLabel: editingProduct.optionLabel || '',
-        options: editingProduct.options || []
+        ...optionFormFromProduct(editingProduct)
       })
     } else {
       setForm(emptyForm)
     }
     setError('')
+    setStep(0)
+    setAttempted(false)
   }, [editingProduct, open])
+
+  // 換頁時回到最上面
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ top: 0 })
+  }, [step])
 
   async function finish() {
     try {
@@ -228,8 +242,15 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
         || (!form.price ? '請填寫售價' : '')
         || (!form.hasOptions && form.stock === '' ? '請填寫庫存' : '')
         || validateOptions(form)
+        || validateQuantityPrices(form)
         || costPriceError
-      if (validationError) { setError(validationError); toast.error(validationError); return; }
+      if (validationError) {
+        setAttempted(true)
+        // 自動跳到有問題的那一頁
+        const badStep = stepErrors.findIndex(Boolean)
+        if (badStep >= 0) setStep(badStep)
+        setError(validationError); toast.error(validationError); return;
+      }
       setSaving(true)
       await onComplete(form)
       setForm(emptyForm)
@@ -252,11 +273,26 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
   const salePrice = Number(form.discountedPrice || form.price || 0)
   const costAboveSale = !costPriceError && salePrice > 0 && costNumber > salePrice
 
+  // 每一頁各自的錯誤（只用來決定跳到哪頁、在分頁上顯示紅點，檢查規則跟送出時相同）
+  const optionsError = validateOptions(form)
+  const optionsErrorOnPriceStep = /庫存|售價|價格|成本/.test(optionsError || '')
+  const stepErrors = [
+    productNameError,
+    optionsErrorOnPriceStep ? '' : optionsError,
+    (!form.price ? '請填寫售價' : '')
+      || (!form.hasOptions && form.stock === '' ? '請填寫庫存' : '')
+      || (optionsErrorOnPriceStep ? optionsError : '')
+      || validateQuantityPrices(form)
+      || costPriceError,
+    '',
+  ]
+  const lastStep = PRODUCT_STEPS.length - 1
+
   if (!open) return null
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200">
       <div className="absolute inset-0 bg-ink/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-lg bg-white rounded-[1.5rem] sm:rounded-[2rem] shadow-2xl overflow-hidden border border-edge animate-in zoom-in-95 duration-300 flex flex-col max-h-[95vh] sm:max-h-[90vh]">
+      <div className="relative w-full max-w-3xl bg-white rounded-[1.5rem] sm:rounded-[2rem] shadow-2xl overflow-hidden border border-edge animate-in zoom-in-95 duration-300 flex flex-col h-[95vh] sm:h-[min(92vh,760px)]">
 
         <div className="px-4 sm:px-8 pt-5 sm:pt-8 pb-4 sm:pb-5 border-b border-edge bg-mist flex justify-between items-start sm:items-center shrink-0">
           <div>
@@ -268,73 +304,121 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
           <button onClick={onClose} className="p-2 rounded-full text-muted hover:bg-edge hover:text-ink transition-colors -mr-2 sm:mr-0"><X size={18}/></button>
         </div>
 
-        <div className="px-4 sm:px-8 py-4 sm:py-6 overflow-y-auto flex-1 space-y-4 sm:space-y-5">
-          <ProductImagesField
-            imageUrls={form.imageUrls}
-            onChange={urls => setForm(prev => ({ ...prev, imageUrls: urls, imageUrl: urls[0] || '', thumbnail: urls[0] || '📦' }))}
-            uploadImage={uploadImage}
-          />
+        <div className="flex gap-1 border-b border-edge bg-mist px-2 sm:px-8 shrink-0">
+          {PRODUCT_STEPS.map((label, i) => {
+            const active = step === i
+            const hasError = attempted && stepErrors[i]
+            return (
+              <button
+                key={label}
+                type="button"
+                onClick={() => setStep(i)}
+                className={`relative flex flex-1 flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 border-b-[3px] px-1 py-2.5 sm:py-3.5 text-[11px] sm:text-sm font-bold whitespace-nowrap transition-colors ${
+                  active ? 'border-brand text-brand' : 'border-transparent text-muted hover:text-ink'
+                }`}
+              >
+                <span className={`flex h-5 w-5 sm:h-6 sm:w-6 items-center justify-center rounded-full text-[10px] sm:text-xs font-black ${
+                  active ? 'bg-brand text-white' : i < step ? 'bg-brand-soft text-brand' : 'bg-edge text-muted'
+                }`}>
+                  {i < step && !hasError ? <Check size={12} strokeWidth={3} /> : i + 1}
+                </span>
+                {label}
+                {hasError && <span className="absolute right-1 top-1.5 sm:static h-1.5 w-1.5 rounded-full bg-red-600" />}
+              </button>
+            )
+          })}
+        </div>
 
-          <div>
-            <Input label="商品名稱 *" value={form.name} onChange={set('name')} placeholder="例：深層保濕精華液" />
-            <p className={`mt-2 text-[10px] sm:text-[11px] font-bold ${form.name && productNameError ? 'text-red-600' : 'text-muted'}`}>
-              {form.name && productNameError ? productNameError : `為符合物流規範，請勿使用：${ECPAY_FORBIDDEN_CHARS_TEXT}`}
-            </p>
-          </div>
-
-
-          <Input label="廠商料號" value={form.vendorSku} onChange={set('vendorSku')} placeholder="廠商 ERP 裡的料號（選填，串接 ERP 時用來對庫存）" />
-
-          {/* 先決定有沒有多種選項：有的話庫存改成各選項分開填，下面的庫存數量會自動加總 */}
-          <ProductOptionsField form={form} setForm={setForm} />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Input label="商品價格 *" type="number" value={form.price} onChange={set('price')} />
-            <Input label="折扣價格" type="number" value={form.discountedPrice} onChange={set('discountedPrice')} />
-          </div>
-
-          <div>
-            <Input
-              label="收貨成本價 *"
-              type="number"
-              min="0"
-              value={form.costPrice}
-              onChange={set('costPrice')}
-              placeholder="跟廠商談好的單件成本價"
+        <div ref={bodyRef} className="px-4 sm:px-8 py-5 sm:py-6 overflow-y-auto flex-1 space-y-6">
+          {step === 0 && (
+          <FormSection title="基本資訊" description="商品照片、名稱與分類，會顯示在商城與 KOC 申請頁。">
+            <ProductImagesField
+              imageUrls={form.imageUrls}
+              onChange={urls => setForm(prev => ({ ...prev, imageUrls: urls, imageUrl: urls[0] || '', thumbnail: urls[0] || '📦' }))}
+              uploadImage={uploadImage}
             />
-            <p className={`mt-2 text-[10px] sm:text-[11px] font-bold ${costAboveSale ? 'text-red-600' : 'text-muted'}`}>
-              {costAboveSale
-                ? '成本價高於售價，平台每賣出一件都會虧損，請再確認一次'
-                : '每月撥給廠商的貨款 = 賣出件數 × 成本價；廠商看得到但不能修改'}
-            </p>
-          </div>
+            <div>
+              <Input label="商品名稱 *" value={form.name} onChange={set('name')} placeholder="例：深層保濕精華液" />
+              <p className={`mt-1.5 text-[10px] sm:text-[11px] font-bold ${form.name && productNameError ? 'text-red-600' : 'text-muted'}`}>
+                {form.name && productNameError ? productNameError : `為符合物流規範，請勿使用：${ECPAY_FORBIDDEN_CHARS_TEXT}`}
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="flex flex-col gap-1.5 w-full">
+                <label className="text-xs font-bold text-muted uppercase tracking-wider">類別</label>
+                <select value={form.category} onChange={set('category')} className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm outline-none">
+                  <option value="">選擇類別</option>
+                  {categoryOptions.map(c => <option key={c.code} value={c.code}>{c.label}</option>)}
+                </select>
+              </div>
+              <div className="flex flex-col gap-1.5 w-full">
+                <label className="text-xs font-bold text-muted uppercase tracking-wider">廣告檢查類別</label>
+                <select value={form.adCategory || 'other'} onChange={set('adCategory')} className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm outline-none">
+                  <option value="food">食品</option>
+                  <option value="cosmetic">化粧品</option>
+                  <option value="medical_device">醫療器材</option>
+                  <option value="drug">藥品</option>
+                  <option value="other">其他</option>
+                </select>
+                <p className="text-[10px] sm:text-[11px] text-muted">用於檢查 KOC 文案的合規規則</p>
+              </div>
+            </div>
+            <Input label="廠商料號（選填）" value={form.vendorSku} onChange={set('vendorSku')} placeholder="廠商 ERP 裡的料號，串接 ERP 時用來對庫存" />
+          </FormSection>
+          )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {form.hasOptions ? (
-              <Input label="庫存數量（各選項加總）" type="number" value={optionsStockTotal(form.options)} disabled />
-            ) : (
-              <Input label="庫存數量 *" type="number" value={form.stock} onChange={set('stock')} />
+          {step === 1 && (
+          <FormSection title="商品規格" description="先選這個商品是單一規格，還是有顏色、尺寸等多種選項（最多兩層）。">
+            <ProductSpecField form={form} setForm={setForm} />
+          </FormSection>
+          )}
+
+          {step === 2 && (
+          <FormSection
+            title="價格與庫存"
+            description={form.hasOptions ? '預設所有選項同價；庫存在下表各選項分別填寫。' : '填寫售價與庫存。'}
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Input
+                label={form.hasOptions && form.hasOptionPrices ? '商品價格 *（選項沒填售價時使用）' : '商品價格 *'}
+                type="number"
+                value={form.price}
+                onChange={set('price')}
+              />
+              <Input label="折扣價格（選填）" type="number" value={form.discountedPrice} onChange={set('discountedPrice')} />
+              <QuantityPricesField form={form} setForm={setForm} />
+              {!form.hasOptions && (
+                <Input label="庫存數量 *" type="number" value={form.stock} onChange={set('stock')} />
+              )}
+              <div className="sm:col-span-2">
+                <Input
+                  label={form.hasOptions && form.hasOptionCosts ? '收貨成本價 *（選項沒填成本價時使用）' : '收貨成本價 *'}
+                  type="number"
+                  min="0"
+                  value={form.costPrice}
+                  onChange={set('costPrice')}
+                  placeholder="跟廠商談好的單件成本價"
+                />
+                <p className={`mt-1.5 text-[10px] sm:text-[11px] font-bold ${costAboveSale ? 'text-red-600' : 'text-muted'}`}>
+                  {costAboveSale
+                    ? '成本價高於售價，平台每賣出一件都會虧損，請再確認一次'
+                    : '每月撥給廠商的貨款 = 賣出件數 × 成本價；廠商看得到但不能修改'}
+                </p>
+              </div>
+            </div>
+
+            {form.hasOptions && (
+              <div className="space-y-3">
+                <OptionPriceToggles form={form} setForm={setForm} showCost />
+                <OptionPriceStockTable form={form} setForm={setForm} showCost />
+              </div>
             )}
+          </FormSection>
+          )}
+
+          {step === 3 && (
+          <FormSection title="七天鑑賞期退貨" description="依消保法規定，不可退貨須為法定例外情況之一。">
             <div className="flex flex-col gap-1.5 w-full">
-              <label className="text-xs font-bold text-muted uppercase tracking-wider">類別</label>
-              <select value={form.category} onChange={set('category')} className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm outline-none">
-                <option value="">選擇類別</option>
-                {categoryOptions.map(c => <option key={c.code} value={c.code}>{c.label}</option>)}
-              </select>
-            </div>
-            <div className="flex flex-col gap-1.5 w-full sm:col-span-2">
-              <label className="text-xs font-bold text-muted uppercase tracking-wider">廣告檢查類別</label>
-              <select value={form.adCategory || 'other'} onChange={set('adCategory')} className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm outline-none">
-                <option value="food">食品</option>
-                <option value="cosmetic">化粧品</option>
-                <option value="medical_device">醫療器材</option>
-                <option value="drug">藥品</option>
-                <option value="other">其他</option>
-              </select>
-              <p className="text-[10px] sm:text-[11px] text-muted">用於自動判讀 KOC 提交文案的合規檢查規則</p>
-            </div>
-            <div className="flex flex-col gap-1.5 w-full sm:col-span-2">
-              <label className="text-xs font-bold text-muted uppercase tracking-wider">七天鑑賞期退貨</label>
               <div className="flex gap-3">
                 <button
                   type="button"
@@ -376,27 +460,36 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
                   <option value="air_transport">國際航空客運服務</option>
                 </select>
               )}
-              <p className="text-[10px] sm:text-[11px] text-muted">依消保法規定，不可退貨須為法定例外情況之一</p>
             </div>
-          </div>
-
-
+          </FormSection>
+          )}
         </div>
 
         {/* 錯誤訊息放在按鈕正上方：以前放在表單最底下，表單長的時候看不到，按了像沒反應 */}
         {error && (
           <p className="px-4 sm:px-8 py-2.5 border-t border-red-100 bg-red-50 text-sm font-bold text-red-600 shrink-0">{error}</p>
         )}
-        <div className="px-4 sm:px-8 py-4 sm:py-5 border-t border-edge flex flex-col sm:flex-row gap-3 sm:gap-4 bg-mist justify-end shrink-0">
-          <Button variant="ghost" onClick={onClose} className="w-full sm:w-auto order-2 sm:order-1">取消</Button>
-          <Button
-            variant="brand"
-            onClick={finish}
-            disabled={saving}
-            className="w-full sm:w-auto order-1 sm:order-2"
-          >
-            {saving ? '儲存中...' : editingProduct ? '儲存修改' : '新增商品'}
-          </Button>
+        <div className="px-4 sm:px-8 py-3.5 sm:py-5 border-t border-edge flex items-center justify-between gap-3 bg-mist shrink-0">
+          {step === 0 ? (
+            <Button variant="ghost" onClick={onClose}>取消</Button>
+          ) : (
+            <Button variant="ghost" onClick={() => setStep(step - 1)} className="gap-1"><ChevronLeft size={16} />上一步</Button>
+          )}
+          <div className="flex items-center gap-2 sm:gap-3">
+            <span className="hidden sm:inline text-xs font-bold text-muted">{step + 1} / {PRODUCT_STEPS.length}</span>
+            {editingProduct && step < lastStep && (
+              <Button variant="outline" onClick={finish} disabled={saving}>
+                {saving ? '儲存中...' : '儲存修改'}
+              </Button>
+            )}
+            {step < lastStep ? (
+              <Button variant="brand" onClick={() => setStep(step + 1)} className="gap-1 px-5">下一步<ChevronRight size={16} /></Button>
+            ) : (
+              <Button variant="brand" onClick={finish} disabled={saving} className="px-5">
+                {saving ? '儲存中...' : editingProduct ? '儲存修改' : '新增商品'}
+              </Button>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -547,7 +640,7 @@ export default function AdminProducts() {
       status: editingProduct?.apiStatus || 'active',
       vendor_sku: form.vendorSku.trim(),
       cost_price: form.costPrice,
-      ...imagesOptionsPayload(form),
+      ...imagesOptionsPayload(form, { includeCost: true }),
     }
     if (editingProduct) {
       await updateAdminProduct({ ...payload, product_id: editingProduct.id })

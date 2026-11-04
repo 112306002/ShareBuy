@@ -89,7 +89,7 @@ def koc_campaign_performance(vendor_id=None):
             order_id__in=list(orders.keys()),
         ).values(
             "order_id", "product_id", "product__vendor_id", "quantity", "subtotal",
-            "unit_cost", "product__cost_price",
+            "unit_cost", "product__cost_price", "option__cost_price",
         )
 
         for it in items:
@@ -117,7 +117,8 @@ def koc_campaign_performance(vendor_id=None):
             b["net_sales"] += amount
             b["net_orders"].add(it["order_id"])
 
-            unit_cost = it["unit_cost"] if it["unit_cost"] is not None else it["product__cost_price"]
+            # 成本：訂單完成時的快照 → 選項成本價 → 商品成本價
+            unit_cost = next((c for c in (it["unit_cost"], it["option__cost_price"], it["product__cost_price"]) if c is not None), None)
             if unit_cost is None:
                 b["cost_complete"] = False
             else:
@@ -229,7 +230,8 @@ def koc_mission_results(missions):
     counted_orders = {}
     for it in OrderItem.objects.filter(
         order_id__in=[oid for oid in orders if oid not in refunded_order_ids],
-    ).values("order_id", "product_id", "product__vendor_id", "quantity", "unit_cost", "product__cost_price"):
+    ).values("order_id", "product_id", "product__vendor_id", "quantity", "unit_cost", "product__cost_price",
+             "option__cost_price"):
         kocmission_id = mission_by_code[orders[it["order_id"]]["promotion_code"]]
         campaign = campaign_by_mission[kocmission_id]
         if (
@@ -240,7 +242,7 @@ def koc_mission_results(missions):
         row = results[kocmission_id]
         row["units"] += it["quantity"] or 0
         counted_orders.setdefault(kocmission_id, set()).add(it["order_id"])
-        unit_cost = it["unit_cost"] if it["unit_cost"] is not None else it["product__cost_price"]
+        unit_cost = next((c for c in (it["unit_cost"], it["option__cost_price"], it["product__cost_price"]) if c is not None), None)
         if unit_cost is None:
             row["cost_complete"] = False
         else:

@@ -9,6 +9,7 @@ import {
 import { formatApiError, getErrorMessage } from '../errorMessage';
 import { gaItem, trackEvent, trackSelectPromotionOnce } from '../analytics';
 import { useToast } from "../vendor/components/ui/Toast";
+import { productQuantityTotals, quantityUnitPrice } from "./quantityPrice";
 
 function CheckIcon({ className = "" }) {
   return (
@@ -190,6 +191,25 @@ export default function CheckoutPage({
   // 配送方式
   // ============================
   const [shippingMethod, setShippingMethod] = useState("home");
+  // 累積未取貨被暫停超商取貨時的原因（見 backend api/unclaimed_packages.py）；沒被限制是空字串
+  const [cvsBlockMessage, setCvsBlockMessage] = useState("");
+
+  useEffect(() => {
+    if (!isLoggedIn) return undefined;
+    let cancelled = false;
+    fetch(`${API_BASE_URL}/api/consumer/order/restrictions`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled) setCvsBlockMessage(data?.cvs_pickup?.restricted ? data.cvs_pickup.message || "" : "");
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isLoggedIn]);
+
+  // 被暫停超商取貨時，原本選的超商取貨改回宅配
+  useEffect(() => {
+    if (cvsBlockMessage && shippingMethod === "cvs") setShippingMethod("home");
+  }, [cvsBlockMessage, shippingMethod]);
 
   // 綠界選店結果
   const [selectedStore, setSelectedStore] = useState(null);
@@ -349,7 +369,7 @@ export default function CheckoutPage({
   // 購物車資料整理
   // ============================
   const normalizedCartItems = useMemo(() => {
-    return (cartItems || []).map((item) => ({
+    const items = (cartItems || []).map((item) => ({
       ...item,
 
       productId:
@@ -378,6 +398,13 @@ export default function CheckoutPage({
         1
       ),
     }));
+
+    // 買多優惠：依這次結帳的件數換算單價
+    const totals = productQuantityTotals(items);
+    return items.map((item) => ({
+      ...item,
+      price: quantityUnitPrice(item.price, item.quantityPrices, totals[item.productId]),
+    }));
   }, [cartItems]);
 
   // ============================
@@ -405,9 +432,16 @@ export default function CheckoutPage({
       );
     }
 
-    return Math.max(
-      0,
-      baseSubtotal - rule.discount_value
+    // 固定金額每筆訂單只折一次：同商品多個選項時按小計比例攤到各行（跟後端 _apply_fixed_discount 一樣）
+    const productSubtotal =
+      normalizedCartItems
+        .filter((other) => other.productId === item.productId)
+        .reduce((sum, other) => sum + other.price * other.qty, 0);
+
+    return (
+      baseSubtotal -
+      (baseSubtotal / productSubtotal) *
+        Math.min(rule.discount_value, productSubtotal)
     );
   };
 
@@ -1247,12 +1281,13 @@ export default function CheckoutPage({
 
                   <button
                     type="button"
+                    disabled={Boolean(cvsBlockMessage)}
                     onClick={() =>
                       setShippingMethod(
                         "cvs"
                       )
                     }
-                    className={`flex-1 md:flex-none rounded-xl md:rounded-full border-[1.5px] px-4 py-2.5 md:px-5 md:py-2.5 text-xs md:text-[13px] transition-all ${
+                    className={`flex-1 md:flex-none rounded-xl md:rounded-full border-[1.5px] px-4 py-2.5 md:px-5 md:py-2.5 text-xs md:text-[13px] transition-all disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-edge disabled:hover:text-muted ${
                       shippingMethod === "cvs"
                         ? "border-ink bg-ink text-white"
                         : "border-edge bg-white text-muted hover:border-ink hover:text-ink"
@@ -1262,6 +1297,12 @@ export default function CheckoutPage({
                   </button>
 
                 </div>
+
+                {cvsBlockMessage && (
+                  <p className="mt-2 text-[10px] md:text-[11px] font-bold text-[#D93025]">
+                    {cvsBlockMessage}
+                  </p>
+                )}
 
               </div>
 

@@ -113,3 +113,12 @@ class ProductDescriptionFilesTest(TestCase):
                         '']:
                 self.assertEqual(get_product_description_file(self.factory.get('/', {'url': url})).status_code, 404, url)
             self.assertEqual(download.call_count, 1)
+
+    def test_guest_can_load_description_file_without_login(self):
+        # 訪客逛商品頁也會載入型錄 PDF，不能回「要登入」（前端會被導去登入頁）
+        from django.test import Client
+
+        good = 'https://files.sharebuy.test/product-descriptions/' + 'b' * 32 + '.pdf'
+        with patch('api.product_description_files.download_public_bytes', return_value=(b'%PDF-1.7', 'application/pdf')):
+            res = Client().get('/api/consumer/product/descriptionFile', {'url': good})
+        self.assertEqual(res.status_code, 200)

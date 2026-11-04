@@ -12,14 +12,14 @@ from django.test import TestCase
 from django.utils import timezone
 
 from api.models import (
-    Campaigns, CampaignProduct, Cart, CartItem, Order, OrderItem, Product, ProductBundleItem,
+    Admins, Campaigns, CampaignProduct, Cart, CartItem, Order, OrderItem, Product, ProductBundleItem,
     ProductOption, User, Vendor,
 )
 from api.test_auth_helpers import AuthClient
 from api.views.constants import restore_order_stock
 
 
-class ProductOptionsTest(TestCase):
+class ProductOptionsBase(TestCase):
     def setUp(self):
         self.vendor = Vendor.objects.create(
             vendor_id='V00001', company_name='水壺廠', contact_name='王', email='v@opt.test',
@@ -48,6 +48,16 @@ class ProductOptionsTest(TestCase):
                                             start_date=now - timedelta(days=1), end_date=now + timedelta(days=5))
         CampaignProduct.objects.create(campaign=campaign, product=product)
 
+
+    def _order_payload(self, items):
+        return {
+            'User_id': self.buyer.user_id, 'items': items, 'shipping_method': 'home',
+            'recipient': '測試收件人', 'recipient_phone': '0912345678', 'recipient_address': '測試地址123號',
+            'recipient_city': '台北市', 'recipient_district': '大安區', 'recipient_postal_code': '106',
+        }
+
+
+class ProductOptionsTest(ProductOptionsBase):
     # ---- 1. 上架 ----
 
     def test_create_with_images_and_options(self):
@@ -117,13 +127,6 @@ class ProductOptionsTest(TestCase):
         self.assertEqual(res.status_code, 400)
 
     # ---- 3. 購物車與下單 ----
-
-    def _order_payload(self, items):
-        return {
-            'User_id': self.buyer.user_id, 'items': items, 'shipping_method': 'home',
-            'recipient': '測試收件人', 'recipient_phone': '0912345678', 'recipient_address': '測試地址123號',
-            'recipient_city': '台北市', 'recipient_district': '大安區', 'recipient_postal_code': '106',
-        }
 
     def test_cart_requires_valid_option(self):
         product = Product.objects.get(product_id=self._create().json()['product_id'])
@@ -198,3 +201,240 @@ class ProductOptionsTest(TestCase):
         self.assertEqual(res.status_code, 200, res.content)
         erp_item = res.json()['order']['items'][0]
         self.assertEqual((erp_item['option_name'], erp_item['vendor_sku']), ('藍色', 'BTL-BLU'))
+
+
+class TwoLevelProductOptionsTest(ProductOptionsBase):
+    """
+    兩層選項（顏色 × 尺寸）：每一列是一種組合，各自記庫存與料號；名稱是「粉色 / M」，
+    購物車、下單、訂單都用這個組合，跟一層選項走同一套流程。
+    """
+
+    def _create_two_level(self, **overrides):
+        return self._create(
+            option_label='顏色', option_label2='尺寸',
+            options=[
+                {'value1': '粉色', 'value2': 'S', 'stock': 2},
+                {'value1': '粉色', 'value2': 'M', 'stock': 0, 'vendor_sku': 'TS-PK-M'},
+                {'value1': '藍色', 'value2': 'S', 'stock': 4},
+                {'value1': '藍色', 'value2': 'M', 'stock': 1},
+            ],
+            **overrides,
+        )
+
+    def test_create_two_level_combinations(self):
+        res = self._create_two_level()
+        self.assertEqual(res.status_code, 201, res.content)
+        product = Product.objects.get(product_id=res.json()['product_id'])
+        self.assertEqual((product.option_label, product.option_label2, product.stock), ('顏色', '尺寸', 7))
+        pink_m = self._option(product, '粉色 / M')
+        self.assertEqual((pink_m.value1, pink_m.value2, pink_m.vendor_sku), ('粉色', 'M', 'TS-PK-M'))
+
+        detail = self.client.get('/api/vendor/product/getlist', {'vendor_id': 'V00001'}).json()
+        listed = next(p for p in detail['products'] if p['product_id'] == product.product_id)
+        self.assertEqual(listed['option_label2'], '尺寸')
+        self.assertEqual({(o['value1'], o['value2']) for o in listed['options']},
+                         {('粉色', 'S'), ('粉色', 'M'), ('藍色', 'S'), ('藍色', 'M')})
+
+    def test_two_level_validation(self):
+        # 第二層沒填值、組合重複、兩層名稱一樣都擋下
+        bad_rows = [
+            [{'value1': '粉色', 'stock': 1}],
+            [{'value1': '粉色', 'value2': 'S', 'stock': 1}, {'value1': '粉色', 'value2': 'S', 'stock': 2}],
+        ]
+        for rows in bad_rows:
+            self.assertEqual(self._create(option_label2='尺寸', options=rows).status_code, 400, rows)
+        self.assertEqual(self._create(option_label2='顏色', options=[{'value1': 'A', 'value2': 'B', 'stock': 1}]).status_code, 400)
+        long_value = '超' * 20
+        res = self._create(option_label2='尺寸', options=[{'value1': long_value, 'value2': long_value, 'stock': 1}])
+        self.assertEqual(res.status_code, 400)
+
+    def test_switch_back_to_one_level_clears_second_label(self):
+        product_id = self._create_two_level().json()['product_id']
+        res = self.client.post('/api/vendor/product/update', {
+            'vendor_id': 'V00001', 'product_id': product_id, 'option_label': '顏色', 'option_label2': '',
+            'options': [{'value1': '粉色', 'stock': 3}, {'value1': '藍色', 'stock': 1}],
+        }, content_type='application/json')
+        self.assertIn(res.status_code, (200, 201), res.content)
+        product = Product.objects.get(product_id=product_id)
+        self.assertIsNone(product.option_label2)
+        self.assertEqual(sorted(o.name for o in ProductOption.objects.filter(product=product, is_active=True)),
+                         ['粉色', '藍色'])
+
+    def test_order_uses_combination_stock_and_name(self):
+        product = Product.objects.get(product_id=self._create_two_level().json()['product_id'])
+        pink_m, blue_s = self._option(product, '粉色 / M'), self._option(product, '藍色 / S')
+
+        res = self.client.post('/api/consumer/order/create', self._order_payload(
+            [{'Product_id': product.product_id, 'Quantity': 1, 'Option_id': pink_m.option_id}]),
+            content_type='application/json')
+        self.assertEqual(res.status_code, 400)  # 粉色 M 沒庫存
+        res = self.client.post('/api/consumer/order/create', self._order_payload(
+            [{'Product_id': product.product_id, 'Quantity': 2, 'Option_id': blue_s.option_id}]),
+            content_type='application/json')
+        self.assertEqual(res.status_code, 201, res.content)
+        item = OrderItem.objects.get(order_id=res.json()['orderId'])
+        self.assertEqual(item.option_name, '藍色 / S')
+        blue_s.refresh_from_db()
+        self.assertEqual(blue_s.stock, 2)
+
+
+class OptionPriceTest(ProductOptionsBase):
+    """
+    選項售價（選填）：有填用選項的售價，沒填用商品售價；購物車、下單都照實際售價算，
+    優惠碼（折固定金額）維持原本規則套在實際售價上；列表回傳價格範圍。
+    """
+
+    def _create_priced(self):
+        res = self._create(
+            price=590, option_label='尺寸',
+            options=[{'value1': 'S', 'stock': 5}, {'value1': 'L', 'stock': 5, 'price': 690}],
+        )
+        self.assertEqual(res.status_code, 201, res.content)
+        return Product.objects.get(product_id=res.json()['product_id'])
+
+    def test_order_uses_option_price(self):
+        product = self._create_priced()
+        small, large = self._option(product, 'S'), self._option(product, 'L')
+        self.assertEqual((small.price, large.price), (None, 690))
+
+        res = self.client.post('/api/consumer/order/create', self._order_payload([
+            {'Product_id': product.product_id, 'Quantity': 1, 'Option_id': small.option_id},
+            {'Product_id': product.product_id, 'Quantity': 2, 'Option_id': large.option_id},
+        ]), content_type='application/json')
+        self.assertEqual(res.status_code, 201, res.content)
+        items = {i.option_name: i for i in OrderItem.objects.filter(order_id=res.json()['orderId'])}
+        self.assertEqual((items['S'].unit_price, items['L'].unit_price), (590, 690))
+        self.assertEqual(items['L'].subtotal, 1380)
+
+    def test_cart_uses_option_price(self):
+        product = self._create_priced()
+        self._put_on_sale(product)
+        cart = Cart.objects.create(user=self.buyer, status='active')
+        res = self.client.post('/api/consumer/cart/item/add', {
+            'Cart_id': cart.cart_id, 'Product_id': product.product_id, 'Quantity': 1,
+            'Option_id': self._option(product, 'L').option_id,
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(float(res.json()['Unit_price']), 690.0)
+
+    def test_price_range_and_validation(self):
+        product = self._create_priced()
+        self._put_on_sale(product)
+        listed = next(p for p in self.client.get('/api/consumer/products').json()
+                      if p['Product_id'] == product.product_id)
+        self.assertEqual((listed['price_min'], listed['price_max']), (590, 690))
+        detail = self.client.get('/api/consumer/product/detail', {'Product_id': product.product_id}).json()
+        self.assertEqual({o['name']: o['price'] for o in detail['options']}, {'S': 590, 'L': 690})
+
+        for bad in ('0', '-10', 'abc'):
+            res = self._create(option_label='尺寸', options=[{'value1': 'S', 'stock': 1, 'price': bad}])
+            self.assertEqual(res.status_code, 400, bad)
+
+
+class VariedPriceCampaignDiscountTest(ProductOptionsBase):
+    """選項售價不同的商品，活動折扣只能用百分比；同價選項維持可以用固定金額。"""
+
+    def _product(self, large_price=690):
+        res = self._create(option_label='入數', options=[
+            {'value1': '一入', 'stock': 5}, {'value1': '三入', 'stock': 5, 'price': large_price},
+        ])
+        self.assertEqual(res.status_code, 201, res.content)
+        return Product.objects.get(product_id=res.json()['product_id'])
+
+    def _campaign_payload(self, product, **overrides):
+        start = timezone.localdate() + timedelta(days=1)
+        payload = {
+            'vendor_id': 'V00001', 'name': '活動', 'budget': '1000', 'promo_days': 7,
+            'discount_type': 'fixed', 'discount_value': '100', 'status': 'active',
+            'start_date': str(start), 'end_date': str(start + timedelta(days=30)),
+            'product_id': product.product_id,
+        }
+        payload.update(overrides)
+        return payload
+
+    def _post(self, path, payload):
+        return self.client.post(path, payload, content_type='application/json')
+
+    def _platform_post(self, path, payload):
+        # 優惠碼折扣只有平台能設定
+        admin = Admins.objects.create(name='上架', email='catalog@opt.test', password='x', role='catalog', status='active')
+        client = AuthClient(admin=admin)
+        return client.post(path, {**payload, 'Admin_id': admin.pk}, content_type='application/json')
+
+    def _bind(self, product, status='active', discount_type='fixed', discount_value=100):
+        now = timezone.now()
+        campaign = Campaigns.objects.create(vendor=self.vendor, name='綁定活動', budget=1000, reward_type='cash',
+                                            status=status, start_date=now - timedelta(days=1),
+                                            end_date=now + timedelta(days=5))
+        CampaignProduct.objects.create(campaign=campaign, product=product, discount_type=discount_type,
+                                       discount_value=discount_value)
+        return campaign
+
+    def _update_options(self, product, large_price):
+        return self._post('/api/vendor/product/update', {
+            'vendor_id': 'V00001', 'product_id': product.product_id, 'option_label': '入數',
+            'options': [
+                {'option_id': self._option(product, '一入').option_id, 'value1': '一入', 'stock': 5},
+                {'option_id': self._option(product, '三入').option_id, 'value1': '三入', 'stock': 5,
+                 'price': large_price},
+            ],
+        })
+
+    def test_create_rejects_fixed_when_prices_differ(self):
+        product = self._product()
+        res = self._platform_post('/api/platform/campaign/create', self._campaign_payload(product))
+        self.assertEqual(res.status_code, 400, res.content)
+        self.assertFalse(CampaignProduct.objects.filter(product=product).exists())
+
+        Admins.objects.all().delete()
+        res = self._platform_post('/api/platform/campaign/create', self._campaign_payload(
+            product, discount_type='percentage', discount_value='15'))
+        self.assertIn(res.status_code, (200, 201), res.content)
+
+    def test_create_allows_fixed_when_prices_same(self):
+        product = self._product(large_price=590)
+        res = self._platform_post('/api/platform/campaign/create', self._campaign_payload(product))
+        self.assertIn(res.status_code, (200, 201), res.content)
+
+    def test_publishing_draft_rejects_fixed(self):
+        product = self._product()
+        campaign = self._bind(product, status='draft')
+        res = self._platform_post('/api/platform/campaign/update', self._campaign_payload(product, campaign_id=str(campaign.campaign_id)))
+        self.assertEqual(res.status_code, 400, res.content)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, 'draft')
+
+    def test_published_legacy_fixed_can_still_be_renamed_but_not_changed(self):
+        product = self._product()
+        campaign = self._bind(product)
+        payload = self._campaign_payload(product, campaign_id=str(campaign.campaign_id), name='新名稱')
+        res = self._platform_post('/api/platform/campaign/update', payload)
+        self.assertEqual(res.status_code, 200, res.content)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.name, '新名稱')
+
+        Admins.objects.all().delete()
+        payload['discount_value'] = '50'
+        res = self._platform_post('/api/platform/campaign/update', payload)
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_product_update_rejects_new_price_gap_during_fixed_campaign(self):
+        product = self._product(large_price=590)
+        self._bind(product)
+        res = self._update_options(product, 690)
+        self.assertEqual(res.status_code, 400, res.content)
+        self.assertEqual(self._option(product, '三入').price, 590)
+
+    def test_product_update_allows_price_gap_with_percentage_or_draft(self):
+        for kwargs in ({'discount_type': 'percentage', 'discount_value': 15}, {'status': 'draft'}):
+            product = self._product(large_price=590)
+            self._bind(product, **kwargs)
+            res = self._update_options(product, 690)
+            self.assertEqual(res.status_code, 200, res.content)
+            self.assertEqual(self._option(product, '三入').price, 690)
+
+    def test_legacy_varied_product_can_still_update(self):
+        product = self._product()
+        self._bind(product)
+        res = self._update_options(product, 790)
+        self.assertEqual(res.status_code, 200, res.content)

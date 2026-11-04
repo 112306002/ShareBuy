@@ -2,6 +2,8 @@ from django.db import models, transaction
 from decimal import Decimal
 import uuid
 
+from api.encrypted_fields import EncryptedCharField
+
 # ==============================================================================
 # 1. User / KOC / Campaigns / Order / OrderItem
 # ==============================================================================
@@ -92,7 +94,7 @@ class KOC(models.Model):
     threads_account = models.CharField(max_length=100, blank=True, default='', db_column='threads_account')
     threads_url = models.CharField(max_length=300, blank=True, default='', db_column='threads_url')
     bank_number = models.CharField(max_length=50, blank=True, default='', db_column='bank_number')
-    bank_account = models.CharField(max_length=50, blank=True, default='', db_column='bank_account')
+    bank_account = EncryptedCharField(max_length=50, blank=True, default='', db_column='bank_account')
     address = models.TextField(blank=True, null=True)
     approval_status = models.CharField(
         max_length=50,
@@ -143,6 +145,7 @@ class Campaigns(models.Model):
     vendor = models.ForeignKey('Vendor', on_delete=models.CASCADE, db_column='vendor_id', related_name='campaigns')
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True, null=True)
+    # 已停用：折扣由平台出，活動預算不再設定也不顯示；欄位保留舊資料
     budget = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     reward_type = models.CharField(max_length=100)
     promo_days = models.IntegerField(default=7, db_column='promo_days')
@@ -443,7 +446,7 @@ class RemunerationForm(models.Model):
     # 舊資料（這個欄位上線前就存在的單）會是空字串，不代表沒有銀行資料，只是
     # 當時還沒收集。
     bank_code = models.CharField(max_length=20, blank=True, default='', db_column='bank_code')
-    bank_account = models.CharField(max_length=50, blank=True, default='', db_column='bank_account')
+    bank_account = EncryptedCharField(max_length=50, blank=True, default='', db_column='bank_account')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending_review', db_column='status')
     cloud_link_url = models.URLField(max_length=500, blank=True, default='', db_column='cloud_link_url')
     submitted_at = models.DateTimeField(db_column='submitted_at')
@@ -498,6 +501,59 @@ class RemunerationFormFile(models.Model):
 
     def __str__(self):
         return f"RemunerationFormFile {self.file_id} form={self.form_id}"
+
+
+class UnclaimedPackage(models.Model):
+    """
+    買家超商包裹逾期未取的紀錄（一張訂單一筆），用來限制常常不取貨的買家，規則見 api/unclaimed_packages.py：
+    - 貨到付款：60 天內 2 次以上 → 暫停貨到付款，最後一筆不成立日起 30 天自動恢復
+    - 已付款（刷卡）：180 天內 3 次以上 → 暫停超商取貨（可改宅配），最後一筆起 30 天自動恢復
+    unclaimed_at 是訂單不成立日（綠界回報包裹逾期退回物流中心的時間）。
+
+    已付款的未取訂單由客服退款（見 unclaimed_packages.refund_unclaimed）：退給買家「已付金額－去程運費」，
+    包裹退回廠商的運費與退款金流手續費記成廠商貨款扣款；訂單改成取消，不會再完成、也不會產生分潤與貨款。
+    """
+    PAYMENT_METHOD_CHOICES = [('cod', '貨到付款'), ('prepaid', '已付款')]
+    SOURCE_CHOICES = [('logistics', '綠界物流通知'), ('admin', '平台手動登記')]
+    REFUND_STATUS_CHOICES = [
+        ('none', '未退款'),
+        ('refunding', '待人工退款'),
+        ('refunded', '已退款'),
+    ]
+
+    record_id = models.AutoField(primary_key=True)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, db_column='user_id', related_name='unclaimed_packages')
+    order = models.OneToOneField(Order, on_delete=models.CASCADE, db_column='order_id', related_name='unclaimed_package')
+    payment_method = models.CharField(max_length=10, choices=PAYMENT_METHOD_CHOICES)
+    unclaimed_at = models.DateTimeField(db_index=True)
+    source = models.CharField(max_length=10, choices=SOURCE_CHOICES, default='logistics')
+    logistics_code = models.CharField(max_length=10, blank=True, default='')
+    # 客服備註（手動登記的原因、例外說明）與登記的管理員
+    note = models.TextField(blank=True, default='')
+    recorded_by = models.ForeignKey(
+        'Admins', on_delete=models.SET_NULL, null=True, blank=True, related_name='+', db_column='recorded_by'
+    )
+    # 退款（已付款訂單才會有）
+    refund_status = models.CharField(max_length=10, choices=REFUND_STATUS_CHOICES, default='none')
+    refund_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    # 從退款扣掉的去程運費（買家負擔）
+    shipping_fee_deducted = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    refund_method = models.CharField(max_length=10, blank=True, default='')
+    refund_error = models.TextField(blank=True, default='')
+    ecpay_refund_trade_no = models.CharField(max_length=50, blank=True, default='')
+    refunded_at = models.DateTimeField(null=True, blank=True)
+    refunded_by = models.ForeignKey(
+        'Admins', on_delete=models.SET_NULL, null=True, blank=True, related_name='+', db_column='refunded_by'
+    )
+    invoice_allowance_no = models.CharField(max_length=20, blank=True, default='')
+    invoice_allowance_error = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'Unclaimed_Package'
+
+    def __str__(self):
+        return f"UnclaimedPackage order={self.order_id} {self.payment_method}"
 
 
 class Submissions(models.Model):
@@ -741,6 +797,8 @@ class Product(models.Model):
     image_url = models.CharField(max_length=500, blank=True, null=True)
     # 商品頁輪播的所有照片網址（最多 MAX_PRODUCT_IMAGES 張，第一張是封面）
     image_urls = models.JSONField(default=list, blank=True, db_column='image_urls')
+    # 買多優惠（促銷，跟優惠碼無關）：[{"min_quantity": 2, "unit_price": 900}, ...]，見 product_options.py
+    quantity_prices = models.JSONField(default=list, blank=True, db_column='quantity_prices')
     # 商品簡介的附件（廠商提供的商品說明圖、型錄 PDF），跟文字簡介 description 一起顯示在
     # 商城商品頁：[{url, name, kind: image|pdf, size}]，見 api/product_description_files.py
     description_files = models.JSONField(default=list, blank=True, db_column='description_files')
@@ -748,6 +806,8 @@ class Product(models.Model):
     # 商品選項的名稱（例如「顏色」）；有選項時每個選項各自記庫存（ProductOption），
     # 這裡的 stock 是所有選項庫存的加總快取，商品列表、售完判斷照舊看 stock
     option_label = models.CharField(max_length=20, blank=True, null=True, db_column='option_label')
+    # 第二層選項的名稱（例如「尺寸」）；有值代表兩層選項，每個 ProductOption 是一種組合（顏色 × 尺寸）
+    option_label2 = models.CharField(max_length=20, blank=True, null=True, db_column='option_label2')
 
     # 組合商品：本身不記實體庫存，stock 是由組成商品換算出來的「可售組數」快取值
     # （見 constants.resync_bundle_stock），組成內容記在 ProductBundleItem。
@@ -845,10 +905,20 @@ class ProductOption(models.Model):
     """
     商品選項（例如水壺的粉色／藍色／黑色）：每個選項各自記庫存，價格跟商品共用。
     商品編輯時拿掉的選項不刪除、改成 is_active=False，已經下過單的訂單仍查得到選項名稱。
+
+    兩層選項（商品有 option_label2）時，每一筆是一種組合：value1 是第一層（例如粉色）、value2 是第二層
+    （例如 M），name 是組合後的顯示名稱「粉色 / M」。購物車、訂單、發票、物流、ERP 都只用 option_id 與 name，
+    不用分辨是一層還是兩層。只有一層時 value1 = name、value2 是空的。
     """
     option_id = models.AutoField(primary_key=True)
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='options', db_column='product_id')
     name = models.CharField(max_length=30)
+    value1 = models.CharField(max_length=30, blank=True, null=True, db_column='value1')
+    value2 = models.CharField(max_length=30, blank=True, null=True, db_column='value2')
+    # 這個選項的售價（選填）：沒填就用商品的售價（discounted_price 或 price）
+    price = models.IntegerField(null=True, blank=True, db_column='price')
+    # 這個選項的收貨成本價（選填，平台上架人員設定）：沒填就用商品的成本價
+    cost_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, db_column='cost_price')
     stock = models.IntegerField(default=0)
     # 廠商 ERP 裡這個選項的料號（選填）；ERP 訂單 API 會優先帶這個，沒有才帶商品的料號
     vendor_sku = models.CharField(max_length=64, blank=True, null=True, db_column='vendor_sku')
@@ -1026,7 +1096,7 @@ class Vendor(models.Model):
 
     # 金流：撥款銀行帳戶
     bank_code = models.CharField(max_length=10, blank=True, default='', db_column='bank_code')
-    bank_account = models.CharField(max_length=50, blank=True, default='', db_column='bank_account')
+    bank_account = EncryptedCharField(max_length=50, blank=True, default='', db_column='bank_account')
     bank_account_name = models.CharField(max_length=100, blank=True, default='', db_column='bank_account_name')
 
     # 金流：平台抽成比例（每個廠商可談不同費率，單位：百分比，例如 5.00 代表 5%）
@@ -1554,11 +1624,12 @@ class VendorPayoutBatch(models.Model):
         db_column='destination_bank_code'
     )
 
-    destination_account_last4 = models.CharField(
-        max_length=4,
+    # 2026-11 之前產生的月結單只有末四碼
+    destination_account_last5 = models.CharField(
+        max_length=5,
         null=True,
         blank=True,
-        db_column='destination_account_last4'
+        db_column='destination_account_last5'
     )
 
     destination_account_name = models.CharField(
@@ -1666,8 +1737,8 @@ class VendorPayoutAdjustment(models.Model):
     廠商貨款的調整項（扣款），在產生下一張貨款月結單時一併扣除。
 
     - return_clawback：已經撥款後才退貨，退貨商品的成本價要從之後的貨款扣回
-    - return_shipping_fee：退貨期間的物流運費
-    - payment_fee：退款時不會退還的金流手續費
+    - return_shipping_fee：退貨期間的物流運費；買家逾期未取、包裹退回廠商的運費也記這種（unclaimed_package 有值）
+    - payment_fee：退款時不會退還的金流手續費（退貨、買家逾期未取的退款都會記）
 
     手續費類（return_shipping_fee、payment_fee）在扣款的那張月結單產生時，
     合計開一張 B2B 發票給廠商（VendorFeeInvoice）。amount 一律記正數，代表要扣多少。
@@ -1687,6 +1758,11 @@ class VendorPayoutAdjustment(models.Model):
     return_request = models.ForeignKey(
         'ReturnRequest', on_delete=models.SET_NULL, db_column='return_id',
         related_name='payout_adjustments', null=True, blank=True,
+    )
+    # 買家逾期未取貨、包裹退回廠商的運費（跟 return_request 擇一）
+    unclaimed_package = models.ForeignKey(
+        'UnclaimedPackage', on_delete=models.SET_NULL, db_column='unclaimed_package_id',
+        null=True, blank=True, related_name='vendor_adjustments'
     )
     note = models.CharField(max_length=255, blank=True, default='', db_column='note')
     # 已經在哪一張月結單扣除；null 代表還沒扣，等下一次產生月結單
@@ -2242,7 +2318,7 @@ class Payouts(models.Model):
     # 之後 KOC 改個人資料或補交新的勞報單都不會回頭影響這筆已經產生的撥款。
     # 舊資料（這個欄位上線前就產生的撥款）會是空字串。
     bank_code = models.CharField(max_length=20, blank=True, default='')
-    bank_account = models.CharField(max_length=50, blank=True, default='')
+    bank_account = EncryptedCharField(max_length=50, blank=True, default='')
     # 這筆撥款的銀行帳戶快照是從哪一張勞報單複製來的，財務核對撥款時可以直接
     # 開啟當初那張勞報單的檔案；null 代表產生撥款當下找不到審核通過的勞報單
     # （理論上不該發生，或是這個欄位上線前就已產生的舊撥款）。

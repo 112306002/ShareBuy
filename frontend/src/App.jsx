@@ -46,6 +46,7 @@ import VendorLogin from './authentication/VendorLogin';
 // === 平台管理端 (Admin) 相關頁面 ===
 import AdminLogin from './admin/AdminLogin';
 import AdminApp from './AdminApp';
+import { quantityUnitPrice } from './shopping/quantityPrice';
 
 // 路由對應表：view 名稱（沿用給子元件用的字串） <-> 實際網址
 const VIEW_TO_PATH = {
@@ -655,7 +656,7 @@ function MainSystem() {
             onBuyNow={(item) => {
               const price = Number(item.price) || 0;
               const qty = Number(item.qty) || 1;
-              const subtotal = price * qty;
+              const subtotal = quantityUnitPrice(price, item.quantityPrices, qty) * qty;
 
               const checkoutItem = {
                 productId: item.productId,
@@ -665,6 +666,7 @@ function MainSystem() {
                 name: item.name,
                 price,
                 qty,
+                quantityPrices: item.quantityPrices || [],
                 imageUrl: item.imageUrl || "",
                 buyNow: true,
               };

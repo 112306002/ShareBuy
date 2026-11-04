@@ -1,6 +1,7 @@
 import re
 from rest_framework import serializers
 
+from api.bank_accounts import validate_bank_account_input
 from api.product_description_files import DescriptionFilesField
 from .models import Vendor, Product, Campaigns, CampaignProduct, Application, KOCMissionNew, Submissions
 from .views.constants import PRODUCT_CATEGORY_CODES
@@ -66,6 +67,9 @@ class VendorProfileUpdateSerializer(serializers.ModelSerializer):
             "bank_account",
             "bank_account_name",
         ]
+
+    def validate_bank_account(self, value):
+        return validate_bank_account_input(value)
 
     def validate_return_receiver_name(self, value):
         from .views.shipping import is_valid_ecpay_cvs_receiver_name
@@ -334,12 +338,6 @@ class VendorCampaignCreateSerializer(serializers.Serializer):
     # 商品簡介附件（說明圖、型錄 PDF），寫回活動綁定的商品（Product.description_files）
     product_description_files = DescriptionFilesField()
 
-    budget = serializers.DecimalField(
-        max_digits=10,
-        decimal_places=2,
-        min_value=0
-    )
-
     reward_type = serializers.ChoiceField(
         choices=["commission", "fixed", "product"],
         required=False,
@@ -485,12 +483,6 @@ class VendorCampaignUpdateSerializer(serializers.Serializer):
 
     # 商品簡介附件（說明圖、型錄 PDF），寫回活動綁定的商品（Product.description_files）
     product_description_files = DescriptionFilesField()
-
-    budget = serializers.DecimalField(
-        max_digits=10,
-        decimal_places=2,
-        min_value=0
-    )
 
     reward_type = serializers.ChoiceField(
         choices=["commission", "fixed", "product"],

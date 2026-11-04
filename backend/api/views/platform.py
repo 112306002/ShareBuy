@@ -42,6 +42,7 @@ from api.models import (
     KocWallet,
     RemunerationForm,
     RemunerationFormFile,
+    UnclaimedPackage,
     VendorPayouts,
     VendorReceivable,
     VendorReceivablePayout,
@@ -56,8 +57,9 @@ from api.models import (
 )
 
 from api.serializers import KOCApproveSerializer, KOCRejectSerializer
-from api.views.constants import ROLE_CODE_MAP, STAGE_CODE_MAP, SUBMISSION_REMINDER_DAYS, EARNINGS_STATUS_CODE_MAP, EARNINGS_STATUS_CHOICES_MAP, REMUNERATION_SERVICE_CONTENT, RETURN_REQUEST_WINDOW_DAYS, is_return_window_open, has_unresolved_return_request, sync_expired_promoting_missions, KOC_COMMISSION_RATE_PERCENT, MIN_PAYOUT_AMOUNT
+from api.views.constants import CAMPAIGN_PENDING_DISCOUNT, ROLE_CODE_MAP, STAGE_CODE_MAP, SUBMISSION_REMINDER_DAYS, EARNINGS_STATUS_CODE_MAP, EARNINGS_STATUS_CHOICES_MAP, REMUNERATION_SERVICE_CONTENT, RETURN_REQUEST_WINDOW_DAYS, is_return_window_open, has_unresolved_return_request, sync_expired_promoting_missions, KOC_COMMISSION_RATE_PERCENT, MIN_PAYOUT_AMOUNT
 from api.emails import send_koc_approval_email, send_vendor_approval_email, send_tax_form_rejected_email
+from api.bank_accounts import mask_bank_account
 from api.views.admin_auth import record_admin_login
 from api.notifications import create_notification
 from api.payout_signature import (
@@ -225,6 +227,28 @@ def _catalog_cost_from_request(request):
     return cost, None
 
 
+def _catalog_option_costs_from_request(request):
+    """上架時各選項的成本價（選填，只有平台端能設定）。回傳 (costs 或 None, None) 或 (None, 400 Response)。"""
+    from api.product_options import ProductOptionError, parse_option_costs
+
+    try:
+        return parse_option_costs(request.data), None
+    except ProductOptionError as error:
+        return None, Response({'success': False, 'err': str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _apply_catalog_option_costs(response, product_id, costs):
+    """商品建立或修改成功後，存各選項的成本價。"""
+    from api.product_options import apply_option_costs
+
+    if costs is None or not product_id or not getattr(response, 'data', {}).get('success', True) \
+            or getattr(response, 'status_code', 200) >= 400:
+        return
+    product = Product.objects.filter(product_id=product_id).first()
+    if product:
+        apply_option_costs(product, costs)
+
+
 def _apply_catalog_cost(response, admin_obj, product_id, cost_price):
     """商品／組合建立或修改成功後，把上架人員填的成本價存進去（共用財務設定成本價的邏輯）。"""
     if cost_price is None or not getattr(response, 'data', {}).get('success'):
@@ -257,7 +281,11 @@ def admin_product_create(request):
     cost_price, err = _catalog_cost_from_request(request)
     if err:
         return err
+    option_costs, err = _catalog_option_costs_from_request(request)
+    if err:
+        return err
     response = _vendor_product_create_impl(request)
+    _apply_catalog_option_costs(response, response.data.get('product_id'), option_costs)
     return _apply_catalog_cost(response, admin_obj, response.data.get('product_id'), cost_price)
 
 
@@ -271,8 +299,12 @@ def admin_product_update(request):
     cost_price, err = _catalog_cost_from_request(request)
     if err:
         return err
+    option_costs, err = _catalog_option_costs_from_request(request)
+    if err:
+        return err
     response = _vendor_product_update_impl(request)
-    return _apply_catalog_cost(response, admin_obj, response.data.get('product_id'), cost_price)
+    _apply_catalog_option_costs(response, response.data.get('product_id') or request.data.get('product_id'), option_costs)
+    return _apply_catalog_cost(response, admin_obj, response.data.get('product_id') or request.data.get('product_id'), cost_price)
 
 
 @api_view(["POST"])
@@ -349,6 +381,36 @@ def admin_campaign_getlist(request):
     return _vendor_campaign_getlist_impl(request)
 
 
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def admin_campaign_pending_discount(request):
+    """跨廠商列出廠商已送出、等平台設定優惠碼折扣的活動（設定好才上線）。"""
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='query')
+    if err:
+        return err
+    campaigns = (
+        Campaigns.objects
+        .filter(status=CAMPAIGN_PENDING_DISCOUNT)
+        .select_related('vendor')
+        .prefetch_related('campaign_products__product')
+        .order_by('start_date')
+    )
+    return Response({
+        'success': True,
+        'campaigns': [
+            {
+                'campaign_id': str(campaign.campaign_id),
+                'name': campaign.name,
+                'vendor_id': campaign.vendor_id,
+                'vendor_name': campaign.vendor.company_name,
+                'product_names': [cp.product.product_name for cp in campaign.campaign_products.all()],
+                'start_date': campaign.start_date.date().isoformat(),
+            }
+            for campaign in campaigns
+        ],
+    })
+
+
 def _review_mode_from_request(request):
     """上架人員設定的審核方式（廠商審核／交給平台）；沒帶就不改。"""
     review_mode = request.data.get('review_mode')
@@ -392,7 +454,7 @@ def admin_campaign_create(request):
     review_mode, err = _review_mode_from_request(request)
     if err:
         return err
-    response = _vendor_campaign_create_impl(request)
+    response = _vendor_campaign_create_impl(request, platform=True)
     if response.data.get('success') and review_mode:
         _set_campaign_review_mode(response.data.get('campaign_id'), review_mode)
     # 只有「建立活動時一併建立的新商品」才套用這裡的成本價；綁既有商品不會改它原本的成本價
@@ -411,7 +473,7 @@ def admin_campaign_update(request):
     review_mode, err = _review_mode_from_request(request)
     if err:
         return err
-    response = _vendor_campaign_update_impl(request)
+    response = _vendor_campaign_update_impl(request, platform=True)
     if response.data.get('success') and review_mode:
         response.data['auto_approved_count'] = _set_campaign_review_mode(request.data.get('campaign_id'), review_mode)
     return response
@@ -576,9 +638,13 @@ def _vendor_goods_amount(items):
     """
     cost_missing = False
     goods_amount = Decimal('0.00')
+    from api.product_options import option_or_product_cost
+
     for item in items:
-        if item.unit_cost is None and item.product.cost_price is not None:
-            item.unit_cost = item.product.cost_price
+        # 選項有自己的成本價就用選項的（例如大尺寸成本較高），否則用商品的
+        cost = option_or_product_cost(item.product, item.option if item.option_id else None)
+        if item.unit_cost is None and cost is not None:
+            item.unit_cost = cost
             item.save(update_fields=['unit_cost'])
         if item.unit_cost is None:
             cost_missing = True
@@ -1246,20 +1312,84 @@ def _next_supplemental_sequence(model_cls, vendor, period_start, period_end, typ
 # 還是要回來個別簽核「確認已匯款」（KOC 走 admin_confirm_koc_payout）。
 #
 # GET /platform/payouts/export?type=vendor|koc&status=pending
-# （status 預設 pending，也可以帶其他狀態匯出歷史紀錄；type 為必填）
+# （status 預設 KOC 是 pending、廠商是 ready，也可以帶其他狀態匯出歷史紀錄；type 為必填）
+# 廠商匯出的是貨款月結單（VendorPayoutBatch），匯款後走 admin_confirm_vendor_payout_batch。
 # ==============================================================================
+
+def _csv_safe(value):
+    # 名稱是使用者自己填的，開頭是這些符號時 Excel 會當成公式執行
+    text = str(value or '')
+    return f"'{text}" if text.startswith(('=', '+', '-', '@', '\t', '\r')) else text
+
+
+def _batch_account_check(batch):
+    # 月結單只留產生當下的帳戶快照（末五碼，舊單是末四碼），完整帳號一律是廠商現在的帳號。
+    # 廠商之後改過帳號要讓財務知道，不然簽核的帳戶和實際匯款的會對不上
+    vendor = batch.vendor
+    if not vendor.bank_account:
+        return '未設定帳戶'
+    last_digits = batch.destination_account_last5 or ''
+    unchanged = (
+        vendor.bank_code == batch.destination_bank_code
+        and bool(last_digits)
+        and vendor.bank_account[-len(last_digits):] == last_digits
+        and vendor.bank_account_name == batch.destination_account_name
+    )
+    return '一致' if unchanged else '月結單產生後已變更，請先確認'
+
+
+def _export_vendor_payout_transfers(admin_obj, export_status, vendor_id=None):
+    batches = (
+        VendorPayoutBatch.objects.select_related('vendor')
+        .filter(status=export_status)
+        .order_by('scheduled_payout_date', 'batch_id')
+    )
+    if vendor_id:
+        batches = batches.filter(vendor_id=vendor_id)
+    fieldnames = ['月結單號', '廠商編號', '廠商名稱', '銀行代碼', '銀行帳號', '戶名', '金額', '預計撥款日', '帳戶檢核']
+    rows = [{
+        '月結單號': batch.batch_id,
+        '廠商編號': batch.vendor_id,
+        '廠商名稱': _csv_safe(batch.vendor.company_name),
+        '銀行代碼': batch.vendor.bank_code or '',
+        '銀行帳號': batch.vendor.bank_account or '',
+        '戶名': _csv_safe(batch.vendor.bank_account_name),
+        '金額': batch.amount_due,
+        '預計撥款日': batch.scheduled_payout_date,
+        '帳戶檢核': _batch_account_check(batch),
+    } for batch in batches]
+    # 這裡拿得到完整銀行帳號，要留紀錄
+    AdminAuditLogs.objects.create(
+        admin_id=admin_obj,
+        action_type='export_vendor_payout_transfers',
+        action_reason=f'status={export_status}，共 {len(rows)} 筆',
+    )
+    output = io.StringIO()
+    writer = csv.DictWriter(output, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerows(rows)
+    response = HttpResponse('\ufeff' + output.getvalue(), content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="payout_transfers_vendor_{timezone.localdate()}.csv"'
+    return response
+
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def admin_export_payout_transfers(request):
-    """此舊匯出端點目前只處理 KOC；Vendor 貨款改由月結批次處理。"""
-    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
+    """匯出 KOC 撥款或廠商貨款月結的匯款資料，這是唯一拿得到完整銀行帳號的地方。"""
+    admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
     if err:
         return err
     export_type = request.query_params.get('type')
+    if export_type == 'vendor':
+        return _export_vendor_payout_transfers(
+            admin_obj,
+            request.query_params.get('status', 'ready'),
+            vendor_id=request.query_params.get('vendor_id'),
+        )
     export_status = request.query_params.get('status', 'pending')
     if export_type != 'koc':
-        return Response({'success': False, 'err': "Vendor 貨款已改為月結批次，不再使用舊 VendorPayouts 匯出；type 請使用 'koc'"}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'success': False, 'err': "type 請使用 'koc' 或 'vendor'"}, status=status.HTTP_400_BAD_REQUEST)
     fieldnames = ['撥款單號','KOC用戶ID','KOC名稱','銀行代碼','銀行帳號','戶名','金額','申請日期']
     rows=[]
     # 銀行代碼/帳號是這筆撥款產生當下的快照（見 admin_generate_koc_payouts），
@@ -1268,9 +1398,15 @@ def admin_export_payout_transfers(request):
     payouts=(Payouts.objects.select_related('koc').filter(status=export_status).order_by('payout_date'))
     for p in payouts:
         user=p.koc
-        rows.append({'撥款單號':p.payout_id,'KOC用戶ID':user.user_id,'KOC名稱':user.display_name or user.name,
+        rows.append({'撥款單號':p.payout_id,'KOC用戶ID':user.user_id,'KOC名稱':_csv_safe(user.display_name or user.name),
                      '銀行代碼':p.bank_code or '','銀行帳號':p.bank_account or '',
-                     '戶名':user.name or '','金額':p.amount,'申請日期':p.payout_date})
+                     '戶名':_csv_safe(user.name),'金額':p.amount,'申請日期':p.payout_date})
+    # 這裡拿得到完整銀行帳號，要留紀錄
+    AdminAuditLogs.objects.create(
+        admin_id=admin_obj,
+        action_type='export_koc_payout_transfers',
+        action_reason=f'status={export_status}，共 {len(rows)} 筆',
+    )
     output=io.StringIO(); writer=csv.DictWriter(output,fieldnames=fieldnames); writer.writeheader(); writer.writerows(rows)
     response=HttpResponse('\ufeff'+output.getvalue(),content_type='text/csv; charset=utf-8')
     response['Content-Disposition']=f'attachment; filename="payout_transfers_koc_{timezone.localdate()}.csv"'
@@ -1649,8 +1785,8 @@ def admin_list_monthly_payout_ready_vendors(request):
                 'Adjustment_amount': Decimal('0.00'),
                 'Amount_due': Decimal('0.00'),
                 'Bank_code': receivable.vendor.bank_code or '',
-                'Bank_account_last4': (
-                    receivable.vendor.bank_account[-4:]
+                'Bank_account_last5': (
+                    receivable.vendor.bank_account[-5:]
                     if receivable.vendor.bank_account
                     else ''
                 ),
@@ -1908,8 +2044,8 @@ def admin_generate_vendor_payout_batch(request):
                 destination_bank_code=(
                     vendor.bank_code or ''
                 ),
-                destination_account_last4=(
-                    vendor.bank_account[-4:]
+                destination_account_last5=(
+                    vendor.bank_account[-5:]
                     if vendor.bank_account
                     else ''
                 ),
@@ -2134,8 +2270,8 @@ def admin_list_vendor_payout_batches(request):
                 or ''
             ),
 
-            'Bank_account_last4': (
-                batch.destination_account_last4
+            'Bank_account_last5': (
+                batch.destination_account_last5
                 or ''
             ),
 
@@ -2158,64 +2294,6 @@ def admin_list_vendor_payout_batches(request):
         'err': '',
         'batches': rows,
     }, status=status.HTTP_200_OK)
-
-
-@api_view(['GET'])
-@permission_classes([AllowAny])
-def admin_export_vendor_payout_batches(request):
-    """
-    廠商貨款月結銀行轉帳用 CSV，用法比照 KOC 那支 admin_export_payout_transfers。
-
-    月結單只保存銀行帳號末四碼（隱碼快照），匯款用的完整帳號要從 Vendor 當下的
-    銀行資料拿，所以匯出的是「現在」的收款帳戶，不是月結單建立當下的快照——
-    如果廠商在月結單產生後才更新銀行帳戶，匯出的會是最新的那組。
-
-    GET /platform/vendor/payout-batches/export
-      ?Admin_id=1
-      &status=ready（預設；也可以帶其他狀態匯出歷史紀錄）
-      &vendor_id=<可選，只匯出單一廠商>
-    """
-    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
-    if err:
-        return err
-
-    export_status = request.query_params.get('status', 'ready')
-    vendor_id = request.query_params.get('vendor_id')
-
-    batches = (
-        VendorPayoutBatch.objects
-        .select_related('vendor')
-        .filter(status=export_status)
-        .order_by('vendor_id', 'period_start')
-    )
-
-    if vendor_id:
-        batches = batches.filter(vendor_id=vendor_id)
-
-    fieldnames = ['月結單號', '廠商ID', '廠商名稱', '銀行代碼', '銀行帳號', '戶名', '應撥金額', '月份']
-    rows = []
-
-    for batch in batches:
-        vendor = batch.vendor
-        rows.append({
-            '月結單號': batch.batch_id,
-            '廠商ID': vendor.vendor_id,
-            '廠商名稱': vendor.company_name,
-            '銀行代碼': vendor.bank_code or '',
-            '銀行帳號': vendor.bank_account or '',
-            '戶名': vendor.bank_account_name or '',
-            '應撥金額': batch.amount_due,
-            '月份': batch.period_start.strftime('%Y-%m'),
-        })
-
-    output = io.StringIO()
-    writer = csv.DictWriter(output, fieldnames=fieldnames)
-    writer.writeheader()
-    writer.writerows(rows)
-
-    response = HttpResponse('\ufeff' + output.getvalue(), content_type='text/csv; charset=utf-8')
-    response['Content-Disposition'] = f'attachment; filename="payout_transfers_vendor_{timezone.localdate()}.csv"'
-    return response
 
 
 @api_view(['POST'])
@@ -2397,7 +2475,7 @@ def admin_confirm_vendor_payout_batch(request):
                     'amount_due': str(batch.amount_due),
                     'payout_method': batch.payout_method,
                     'destination_bank_code': batch.destination_bank_code or '',
-                    'destination_account_last4': batch.destination_account_last4 or '',
+                    'destination_account_last5': batch.destination_account_last5 or '',
                     'destination_account_name': batch.destination_account_name or '',
                     'transaction_reference': batch.transaction_reference or '',
                     'previous_status': previous_status,
@@ -2780,6 +2858,118 @@ def admin_list_returns(request):
     }, status=status.HTTP_200_OK)
 
 
+# ==============================================================================
+# 買家逾期未取貨（見 api/unclaimed_packages.py）：列表、手動登記／刪除、已付款訂單退款
+# ==============================================================================
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(SUPPORT_ADMIN_ROLES)
+def admin_list_unclaimed(request):
+    """
+    未取貨紀錄列表。參數：refund_status（none／refunding／refunded，可省略）、
+    q（訂單編號、買家姓名／Email／手機，同訂單管理的搜尋）。
+    每筆附上買家目前是否被限制超商取貨／貨到付款。
+    """
+    from api.unclaimed_packages import buyer_restrictions, serialize_record
+
+    records = UnclaimedPackage.objects.select_related('order__user', 'recorded_by').order_by('-unclaimed_at')
+    refund_status = request.query_params.get('refund_status')
+    if refund_status:
+        records = records.filter(refund_status=refund_status)
+    records, keyword_condition = _filter_orders_by_keyword(records, request.query_params.get('q'), prefix='order__')
+    if keyword_condition is not None:
+        records = records.filter(keyword_condition).distinct()
+
+    records = list(records[:300])
+    restrictions = {user_id: buyer_restrictions(user_id) for user_id in {r.user_id for r in records}}
+    result = []
+    for record in records:
+        data = serialize_record(record)
+        buyer = restrictions.get(record.user_id) or {}
+        data['buyer_cvs_pickup_restricted_until'] = (buyer.get('cvs_pickup') or {}).get('until')
+        data['buyer_cod_restricted_until'] = (buyer.get('cod') or {}).get('until')
+        result.append(data)
+    return Response({'success': True, 'err': '', 'records': result}, status=status.HTTP_200_OK)
+
+
+def _unclaimed_action(request, handler):
+    """未取貨操作共用：權限、把流程錯誤轉成 400、回傳更新後的紀錄。"""
+    from api.unclaimed_packages import UnclaimedFlowError, serialize_record
+
+    admin_obj, err = require_admin_role(request, SUPPORT_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    try:
+        record, message = handler(admin_obj)
+    except UnclaimedPackage.DoesNotExist:
+        return Response({'success': False, 'err': '找不到這筆未取紀錄'}, status=status.HTTP_404_NOT_FOUND)
+    except UnclaimedFlowError as error:
+        return Response({'success': False, 'err': str(error)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({
+        'success': True, 'err': '', 'message': message or '',
+        'record': serialize_record(record) if record else None,
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_unclaimed_create(request):
+    """手動登記：order_id、note（必填）、unclaimed_date（YYYY-MM-DD，可省略＝今天）"""
+    from datetime import datetime
+    from api.unclaimed_packages import UnclaimedFlowError, add_manual_record
+
+    def handler(admin_obj):
+        when = None
+        raw_date = (request.data.get('unclaimed_date') or '').strip()
+        if raw_date:
+            try:
+                day = datetime.strptime(raw_date, '%Y-%m-%d')
+            except ValueError:
+                raise UnclaimedFlowError('不成立日格式不正確')
+            when = timezone.make_aware(day.replace(hour=12))
+            if when > timezone.now():
+                raise UnclaimedFlowError('不成立日不能是未來的日期')
+        record = add_manual_record(request.data.get('order_id'), admin_obj, request.data.get('note'), when=when)
+        return record, '已登記未取紀錄'
+
+    return _unclaimed_action(request, handler)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_unclaimed_delete(request):
+    """刪除登記錯誤的未取紀錄：record_id、reason（必填）"""
+    from api.unclaimed_packages import delete_record
+
+    def handler(admin_obj):
+        delete_record(request.data.get('record_id'), admin_obj, request.data.get('reason'))
+        return None, '已刪除未取紀錄'
+
+    return _unclaimed_action(request, handler)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_unclaimed_refund(request):
+    """已付款未取訂單退款（扣去程運費，退回運費記廠商扣款）：record_id"""
+    from api.unclaimed_packages import refund_unclaimed
+
+    return _unclaimed_action(request, lambda admin_obj: refund_unclaimed(request.data.get('record_id'), admin_obj))
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_unclaimed_manual_refunded(request):
+    """人工退款完成後回填：record_id、ecpay_refund_trade_no"""
+    from api.unclaimed_packages import mark_refunded_manually
+
+    return _unclaimed_action(request, lambda admin_obj: (
+        mark_refunded_manually(request.data.get('record_id'), admin_obj, request.data.get('ecpay_refund_trade_no')),
+        '退款已完成',
+    ))
+
+
 def _return_action(request, handler):
     """退貨操作共用：權限、找資料、把流程錯誤轉成 400。"""
     from api.platform_returns import ReturnFlowError
@@ -3158,7 +3348,7 @@ def admin_list_koc_payouts(request):
             # 這筆撥款產生當下複製的帳戶快照（見 admin_generate_koc_payouts），
             # 不是 KOC 個人資料目前的值
             'Bank_display': (
-                f"{p.bank_code} {p.bank_account}" if p.bank_account else '未設定'
+                f"{p.bank_code} {mask_bank_account(p.bank_account)}" if p.bank_account else '未設定'
             ),
             # 這筆撥款的銀行帳戶是從哪張勞報單來的，財務可以直接開啟核對
             'Remuneration_form_id': form.form_id if form else None,
@@ -3257,7 +3447,7 @@ def admin_confirm_koc_payout(request):
                 'koc_name': koc_user.display_name or koc_user.name,
                 'account_name': koc_user.name or '',
                 'bank_number': (koc.bank_number if koc else '') or '',
-                'bank_account': (koc.bank_account if koc else '') or '',
+                'bank_account_last5': (koc.bank_account[-5:] if koc else '') or '',
                 'amount': payout.amount,
                 'payout_date': str(payout.payout_date),
                 'previous_status': 'pending',
@@ -3934,7 +4124,6 @@ def admin_vendor_detail(request):
             "Vendor_id": campaign.vendor_id,
             "Name": campaign.name,
             "Description": campaign.description,
-            "Budget": campaign.budget,
             "Reward_type": campaign.reward_type,
             "Start_date": campaign.start_date,
             "End_date": campaign.end_date,
@@ -5510,6 +5699,8 @@ AUDIT_ACTION_LABELS = {
     'approve_vendor': '核准廠商入駐',
     'reject_vendor': '退回廠商申請',
     'review_vendor': '更新廠商確認狀態',
+    'export_koc_payout_transfers': '匯出 KOC 撥款帳號 CSV',
+    'export_vendor_payout_transfers': '匯出廠商貨款帳號 CSV',
     'generate_vendor_monthly_payout_batch': '產生廠商月撥款批次',
     'confirm_vendor_monthly_payout': '確認廠商月撥款',
     'vendor_monthly_payout_failed': '廠商月撥款失敗',
@@ -5527,6 +5718,10 @@ AUDIT_ACTION_LABELS = {
     'approve_coupon_disable': '核准廠商停用優惠碼',
     'reject_coupon_disable': '退回廠商停用優惠碼申請',
     'admin_revert_mission_stage': '退回 KOC 任務階段',
+    'unclaimed_record_add': '登記買家逾期未取',
+    'unclaimed_record_delete': '刪除買家未取紀錄',
+    'unclaimed_refund': '逾期未取訂單退款',
+    'unclaimed_manual_refunded': '逾期未取人工退款完成',
 }
 
 # 舊功能留下的紀錄：程式已經不會再寫入，只用來把舊紀錄顯示成中文，不列在篩選選單裡
@@ -5559,6 +5754,10 @@ AUDIT_TASK_REF_LABELS = {
     'return_refund': '退貨單',
     'return_manual_refunded': '退貨單',
     'return_reject': '退貨單',
+    'unclaimed_record_add': '訂單',
+    'unclaimed_record_delete': '訂單',
+    'unclaimed_refund': '訂單',
+    'unclaimed_manual_refunded': '訂單',
 }
 
 

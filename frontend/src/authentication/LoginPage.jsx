@@ -373,6 +373,8 @@ export default function LoginPage({
                   label="帳號"
                   icon={User}
                   placeholder="電子郵件或手機號碼"
+                  name="username"
+                  autoComplete="username"
                   value={loginEmail}
                   onChange={(e) => { setLoginEmail(e.target.value); setJustRegisteredMsg(""); }}
                 />
@@ -383,6 +385,8 @@ export default function LoginPage({
                     icon={Lock}
                     type="password"
                     placeholder="請輸入密碼"
+                    name="password"
+                    autoComplete="current-password"
                     value={loginPw}
                     onChange={(e) => { setLoginPw(e.target.value); setJustRegisteredMsg(""); }}
                   />
@@ -421,13 +425,13 @@ export default function LoginPage({
                     <InputField label="全名" icon={User} placeholder="請輸入姓名" value={regName} onChange={(e) => setRegName(e.target.value)} />
                   </div>
                   <div className="col-span-2 md:col-span-1">
-                    <InputField label="聯絡方式" icon={Mail} placeholder="電子郵件" value={regEmail} onChange={(e) => setRegEmail(e.target.value)} />
+                    <InputField label="聯絡方式" icon={Mail} placeholder="電子郵件" autoComplete="username" value={regEmail} onChange={(e) => setRegEmail(e.target.value)} />
                   </div>
                   <div className="col-span-2 md:col-span-1">
-                    <InputField label="設定密碼" icon={Lock} hint="至少8位" type="password" placeholder="輸入密碼" value={regPw} onChange={(e) => setRegPw(e.target.value)} />
+                    <InputField label="設定密碼" icon={Lock} hint="至少8位" type="password" name="new-password" autoComplete="new-password" placeholder="輸入密碼" value={regPw} onChange={(e) => setRegPw(e.target.value)} />
                   </div>
                   <div className="col-span-2 md:col-span-1">
-                    <InputField label="確認密碼" icon={ShieldCheck} type="password" placeholder="再次確認" value={regConfirmPw} onChange={(e) => setRegConfirmPw(e.target.value)} />
+                    <InputField label="確認密碼" icon={ShieldCheck} type="password" autoComplete="new-password" placeholder="再次確認" value={regConfirmPw} onChange={(e) => setRegConfirmPw(e.target.value)} />
                   </div>
                 </div>
 
@@ -503,8 +507,8 @@ export default function LoginPage({
                 <p className="mb-1 text-xs md:text-sm text-muted font-medium">驗證碼已寄至 <span className="font-bold text-ink break-all">{forgotEmail}</span>，10 分鐘內有效。</p>
                 <p className="mb-6 md:mb-8 text-[10px] md:text-xs text-muted">若未收到，請檢查垃圾郵件匣。</p>
                 <InputField label="驗證碼" icon={ShieldCheck} placeholder="請輸入 6 位數" value={forgotCode} onChange={(e) => setForgotCode(e.target.value)} />
-                <InputField label="新密碼" icon={Lock} hint="至少8位" type="password" placeholder="請輸入新密碼" value={forgotNewPw} onChange={(e) => setForgotNewPw(e.target.value)} />
-                <InputField label="確認新密碼" icon={ShieldCheck} type="password" placeholder="再次輸入新密碼" value={forgotConfirmPw} onChange={(e) => setForgotConfirmPw(e.target.value)} />
+                <InputField label="新密碼" icon={Lock} hint="至少8位" type="password" autoComplete="new-password" placeholder="請輸入新密碼" value={forgotNewPw} onChange={(e) => setForgotNewPw(e.target.value)} />
+                <InputField label="確認新密碼" icon={ShieldCheck} type="password" autoComplete="new-password" placeholder="再次輸入新密碼" value={forgotConfirmPw} onChange={(e) => setForgotConfirmPw(e.target.value)} />
                 {forgotError && <div className="mb-4 rounded-xl bg-brand-softer px-4 py-3 text-xs md:text-sm text-brand font-bold">{forgotError}</div>}
                 <div className="flex gap-2 md:gap-3 mt-2 md:mt-4">
                   <button type="button" onClick={() => setForgotStep("email")} className="flex-1 rounded-xl md:rounded-2xl border border-edge py-3 md:py-4 text-xs md:text-sm font-bold text-muted transition-colors hover:bg-cream">上一步</button>

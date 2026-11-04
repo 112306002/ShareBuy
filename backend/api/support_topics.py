@@ -33,6 +33,8 @@ def campaign_status_label(campaign):
 
     from django.utils import timezone
 
+    if campaign.status == 'pending_discount':
+        return '待平台設定折扣'
     if campaign.status != 'active':
         return '已停用'
     now = timezone.now()

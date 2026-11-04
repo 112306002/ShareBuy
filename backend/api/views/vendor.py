@@ -3,6 +3,7 @@ import logging
 import random, string, re, uuid
 import secrets
 from django.contrib.auth.hashers import make_password, check_password
+from api.bank_accounts import bank_info_changed, deny_bank_change, mask_bank_account
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -11,7 +12,7 @@ from django.utils import timezone
 from datetime import datetime, time, timedelta
 from django.db import transaction
 
-from api.product_options import item_display_name, item_vendor_sku
+from api.product_options import has_varied_option_prices, item_display_name, item_vendor_sku
 from django.db.models import Sum, Count, Min
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from api.error_messages import internal_error_message, serializer_error_message
@@ -21,6 +22,7 @@ from api.product_description_files import DescriptionFileError, DescriptionFiles
 logger = logging.getLogger(__name__)
 
 from api.views.constants import (
+    CAMPAIGN_PENDING_DISCOUNT,
     sync_expired_promoting_missions,
     restore_order_stock,
     resync_bundle_stock,
@@ -586,7 +588,7 @@ def vendor_profile_get(request):
             "return_receiver_name": vendor.return_receiver_name,
             "return_receiver_phone": vendor.return_receiver_phone,
             "bank_code": vendor.bank_code,
-            "bank_account": vendor.bank_account,
+            "bank_account_masked": mask_bank_account(vendor.bank_account),
             "bank_account_name": vendor.bank_account_name,
             "created_at": vendor.created_at,
         }
@@ -627,6 +629,18 @@ def vendor_profile_update(request):
             "err": serializer_error_message(serializer.errors)
         }, status=status.HTTP_400_BAD_REQUEST)
 
+    if bank_info_changed(
+        {
+            "bank_code": vendor.bank_code,
+            "bank_account": vendor.bank_account,
+            "bank_account_name": vendor.bank_account_name,
+        },
+        request.data,
+    ):
+        denied = deny_bank_change(f"vendor:{vendor.vendor_id}", vendor.password, request.data.get("current_password"))
+        if denied:
+            return denied
+
     serializer.save()
 
     return Response({
@@ -642,7 +656,10 @@ def _vendor_product_create_impl(request):
     新增商品
     URL: /vendor/product/create
     """
-    from api.product_options import ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options
+    from api.product_options import (
+        ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options, parse_quantity_prices,
+        validate_quantity_prices,
+    )
 
     data = request.data.copy()
 
@@ -669,17 +686,25 @@ def _vendor_product_create_impl(request):
     try:
         image_urls = parse_image_urls(request.data)
         parsed_options = parse_options(request.data)
+        quantity_prices = parse_quantity_prices(request.data)
     except ProductOptionError as error:
         return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
     if image_urls is None and data.get("image_url"):
         image_urls = [data.get("image_url")]
 
-    with transaction.atomic():
-        product = serializer.save()
-        if image_urls is not None:
-            apply_images(product, image_urls)
-        if parsed_options is not None:
-            apply_options(product, *parsed_options)
+    try:
+        with transaction.atomic():
+            product = serializer.save()
+            if image_urls is not None:
+                apply_images(product, image_urls)
+            if parsed_options is not None:
+                apply_options(product, *parsed_options)
+            if quantity_prices is not None:
+                product.quantity_prices = quantity_prices
+                product.save(update_fields=['quantity_prices'])
+            validate_quantity_prices(product)
+    except ProductOptionError as error:
+        return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
     return Response({
         "success": True,
@@ -730,7 +755,10 @@ def _vendor_product_update_impl(request):
             "err": "組合商品請到「組合商品」頁面修改"
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    from api.product_options import ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options
+    from api.product_options import (
+        ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options, parse_quantity_prices,
+        validate_quantity_prices,
+    )
 
     serializer = VendorProductUpdateSerializer(
         product,
@@ -747,8 +775,12 @@ def _vendor_product_update_impl(request):
     try:
         image_urls = parse_image_urls(request.data)
         parsed_options = parse_options(request.data)
+        quantity_prices = parse_quantity_prices(request.data)
     except ProductOptionError as error:
         return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+    # 已經是不同售價的舊資料不擋，才不會連改庫存都改不了
+    had_varied_prices = has_varied_option_prices(product)
 
     try:
         with transaction.atomic():
@@ -757,6 +789,17 @@ def _vendor_product_update_impl(request):
                 apply_images(product, image_urls)
             if parsed_options is not None:
                 apply_options(product, *parsed_options)
+            if quantity_prices is not None:
+                product.quantity_prices = quantity_prices
+                product.save(update_fields=['quantity_prices'])
+            validate_quantity_prices(product)
+            if not had_varied_prices and has_varied_option_prices(product):
+                fixed_campaign = find_running_fixed_discount_campaign(product.product_id)
+                if fixed_campaign is not None:
+                    raise ProductOptionError(
+                        f"此商品參加的活動「{fixed_campaign.name}」是固定金額折扣，選項不能設定不同售價；"
+                        "請先把活動折扣改成百分比，已有優惠碼被使用的活動要等活動結束後再調整"
+                    )
     except ProductOptionError as error:
         return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1001,7 +1044,9 @@ def _vendor_product_getlist_impl(request):
             "image_urls": product_image_urls(product),
             # 商品選項（例如顏色），每個選項各自的庫存；沒有選項是 null／[]
             "option_label": product.option_label,
+            "option_label2": product.option_label2,
             "options": serialize_options(product, include_sku=True),
+            "quantity_prices": product.quantity_prices or [],
         })
 
     return Response({
@@ -1071,6 +1116,18 @@ def find_product_campaign_conflict(
             return other
 
     return None
+
+
+def find_running_fixed_discount_campaign(product_id):
+    """商品目前參加中、折扣是固定金額的已發佈活動；沒有回傳 None。"""
+    campaign_product = (
+        CampaignProduct.objects
+        .filter(product_id=product_id, discount_type="fixed", campaign__end_date__gte=timezone.now())
+        .exclude(campaign__status__in=CAMPAIGN_NON_OCCUPYING_STATUSES)
+        .select_related("campaign")
+        .first()
+    )
+    return campaign_product.campaign if campaign_product else None
 
 
 def product_campaign_conflict_message(campaign):
@@ -1636,7 +1693,7 @@ def _commission_base_rate(commission_tiers):
 #
 # 資料表欄位不能是空值的部分，存草稿時補預設值：
 # - start_date 沒填 → 今天；end_date 沒填 → 同 start_date
-# - budget / discount_value 沒填 → 0（前端讀回草稿時把 0 當成沒填）
+# - discount_value 沒填 → 0（前端讀回草稿時把 0 當成沒填）
 # - 分潤一律用平台設定（platform_commission_setting），廠商不能自訂
 # - 沒選商品，或新商品資料沒填完整 → 先不綁商品（不會建立半套商品出現在商城）
 
@@ -1651,7 +1708,6 @@ class VendorCampaignDraftSerializer(serializers.Serializer):
     promo_copy_files = DescriptionFilesField()
     product_description = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=5000)
     product_description_files = DescriptionFilesField()
-    budget = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, allow_null=True)
     reward_type = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     discount_type = serializers.ChoiceField(choices=["percentage", "fixed"], required=False, allow_null=True)
     discount_value = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, allow_null=True)
@@ -1671,6 +1727,9 @@ class VendorCampaignDraftSerializer(serializers.Serializer):
         if data.get("discount_type") == "percentage" and (data.get("discount_value") or 0) > 100:
             raise serializers.ValidationError({"discount_value": "百分比折扣不能超過 100%"})
         return data
+
+
+VARIED_PRICE_FIXED_DISCOUNT_ERROR = "此商品的選項售價不同，活動折扣只能用百分比"
 
 
 def _draft_new_product(product_data):
@@ -1713,7 +1772,18 @@ def _is_valid_uuid(value):
         return False
 
 
-def _save_campaign_draft(request, campaign=None):
+def _keep_discount_payload(request_data, campaign_product=None):
+    """
+    優惠碼折扣由平台出，只有平台能設定（平台端的 admin_campaign_create / update 帶 platform=True）。
+    廠商的請求一律不吃折扣欄位，換成活動目前的折扣；新活動先存 0，等平台設定。
+    """
+    payload = request_data.copy()
+    payload["discount_type"] = campaign_product.discount_type if campaign_product else "percentage"
+    payload["discount_value"] = campaign_product.discount_value if campaign_product else 0
+    return payload
+
+
+def _save_campaign_draft(request, campaign=None, platform=False):
     serializer = VendorCampaignDraftSerializer(data=request.data)
 
     if not serializer.is_valid():
@@ -1760,6 +1830,11 @@ def _save_campaign_draft(request, campaign=None):
     discount_type = data.get("discount_type") or "percentage"
     discount_value = data.get("discount_value") or Decimal("0")
 
+    if not platform:
+        kept = CampaignProduct.objects.filter(campaign=campaign).first() if campaign else None
+        discount_type = kept.discount_type if kept else "percentage"
+        discount_value = kept.discount_value if kept else Decimal("0")
+
     try:
         with transaction.atomic():
             if existing_product is not None:
@@ -1784,7 +1859,6 @@ def _save_campaign_draft(request, campaign=None):
             campaign.promo_copy_from_description = bool(data.get("promo_copy_from_description"))
             if data.get("promo_copy_files") is not None:
                 campaign.promo_copy_files = data["promo_copy_files"]
-            campaign.budget = data.get("budget") or Decimal("0")
             campaign.reward_type = data.get("reward_type") or "commission"
             campaign.promo_days = data.get("promo_days") or 7
             campaign.start_date = start_datetime
@@ -1833,7 +1907,7 @@ def _save_campaign_draft(request, campaign=None):
     }, status=status.HTTP_200_OK)
 
 
-def _vendor_campaign_create_impl(request):
+def _vendor_campaign_create_impl(request, platform=False):
     """
     建立任務。
 
@@ -1844,10 +1918,10 @@ def _vendor_campaign_create_impl(request):
     status=draft 走 _save_campaign_draft（欄位可以先空著）。
     """
     if request.data.get("status") == "draft":
-        return _save_campaign_draft(request)
+        return _save_campaign_draft(request, platform=platform)
 
     serializer = VendorCampaignCreateSerializer(
-        data=request.data
+        data=request.data if platform else _keep_discount_payload(request.data)
     )
 
     if not serializer.is_valid():
@@ -1857,6 +1931,10 @@ def _vendor_campaign_create_impl(request):
         }, status=status.HTTP_400_BAD_REQUEST)
 
     data = serializer.validated_data
+
+    # 廠商送出後要等平台設定折扣才上線
+    if not platform and data["status"] == "active":
+        data["status"] = CAMPAIGN_PENDING_DISCOUNT
 
     vendor_id = data["vendor_id"]
     product_id = data.get("product_id")
@@ -1918,7 +1996,7 @@ def _vendor_campaign_create_impl(request):
 
 
     # 所有折扣驗證都在寫入資料庫前完成
-    if data["discount_value"] <= 0:
+    if platform and data["discount_value"] <= 0:
         return Response({
             "success": False,
             "err": {
@@ -1927,7 +2005,8 @@ def _vendor_campaign_create_impl(request):
         }, status=status.HTTP_400_BAD_REQUEST)
 
     if (
-        data["discount_type"] == "fixed"
+        platform
+        and data["discount_type"] == "fixed"
         and data["discount_value"] > product_price
     ):
         return Response({
@@ -1935,6 +2014,17 @@ def _vendor_campaign_create_impl(request):
             "err": {
                 "discount_value": "直接折價金額不能高於商品原價"
             }
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    if (
+        platform
+        and data["discount_type"] == "fixed"
+        and existing_product is not None
+        and has_varied_option_prices(existing_product)
+    ):
+        return Response({
+            "success": False,
+            "err": VARIED_PRICE_FIXED_DISCOUNT_ERROR
         }, status=status.HTTP_400_BAD_REQUEST)
 
     try:
@@ -1996,7 +2086,6 @@ def _vendor_campaign_create_impl(request):
                 promo_copy=(data.get("promo_copy") or "").strip(),
                 promo_copy_from_description=bool(data.get("promo_copy_from_description")),
                 promo_copy_files=data.get("promo_copy_files") or [],
-                budget=data["budget"],
                 reward_type=data.get(
                     "reward_type",
                     "commission"
@@ -2040,7 +2129,7 @@ def vendor_campaign_create(request):
     return _vendor_campaign_create_impl(request)
 
 
-def _vendor_campaign_update_impl(request):
+def _vendor_campaign_update_impl(request, platform=False):
     """
     修改任務。
 
@@ -2068,10 +2157,25 @@ def _vendor_campaign_update_impl(request):
                 "err": "已發佈的活動不能改回草稿"
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        return _save_campaign_draft(request, campaign=draft)
+        return _save_campaign_draft(request, campaign=draft, platform=platform)
+
+    payload = request.data
+    if not platform:
+        kept_campaign = Campaigns.objects.filter(
+            campaign_id=request.data.get("campaign_id"),
+            vendor_id=request.data.get("vendor_id"),
+        ).first() if _is_valid_uuid(request.data.get("campaign_id")) else None
+        payload = _keep_discount_payload(
+            request.data,
+            CampaignProduct.objects.filter(campaign=kept_campaign).first() if kept_campaign else None,
+        )
+    # 編輯待設定折扣的活動時表單會帶目前的狀態；平台存檔就是上線，廠商存檔下面會維持待設定
+    if payload.get("status") == CAMPAIGN_PENDING_DISCOUNT:
+        payload = payload.copy()
+        payload["status"] = "active"
 
     serializer = VendorCampaignUpdateSerializer(
-        data=request.data
+        data=payload
     )
 
     if not serializer.is_valid():
@@ -2109,6 +2213,20 @@ def _vendor_campaign_update_impl(request):
         kocmission__application__campaign=campaign,
         usage_count__gt=0
     ).exists()
+
+    if not platform:
+        if campaign.status in ("draft", CAMPAIGN_PENDING_DISCOUNT):
+            data["status"] = CAMPAIGN_PENDING_DISCOUNT
+        elif product_data or (
+            campaign_product
+            and product_id is not None
+            and str(campaign_product.product_id) != str(product_id)
+        ):
+            # 折扣是平台依這個商品設定的，上線後由廠商換商品會讓折扣對不上
+            return Response({
+                "success": False,
+                "err": "活動已上線，如需更換商品請聯繫平台"
+            }, status=status.HTTP_400_BAD_REQUEST)
 
     # KOC 分潤由平台統一決定，編輯活動時不會改動分潤設定。
 
@@ -2168,7 +2286,7 @@ def _vendor_campaign_update_impl(request):
         product_price = product_data["price"]
 
 
-    if data["discount_value"] <= 0:
+    if platform and data["discount_value"] <= 0:
         return Response({
             "success": False,
             "err": {
@@ -2177,7 +2295,8 @@ def _vendor_campaign_update_impl(request):
         }, status=status.HTTP_400_BAD_REQUEST)
 
     if (
-        data["discount_type"] == "fixed"
+        platform
+        and data["discount_type"] == "fixed"
         and data["discount_value"] > product_price
     ):
         return Response({
@@ -2185,6 +2304,28 @@ def _vendor_campaign_update_impl(request):
             "err": {
                 "discount_value": "直接折價金額不能高於商品原價"
             }
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    # 已發佈的舊活動折扣沒動就放行（單純改名稱、預算不該被擋），草稿發佈時一定要檢查
+    keeps_published_fixed_discount = (
+        campaign.status == "active"
+        and campaign_product is not None
+        and existing_product is not None
+        and campaign_product.product_id == existing_product.product_id
+        and campaign_product.discount_type == "fixed"
+        and Decimal(str(campaign_product.discount_value)) == Decimal(str(data["discount_value"]))
+    )
+
+    if (
+        platform
+        and data["discount_type"] == "fixed"
+        and existing_product is not None
+        and not keeps_published_fixed_discount
+        and has_varied_option_prices(existing_product)
+    ):
+        return Response({
+            "success": False,
+            "err": VARIED_PRICE_FIXED_DISCOUNT_ERROR
         }, status=status.HTTP_400_BAD_REQUEST)
 
     try:
@@ -2260,7 +2401,6 @@ def _vendor_campaign_update_impl(request):
             campaign.promo_copy_from_description = bool(data.get("promo_copy_from_description"))
             if data.get("promo_copy_files") is not None:
                 campaign.promo_copy_files = data["promo_copy_files"]
-            campaign.budget = data["budget"]
             campaign.reward_type = data.get(
                 "reward_type",
                 "commission"
@@ -2360,7 +2500,7 @@ def _vendor_campaign_delete_impl(request):
             "err": "Campaign not found"
         }, status=status.HTTP_404_NOT_FOUND)
 
-    if campaign.status != "draft":
+    if campaign.status not in ("draft", CAMPAIGN_PENDING_DISCOUNT):
         return Response({
             "success": False,
             "err": "Only draft campaigns can be deleted"
@@ -2489,7 +2629,6 @@ def _vendor_campaign_getlist_impl(request):
             "promo_copy": campaign.promo_copy,
             "promo_copy_from_description": campaign.promo_copy_from_description,
             "promo_copy_files": campaign.promo_copy_files or [],
-            "budget": str(campaign.budget),
             "reward_type": campaign.reward_type,
             "promo_days": campaign.promo_days,
             "start_date": (
@@ -3221,9 +3360,10 @@ def vendor_order_getlist(request):
         }, status=status.HTTP_400_BAD_REQUEST)
 
     # 只撈這個廠商自己的商品；同一張訂單裡其他廠商的品項一律不會出現在這裡
+    # 品項依商品編號、同商品再依選項順序排，每次列出來的順序才一致（order_item_id 是 UUID，不能拿來排）
     order_items_qs = OrderItem.objects.filter(
         product__vendor_id=vendor_id
-    ).select_related("order", "product")
+    ).select_related("order", "product").order_by("product_id", "option__sort_order", "option_id")
 
     if created_from:
         order_items_qs = order_items_qs.filter(order__created_at__gte=created_from)
@@ -4976,7 +5116,7 @@ def get_vendor_receivable_overview(request):
             vendor.bank_account
         ),
         "bank_display": (
-            f"{vendor.bank_code} ****{vendor.bank_account[-4:]}"
+            f"{vendor.bank_code} {mask_bank_account(vendor.bank_account)}"
             if vendor.bank_account
             else "未設定"
         ),
@@ -5135,8 +5275,8 @@ def get_vendor_receivables(request):
                 batch.destination_bank_code
                 or ''
             ),
-            "bank_account_last4": (
-                batch.destination_account_last4
+            "bank_account_last5": (
+                batch.destination_account_last5
                 or ''
             ),
             "bank_account_name": (

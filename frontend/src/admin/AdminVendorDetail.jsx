@@ -47,7 +47,6 @@ export default function AdminVendorDetail() {
           campaigns: (data.campaigns || []).map((campaign) => ({
             campaignId: campaign.Campaign_id,
             name: campaign.Name,
-            budget: Number(campaign.Budget || 0),
             rewardType: campaign.Reward_type,
 
             startDate: campaign.Start_date
@@ -282,11 +281,11 @@ export default function AdminVendorDetail() {
           </div>
         </div>
 
-        {/* --- 活動與預算紀錄 --- */}
+        {/* --- 活動紀錄 --- */}
         <div className="space-y-4 sm:space-y-6 relative z-10 pt-6 sm:pt-8 border-t border-edge">
           <h3 className="font-display font-bold text-lg sm:text-xl text-ink flex items-center gap-2">
             <Megaphone size={18} className="text-gold sm:w-5 sm:h-5" />
-            進行中活動與預算
+            進行中活動
           </h3>
           
           <div className="overflow-x-auto -mx-5 sm:mx-0 px-5 sm:px-0 custom-scrollbar pb-2 sm:pb-0">
@@ -294,7 +293,6 @@ export default function AdminVendorDetail() {
               <thead>
                 <tr className="border-b border-edge">
                   <th className="px-4 sm:px-6 py-3 sm:py-4 text-[10px] sm:text-xs font-bold text-muted uppercase tracking-wider whitespace-nowrap">活動名稱</th>
-                  <th className="px-4 sm:px-6 py-3 sm:py-4 text-[10px] sm:text-xs font-bold text-muted uppercase tracking-wider whitespace-nowrap">活動預算</th>
                   <th className="px-4 sm:px-6 py-3 sm:py-4 text-[10px] sm:text-xs font-bold text-muted uppercase tracking-wider whitespace-nowrap">獎勵類型</th>
                   <th className="px-4 sm:px-6 py-3 sm:py-4 text-[10px] sm:text-xs font-bold text-muted uppercase tracking-wider whitespace-nowrap">活動走期</th>
                   <th className="px-4 sm:px-6 py-3 sm:py-4 text-[10px] sm:text-xs font-bold text-muted uppercase tracking-wider whitespace-nowrap">狀態</th>
@@ -307,9 +305,6 @@ export default function AdminVendorDetail() {
                       <td className="px-4 sm:px-6 py-3 sm:py-4">
                         <div className="font-bold text-ink text-xs sm:text-sm whitespace-nowrap">{campaign.name}</div>
                         <div className="text-[10px] sm:text-xs text-muted mt-0.5 sm:mt-1">ID: {campaign.campaignId}</div>
-                      </td>
-                      <td className="px-4 sm:px-6 py-3 sm:py-4 font-black text-ink text-xs sm:text-sm whitespace-nowrap">
-                        NT$ {campaign.budget.toLocaleString()}
                       </td>
                       <td className="px-4 sm:px-6 py-3 sm:py-4 text-xs sm:text-sm font-bold text-muted">
                         <span className="inline-block whitespace-nowrap bg-white border border-edge px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-md">{campaign.rewardType}</span>

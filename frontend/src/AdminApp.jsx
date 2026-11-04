@@ -32,6 +32,7 @@ import AdminSecurity from './admin/AdminSecurity';
 import { ToastProvider } from './vendor/components/ui/Toast';
 import { ConfirmProvider } from './vendor/components/ui/ConfirmDialog';
 import { useToast } from './vendor/components/ui/Toast';
+import useAdminSessionTimeout, { ADMIN_LOGOUT_REASON_KEY } from './admin/useAdminSessionTimeout';
 
 // 路由保護元件：定義在元件外層，避免每次 AdminApp 重新渲染（例如側邊欄收合、
 // 個人選單開關）就產生一個全新的元件型別，導致 React 把底下的頁面整個卸載重掛，
@@ -112,7 +113,11 @@ export default function AdminApp() {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   }, [location.pathname]);
 
-  const handleLogout = () => {
+  const handleLogout = (reason) => {
+    // 自動登出時把原因帶到登入頁顯示（一般按「登出」不帶）
+    if (typeof reason === 'string') {
+      try { sessionStorage.setItem(ADMIN_LOGOUT_REASON_KEY, reason); } catch { /* 寫不進去就不顯示原因 */ }
+    }
     localStorage.removeItem('admin_token');
     localStorage.removeItem('admin_email');
     localStorage.removeItem('admin_role');
@@ -121,6 +126,12 @@ export default function AdminApp() {
     localStorage.removeItem('admin_id');
     navigate('/admin-login');
   };
+
+  // 閒置 30 分鐘或登入超過 8 小時自動登出（見 admin/useAdminSessionTimeout.js）
+  const { secondsLeft, stayActive } = useAdminSessionTimeout({
+    enabled: isAuthenticated,
+    onTimeout: handleLogout,
+  });
 
   if (!isAuthenticated) return null;
 
@@ -165,6 +176,32 @@ export default function AdminApp() {
 
   return (
     <div className="min-h-screen bg-cream flex font-sans text-ink overflow-x-hidden">
+      {secondsLeft !== null && (
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-ink/50 backdrop-blur-sm p-4">
+          <div className="w-full max-w-sm rounded-[1.5rem] border border-edge bg-white p-6 text-center shadow-2xl">
+            <h3 className="text-lg font-bold text-ink">即將自動登出</h3>
+            <p className="mt-2 text-sm text-muted">
+              你已經一段時間沒有操作，系統將在 <span className="font-black text-brand">{secondsLeft}</span> 秒後自動登出。
+            </p>
+            <div className="mt-5 flex gap-3">
+              <button
+                type="button"
+                onClick={() => handleLogout()}
+                className="flex-1 rounded-xl border border-edge bg-white py-2.5 text-sm font-bold text-muted hover:bg-mist"
+              >
+                立即登出
+              </button>
+              <button
+                type="button"
+                onClick={stayActive}
+                className="flex-[2] rounded-xl bg-brand py-2.5 text-sm font-bold text-white hover:bg-brand-dark"
+              >
+                繼續使用
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {isMobileMenuOpen && (
         <div 

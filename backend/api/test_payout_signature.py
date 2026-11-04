@@ -89,7 +89,7 @@ class PayoutSignatureTest(TestCase):
             vendor=self.vendor, period_start=date(2026, 9, 1), period_end=date(2026, 9, 30),
             goods_amount=Decimal('9800.00'), shipping_amount=Decimal('200.00'),
             amount_due=Decimal('10000.00'), status='ready',
-            destination_bank_code='004', destination_account_last4='5678',
+            destination_bank_code='004', destination_account_last5='45678',
             destination_account_name='測試廠商有限公司',
         )
 
@@ -163,7 +163,8 @@ class PayoutSignatureTest(TestCase):
         self.assertEqual(sig.amount, Decimal('1500.00'))
         self.assertEqual(sig.signer_name, '財務小明')
         self.assertEqual(sig.signer_role, 'finance')
-        self.assertEqual(sig.payload['bank_account'], '1234567890')
+        self.assertEqual(sig.payload['bank_account_last5'], '67890')
+        self.assertNotIn('bank_account', sig.payload)
         self.assertEqual(sig.ip_address, '10.0.0.8')
         self.assertEqual(sig.user_agent, 'pytest-agent')
         self.assertIn('NT$ 1500.00', sig.statement)
@@ -209,7 +210,7 @@ class PayoutSignatureTest(TestCase):
         self.assertEqual(sig.payout_type, 'vendor_payout_batch')
         self.assertEqual(sig.payee_name, '測試廠商')
         self.assertEqual(sig.payload['transaction_reference'], 'BANK-001')
-        self.assertEqual(sig.payload['destination_account_last4'], '5678')
+        self.assertEqual(sig.payload['destination_account_last5'], '45678')
         self.assertEqual(sig.payload['previous_status'], 'ready')
         self.assertTrue(verify_payout_signature(sig))
 

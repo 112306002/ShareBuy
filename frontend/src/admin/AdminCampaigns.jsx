@@ -2,11 +2,11 @@ import { API_BASE_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, UserCheck, Search } from 'lucide-react'
-import { formatCurrency, budgetUsedPct, cn } from '../vendor/lib/utils'
+import { formatCurrency, cn } from '../vendor/lib/utils'
 import {
   getAdminVendorList,
   getAdminProductList, getAdminBundleList, createAdminBundle,
-  getAdminCampaignList, createAdminCampaign, updateAdminCampaign, deleteAdminCampaign,
+  getAdminCampaignList, getAdminPendingDiscountCampaigns, createAdminCampaign, updateAdminCampaign, deleteAdminCampaign,
 } from '../api/platform'
 import { useToast } from '../vendor/components/ui/Toast'
 import { commissionModeHint, commissionTiersText } from '../commissionText'
@@ -51,6 +51,7 @@ function Badge({ status }) {
     promo:  { label: '推廣中', cls: 'bg-cream text-ink', dot: 'bg-brand' },
     closed: { label: '已結案 (已失效)', cls: 'bg-white border border-edge text-muted', dot: 'bg-edge' },
     draft:  { label: '草稿', cls: 'bg-white border border-edge text-muted', dot: 'bg-muted' },
+    pending_discount: { label: '待平台設定折扣', cls: 'bg-mist border border-edge text-ink', dot: 'bg-gold' },
   }[status] || { label: status, cls: 'bg-mist text-muted', dot: 'bg-muted/50' }
   
   return (
@@ -112,20 +113,12 @@ function Thumb({ emoji, size = 'md' }) {
   )
 }
 
-function ProgressBar({ value }) {
-  return (
-    <div className="h-1.5 bg-cream rounded-full overflow-hidden w-full">
-      <div className="h-full bg-brand rounded-full transition-all duration-1000" style={{ width: `${value}%` }} />
-    </div>
-  )
-}
-
-function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }) {
+function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg', fixedHeight = false }) {
   if (!open) return null
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200">
       <div className="absolute inset-0 bg-ink/60 backdrop-blur-sm" onClick={onClose} />
-      <div className={cn("relative w-full bg-white rounded-[1.5rem] sm:rounded-[2rem] shadow-2xl overflow-hidden border border-edge animate-in zoom-in-95 duration-300 flex flex-col max-h-[95vh] sm:max-h-[90vh]", maxWidth)}>
+      <div className={cn("relative w-full bg-white rounded-[1.5rem] sm:rounded-[2rem] shadow-2xl overflow-hidden border border-edge animate-in zoom-in-95 duration-300 flex flex-col", fixedHeight ? "h-[95vh] sm:h-[min(90vh,780px)]" : "max-h-[95vh] sm:max-h-[90vh]", maxWidth)}>
         {title && (
           <div className="px-4 sm:px-8 pt-5 sm:pt-8 pb-4 sm:pb-5 border-b border-edge bg-mist flex justify-between items-center shrink-0">
             <h2 className="font-display text-lg sm:text-2xl font-bold text-ink">{title}</h2>
@@ -138,7 +131,7 @@ function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }) {
   )
 }
 
-const STEPS = ['任務與時程', '推廣商品', '分潤與折扣', '確認發佈']
+const STEPS = ['任務與時程', '推廣商品', '推廣文案', '分潤與折扣', '確認發佈']
 
 const REVIEW_MODE_OPTIONS = [
   { value: 'vendor', label: '廠商確認', hint: '廠商在「申請確認」自己確認合作或婉拒 KOC 的接案申請' },
@@ -180,7 +173,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     promoCopy: '',
     promoCopyFromDescription: false,
     promoCopyFiles: [],
-    budget: '',
 
     startDate: getTodayString(),
     recruitEndDate: '',
@@ -210,7 +202,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
     status: 'draft',
     couponUsed: false,
-    spent: 0,
     kocCount: 0,
     orders: 0,
     gmv: 0
@@ -365,6 +356,25 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
           product => String(product.product_id) === String(form.prodId)
         )
       : null
+
+  // 選項售價不同時活動折扣只能用百分比（固定金額折完可能讓三入比三個一入還貴）；
+  // 已發佈的舊活動維持原本的固定折扣，不自動改掉
+  const hasVariedOptionPrices =
+    new Set((selectedExistingProduct?.options || []).map(option => option.price)).size > 1
+
+  const keepsPublishedFixedDiscount =
+    isEditingPublished &&
+    initialData?.status !== 'pending_discount' &&
+    initialData?.discountType === 'fixed' &&
+    String(initialData?.prodId) === String(form.prodId)
+
+  const fixedDiscountBlocked = hasVariedOptionPrices && !keepsPublishedFixedDiscount
+
+  useEffect(() => {
+    if (fixedDiscountBlocked && !locked && form.discountType === 'fixed') {
+      setForm(f => ({ ...f, discountType: 'percentage', discountValue: '' }))
+    }
+  }, [fixedDiscountBlocked, locked, form.discountType])
 
   const selectedBoundCampaigns = getOtherBoundCampaigns(selectedExistingProduct)
 
@@ -565,7 +575,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         prodId: savedProductId,
         isBundle: prodMode === 'bundle',
         status: 'draft',
-        spent: form.spent || 0,
         kocCount: form.kocCount || 0,
         orders: form.orders || 0,
         gmv: form.gmv || 0
@@ -614,8 +623,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         prodId:
           response.data.product_id || productId || form.prodId,
         isBundle: prodMode === 'bundle',
-        status: isEditingPublished ? form.status : 'active',
-        spent: form.spent || 0,
+        status: response.data.status || (isEditingPublished ? form.status : 'active'),
         kocCount: form.kocCount || 0,
         orders: form.orders || 0,
         gmv: form.gmv || 0
@@ -642,7 +650,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       promo_copy: form.promoCopy.trim(),
       promo_copy_from_description: Boolean(form.promoCopyFromDescription),
       promo_copy_files: form.promoCopyFiles || [],
-      budget: Number(form.budget),
       reward_type: 'commission',
 
       discount_type: form.discountType,
@@ -691,7 +698,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
   if (!open) return null
   return (
-    <Modal open={open} onClose={onClose} maxWidth="max-w-xl">
+    <Modal open={open} onClose={onClose} maxWidth="max-w-xl" fixedHeight>
       <div className="px-4 sm:px-8 pt-6 sm:pt-8 pb-4 sm:pb-5 border-b border-edge bg-mist shrink-0">
         <div className="flex items-center justify-between mb-4 sm:mb-6">
           <h2 className="font-display text-xl sm:text-2xl font-bold text-ink">
@@ -721,7 +728,6 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         
         {step === 0 && <>
           <Input label="任務名稱 *" value={form.name} onChange={set('name')} placeholder="例：夏季防曬大作戰" />
-          <Input label="總預算 (NT$) *" type="number" value={form.budget} onChange={set('budget')} placeholder="50000" />
           
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input 
@@ -1085,8 +1091,18 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
             </>
           )}
 
+        </>}
+
+        {step === 2 && <>
+          {form.prodName && (
+            <div className="flex items-center gap-2 rounded-xl bg-mist border border-edge px-4 py-2.5 text-xs font-bold text-muted">
+              推廣商品
+              <span className="text-ink truncate">{form.prodName}</span>
+            </div>
+          )}
+
           {/* ── 商品簡介與給 KOC 的推廣文案 ── */}
-          <div className="pt-4 mt-2 border-t border-edge flex flex-col gap-4">
+          <div className="flex flex-col gap-4">
             <div>
               <div className="text-sm font-bold text-ink">商品簡介與推廣文案</div>
               <p className="text-[11px] text-muted mt-0.5">
@@ -1196,8 +1212,16 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
           </div>
         </>}
 
-        {step === 2 && (
+        {step === 3 && (
           <>
+            {initialData?.status === 'pending_discount' && (
+              <div className="bg-mist border border-edge rounded-xl p-4 text-xs font-bold text-muted space-y-2">
+                <p>廠商已送出這個活動，存檔後就會上線。廠商填文案時不知道折扣，請確認文案有沒有寫到不同的折扣數字。</p>
+                {form.promoCopy.trim() && (
+                  <p className="whitespace-pre-wrap font-medium text-ink">{form.promoCopy}</p>
+                )}
+              </div>
+            )}
             {locked && (
               <div className="flex items-start gap-2 bg-mist border border-edge rounded-xl p-4 text-xs font-bold text-muted">
                 <Lock size={14} className="shrink-0 mt-0.5" />
@@ -1216,8 +1240,13 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                   className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/10 transition-all appearance-none disabled:opacity-60"
                 >
                   <option value="percentage">百分比折扣</option>
-                  <option value="fixed">直接折價</option>
+                  <option value="fixed" disabled={fixedDiscountBlocked}>直接折價（每筆訂單折一次）</option>
                 </select>
+                {fixedDiscountBlocked && (
+                  <p className="text-[11px] font-bold text-muted">
+                    此商品的選項售價不同，只能用百分比折扣
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -1296,7 +1325,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
           </>
         )}
 
-        {step === 3 && (
+        {step === 4 && (
           <div className="space-y-4">
             <div className="bg-brand-soft border border-brand/20 rounded-2xl p-4 sm:p-5">
               <h4 className="text-xs font-black text-brand uppercase tracking-wider mb-3 flex items-center gap-2"><Calendar size={14}/> 任務週期預覽</h4>
@@ -1359,7 +1388,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 disabled={
                   (step === 0 && (!form.name || !form.startDate || !form.recruitEndDate)) ||
                   (step === 1 && (!form.prodName || hasScheduleConflict || Boolean(bundleError) || (prodMode === 'new' && Boolean(newProductCostError)))) ||
-                  (step === 2 && (form.discountValue === '' || Number(form.discountValue) <= 0 || (form.discountType === 'percentage' && Number(form.discountValue) > 100) || (form.discountType === 'fixed' && Number(form.discountValue) > originalPrice))) ||
+                  (step === 3 && (form.discountValue === '' || Number(form.discountValue) <= 0 || (form.discountType === 'percentage' && Number(form.discountValue) > 100) || (form.discountType === 'fixed' && Number(form.discountValue) > originalPrice))) ||
                   isSaving
                 }
                 className="gap-1.5 px-8 w-full sm:w-auto"
@@ -1484,7 +1513,8 @@ export default function AdminCampaigns() {
   }
 
   const handleCardClick = (c) => {
-    if (c.status === 'draft') {
+    // 廠商送出、待設定折扣的活動跟草稿一樣直接開表單，平台填好折扣存檔就上線
+    if (c.status === 'draft' || c.status === 'pending_discount') {
       setEditingDraft(c)
       setWizardOpen(true)
     } else {
@@ -1502,7 +1532,6 @@ export default function AdminCampaigns() {
       promoCopy: campaign.promo_copy || '',
       promoCopyFromDescription: Boolean(campaign.promo_copy_from_description),
       promoCopyFiles: campaign.promo_copy_files || [],
-      budget: Number(campaign.budget || 0),
 
       startDate: campaign.start_date || '',
       recruitEndDate: campaign.end_date || '',
@@ -1524,6 +1553,10 @@ export default function AdminCampaigns() {
         product.koc_commission_rate !== undefined
           ? String(product.koc_commission_rate)
           : '',
+      // 廠商送出、待平台設定的活動折扣存成 0；讀回來當成沒填
+      ...(campaign.status === 'pending_discount' && !(Number(product.discount_value) > 0)
+        ? { discountValue: '' }
+        : {}),
       // 分潤方式（後端的 commission：mode / label / tiers）與編輯表單用的欄位
       commission: campaign.commission || null,
 
@@ -1541,7 +1574,6 @@ export default function AdminCampaigns() {
 
       status: campaign.status || 'draft',
       couponUsed: Boolean(campaign.coupon_used),
-      spent: 0,
       kocCount: 0,
       orders: 0,
       gmv: 0
@@ -1585,6 +1617,64 @@ export default function AdminCampaigns() {
 
   usePolling(() => loadCampaigns({ silent: true }), CATALOG_SYNC_INTERVAL_MS, Boolean(vendorId))
 
+  // 跨廠商的「待設定折扣」清單：活動要平台設定折扣才上線，不用先選廠商也要看得到
+  const [pendingDiscounts, setPendingDiscounts] = useState([])
+  const [campaignToOpen, setCampaignToOpen] = useState(null)
+
+  async function loadPendingDiscounts() {
+    try {
+      const response = await getAdminPendingDiscountCampaigns(adminId)
+      setPendingDiscounts(response.data.campaigns || [])
+    } catch (error) {
+      // 主要內容還能用，清單下次同步時再抓
+      console.error('待設定折扣清單載入失敗', error)
+    }
+  }
+
+  useEffect(() => {
+    loadPendingDiscounts()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wizardOpen])
+
+  usePolling(loadPendingDiscounts, CATALOG_SYNC_INTERVAL_MS, true)
+
+  // 點清單會切到那個廠商，等活動載入後才開表單
+  useEffect(() => {
+    const campaign = campaignToOpen && items.find(item => item.id === campaignToOpen)
+    if (campaign) {
+      setCampaignToOpen(null)
+      setEditingDraft(campaign)
+      setWizardOpen(true)
+    }
+  }, [campaignToOpen, items])
+
+  const pendingDiscountPanel = pendingDiscounts.length > 0 && (
+    <div className="bg-mist border border-edge rounded-2xl p-4 sm:p-5">
+      <div className="text-sm font-bold text-ink mb-3">
+        待設定折扣（{pendingDiscounts.length}）
+        <span className="ml-2 text-[11px] font-bold text-muted">廠商已送出，設定優惠碼折扣後才會上線</span>
+      </div>
+      <div className="flex flex-col gap-2">
+        {pendingDiscounts.map(campaign => (
+          <button
+            key={campaign.campaign_id}
+            type="button"
+            onClick={() => {
+              handleVendorChange(String(campaign.vendor_id))
+              setCampaignToOpen(campaign.campaign_id)
+            }}
+            className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-left bg-white border border-edge hover:border-brand rounded-xl px-4 py-3 transition-colors"
+          >
+            <span className="text-sm font-bold text-ink">{campaign.vendor_name}｜{campaign.name}</span>
+            <span className="text-xs font-bold text-muted">
+              {campaign.product_names.join('、') || '尚未綁定商品'}・{campaign.start_date} 開始
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+
   useEffect(() => {
       async function loadProducts() {
         if (!vendorId) {
@@ -1624,6 +1714,7 @@ export default function AdminCampaigns() {
           </div>
           <VendorPicker vendors={vendors} loading={vendorsLoading} value={vendorId} onChange={handleVendorChange} />
         </div>
+        {pendingDiscountPanel}
         <div className="py-20 text-center text-sm font-bold text-muted">請先在上方選擇要管理的廠商</div>
       </div>
     )
@@ -1701,6 +1792,8 @@ export default function AdminCampaigns() {
         </div>
       </div>
 
+      {pendingDiscountPanel}
+
       {items.length > 0 && searchText && shownItems.length === 0 && (
         <div className="py-10 text-center text-sm font-bold text-muted">
           找不到名稱包含「{keyword.trim()}」的活動
@@ -1738,7 +1831,6 @@ export default function AdminCampaigns() {
       {view === 'grid' && section.show && (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
         {section.items.map(c => {
-          const pct = budgetUsedPct(c.spent, c.budget)
           
           let displayStatus = c.status;
           if (c.status === 'active' && c.startDate > getTodayString()) {
@@ -1746,20 +1838,20 @@ export default function AdminCampaigns() {
           }
 
           return (
-            <Card key={c.id} hoverable onClick={() => handleCardClick(c)} className="p-6 sm:p-8 flex flex-col gap-6">
+            <Card key={c.id} hoverable onClick={() => handleCardClick(c)} className="min-w-0 p-6 sm:p-8 flex flex-col gap-6">
               <div className="flex flex-col sm:flex-row items-start justify-between gap-4">
-                <div className="w-full sm:w-auto">
+                <div className="w-full min-w-0 sm:flex-1">
                   <h3 className={cn("font-bold text-lg mb-1 truncate", c.status === 'draft' ? "text-muted" : "text-ink")}>
                     {c.name || '未命名任務'}
                   </h3>
-                  <div className="text-xs font-bold text-muted flex items-center gap-2">
+                  <div className="min-w-0 text-xs font-bold text-muted flex items-center gap-2" title={c.prodName || undefined}>
                     <Package size={14} className="shrink-0" /> <span className="truncate">綁定：{c.prodName || '尚未選擇商品'}</span>
                   </div>
                   <div className="mt-2">
                     <ReviewModeTag mode={c.reviewMode} />
                   </div>
                 </div>
-                <div className="flex items-center gap-2 self-start">
+                <div className="flex shrink-0 items-center gap-2 self-start">
                   <Badge status={displayStatus} />
 
                   {c.status === 'draft' && (
@@ -1778,7 +1870,7 @@ export default function AdminCampaigns() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 sm:gap-4 text-center opacity-90">
+              <div className="grid grid-cols-2 gap-2 sm:gap-4 text-center opacity-90">
                 <div className="bg-mist border border-edge rounded-2xl p-3 sm:p-4">
                   <div className="text-[11px] font-bold text-muted mb-1.5 uppercase tracking-widest">GMV</div>
                   <div className="font-black text-xs sm:text-sm text-ink truncate">{c.status === 'draft' ? '—' : formatCurrency(c.gmv)}</div>
@@ -1786,10 +1878,6 @@ export default function AdminCampaigns() {
                 <div className="bg-mist border border-edge rounded-2xl p-3 sm:p-4">
                   <div className="text-[11px] font-bold text-muted mb-1.5 uppercase tracking-widest">訂單</div>
                   <div className="font-black text-xs sm:text-sm text-ink">{c.status === 'draft' ? '—' : c.orders}</div>
-                </div>
-                <div className="bg-mist border border-edge rounded-2xl p-3 sm:p-4">
-                  <div className="text-[11px] font-bold text-muted mb-1.5 uppercase tracking-widest">進度</div>
-                  <div className="font-black text-xs sm:text-sm text-brand">{c.status === 'draft' ? '—' : `${pct}%`}</div>
                 </div>
               </div>
             </Card>
@@ -1804,14 +1892,13 @@ export default function AdminCampaigns() {
             <table className="w-full text-left border-collapse min-w-[700px]">
               <thead>
                 <tr className="bg-mist border-b border-edge">
-                  {['任務名稱', '綁定商品', '狀態', 'GMV', '訂單', '進度', '操作'].map(h => (
+                  {['任務名稱', '綁定商品', '狀態', 'GMV', '訂單', '操作'].map(h => (
                     <th key={h} className="p-4 sm:p-5 text-xs font-bold text-muted tracking-widest whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-edge">
                 {section.items.map(c => {
-                  const pct = budgetUsedPct(c.spent, c.budget)
 
                   let displayStatus = c.status
                   if (c.status === 'active' && c.startDate > getTodayString()) {
@@ -1849,10 +1936,6 @@ export default function AdminCampaigns() {
 
                       <td className="p-4 sm:p-5 text-sm font-black text-ink">
                         {c.status === 'draft' ? '—' : c.orders}
-                      </td>
-
-                      <td className="p-4 sm:p-5 text-sm font-black text-brand">
-                        {c.status === 'draft' ? '—' : `${pct}%`}
                       </td>
 
                       <td className="p-4 sm:p-5">
@@ -1953,13 +2036,7 @@ export default function AdminCampaigns() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="border border-edge rounded-2xl p-4 sm:p-5">
-                <div className="text-xs font-bold text-muted uppercase tracking-widest mb-2">預算使用狀況</div>
-                <div className="text-2xl font-black text-ink mb-2">{formatCurrency(selectedTask.spent)}</div>
-                <ProgressBar value={budgetUsedPct(selectedTask.spent, selectedTask.budget)} />
-                <div className="text-xs text-muted font-bold mt-2 text-right">總預算 {formatCurrency(selectedTask.budget)}</div>
-              </div>
+            <div className="grid grid-cols-1 gap-4">
               <div className="border border-edge rounded-2xl p-4 sm:p-5 flex flex-col justify-between">
                 <div>
                   <div className="text-xs font-bold text-muted uppercase tracking-widest mb-2">已參與 KOC</div>

@@ -3,6 +3,7 @@ from datetime import timedelta
 from urllib.parse import urlencode
 
 from django.conf import settings
+from api.bank_accounts import bank_info_changed, deny_bank_change, mask_bank_account
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.http import HttpResponseRedirect
@@ -119,7 +120,7 @@ def get_koc_profile(request):
         "approval_status": koc.approval_status if koc else None,
         "reject_reason": koc.reject_reason if koc else None,
         "address": koc.address if koc else None,
-        "bank_account": koc.bank_account if koc else None,
+        "bank_account_masked": mask_bank_account(koc.bank_account) if koc else '',
         "bank_number": koc.bank_number if koc else None,
         "ig_account": koc.ig_account if koc else None,
         "fb_account": koc.fb_account if koc else None,
@@ -155,6 +156,12 @@ def update_koc_profile(request):
             "success": False,
             "err": "此使用者尚未成為 KOC"
         }, status=http_status.HTTP_404_NOT_FOUND)
+
+    # 要先檢查，密碼錯就整筆都不存
+    if bank_info_changed({"bank_account": koc.bank_account, "bank_number": koc.bank_number}, data):
+        denied = deny_bank_change(f"koc:{koc.koc_id}", user.password, data.get('current_password'))
+        if denied:
+            return denied
 
     # 更新 User 表欄位
     if data.get('user_name'):
@@ -489,6 +496,14 @@ def apply_mission(request):
         # 招募人數已達上限，直接擋掉新申請（前端「已額滿」提示只是體驗層，
         # 這裡才是真正的防線，避免使用者繞過前端直接打 API）
         campaign_obj = Campaigns.objects.filter(campaign_id=campaign_id).first()
+        # 平台還沒設定優惠碼折扣的活動不能申請（清單看不到，這裡擋直接打 API）
+        if campaign_obj and campaign_obj.status == 'pending_discount':
+            return Response({
+                "success": False,
+                "err": "此活動尚未開放申請",
+                "application_id": "",
+                "status": "pending"
+            }, status=400)
         if campaign_obj and campaign_obj.recruit_limit is not None:
             approved_count = Application.objects.filter(
                 campaign_id=campaign_id, status="approved"
@@ -890,8 +905,18 @@ def mission_get_detail(request):
         "draft_content": draft.text_content if draft else None,  # 新增這個
         "promotion_code": coupon.promotion_code if coupon else None,
         "coupon_status": coupon.status if coupon else None,
+        # 這組優惠碼的折扣（平台設定），任務頁顯示給 KOC 推廣時參考
+        **_mission_coupon_discount(mission),
         "earnings_total": earnings_total,
     }, status=http_status.HTTP_200_OK)
+
+def _mission_coupon_discount(mission):
+    rule = CampaignProduct.objects.filter(campaign_id=mission.application.campaign_id).order_by("pk").first()
+    return {
+        "discount_type": rule.discount_type if rule else None,
+        "discount_value": float(rule.discount_value) if rule else None,
+    }
+
 
 def _mission_promo_copy(campaign):
     """

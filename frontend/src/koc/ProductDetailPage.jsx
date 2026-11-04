@@ -6,6 +6,26 @@ import api from '../api/index';
 import { trackAddToCart } from '../analytics';
 import ProductBriefFiles from '../ProductBriefFiles';
 import CollapsibleContent from '../CollapsibleContent';
+import { quantityUnitPrice } from '../shopping/quantityPrice';
+import { couponDiscountText } from './couponDiscount';
+
+// 商品選項按鈕（一層、兩層共用）：售完的灰掉、劃線、不能點
+function OptionButton({ label, active, soldOut, onClick }) {
+  return (
+    <button
+      type="button"
+      disabled={soldOut}
+      onClick={onClick}
+      className={`rounded-full border px-4 py-2 text-xs md:text-sm font-bold transition-colors ${
+        active ? 'border-ink bg-ink text-white'
+          : soldOut ? 'border-edge bg-mist text-muted/60 line-through cursor-not-allowed'
+            : 'border-edge bg-white text-ink hover:border-ink'
+      }`}
+    >
+      {label}{soldOut ? '（售完）' : ''}
+    </button>
+  );
+}
 
 export default function ProductDetailPage({
   onBack, onGoCart, onBuyNow, onAddToCart, userRole, onNavigate, product,
@@ -23,9 +43,35 @@ export default function ProductDetailPage({
   const [images, setImages] = useState([]);
   const [activeImage, setActiveImage] = useState(0);
   const [optionLabel, setOptionLabel] = useState("");
+  // 第二層選項名稱（例如「尺寸」）：有值就是兩層選項，每個 option 是一種組合（value1 × value2）
+  const [optionLabel2, setOptionLabel2] = useState("");
   const [options, setOptions] = useState([]);
   const [selectedOptionId, setSelectedOptionId] = useState(null);
-  const selectedOption = options.find(option => option.option_id === selectedOptionId) || null;
+  const [selectedValue1, setSelectedValue1] = useState(null);
+  const [selectedValue2, setSelectedValue2] = useState(null);
+  const twoLevel = Boolean(optionLabel2);
+  const values1 = [...new Set(options.map(option => option.value1 || option.name))];
+  const values2 = twoLevel ? [...new Set(options.map(option => option.value2).filter(Boolean))] : [];
+  const comboOf = (value1, value2) =>
+    options.find(option => (option.value1 || option.name) === value1 && option.value2 === value2) || null;
+  const selectedOption = twoLevel
+    ? comboOf(selectedValue1, selectedValue2)
+    : options.find(option => option.option_id === selectedOptionId) || null;
+  // 實際單價：選好選項就用選項的售價（選項可以有不同售價），還沒選用商品售價
+  const basePrice = selectedOption?.price ?? productDetail?.rawPrice ?? 0;
+  // 買多優惠：達到件數就換成級距的單價
+  const quantityPrices = productDetail?.quantityPrices || [];
+  const unitPrice = quantityUnitPrice(basePrice, quantityPrices, Number(quantity) || 1);
+  // 價格顯示：選好選項顯示那個價格；各選項價格不同又還沒選時顯示範圍
+  const priceDisplay = (() => {
+    if (!productDetail) return '';
+    if (unitPrice !== basePrice) return `NTD$ ${unitPrice}`;
+    if (selectedOption) return `NTD$ ${selectedOption.price}`;
+    const { priceMin, priceMax } = productDetail;
+    // 買多優惠有自己的級距說明，這裡還是顯示買一件的價格；範圍只給選項不同價的商品用
+    if (!quantityPrices.length && priceMin && priceMax && priceMax > priceMin) return `NTD$ ${priceMin} – ${priceMax}`;
+    return productDetail.price;
+  })();
   const hasOptions = options.length > 0;
   // 有選項時，庫存看選到的那個選項；還沒選就看全部加總
   const availableStock = hasOptions
@@ -81,7 +127,10 @@ export default function ProductDetailPage({
     setQuantity(1);
     setOptions([]);
     setOptionLabel("");
+    setOptionLabel2("");
     setSelectedOptionId(null);
+    setSelectedValue1(null);
+    setSelectedValue2(null);
     if (!product?.Product_id) return;
 
     let cancelled = false;
@@ -92,8 +141,12 @@ export default function ProductDetailPage({
         if (Array.isArray(data.image_urls) && data.image_urls.length) setImages(data.image_urls);
         setOptions(Array.isArray(data.options) ? data.options : []);
         setOptionLabel(data.option_label || "");
+        setOptionLabel2(data.option_label2 || "");
         setProductDetail(prev => (prev ? {
           ...prev,
+          priceMin: data.price_min,
+          priceMax: data.price_max,
+          quantityPrices: Array.isArray(data.quantity_prices) ? data.quantity_prices : [],
           stock: Number(data.stock ?? prev.stock),
           description: data.description ?? prev.description,
           descriptionFiles: Array.isArray(data.description_files) ? data.description_files : [],
@@ -105,7 +158,10 @@ export default function ProductDetailPage({
 
   const requireOption = () => {
     if (hasOptions && !selectedOption) {
-      showToast(`請先選擇${optionLabel || "商品選項"}`);
+      const missing = twoLevel
+        ? [!selectedValue1 && optionLabel, !selectedValue2 && optionLabel2].filter(Boolean).join("、")
+        : optionLabel;
+      showToast(`請先選擇${missing || "商品選項"}`);
       return false;
     }
     if (selectedOption && selectedOption.stock < (Number(quantity) || 1)) {
@@ -211,7 +267,7 @@ export default function ProductDetailPage({
         trackAddToCart({
           id: productDetail.id,
           name: productDetail.name,
-          price: productDetail.rawPrice || 0,
+          price: unitPrice,
           quantity: Number(quantity) || 1,
           variant: selectedOption?.name,
         });
@@ -230,7 +286,7 @@ export default function ProductDetailPage({
     }
 
     const productId = Number(productDetail.id);
-    const price = Number(productDetail.rawPrice);
+    const price = Number(basePrice);
     const qty = Number(quantity) || 1;
 
     if (!Number.isInteger(productId) || productId <= 0) {
@@ -258,6 +314,7 @@ export default function ProductDetailPage({
       name: selectedOption ? `${productDetail.name}（${selectedOption.name}）` : productDetail.name,
       price,
       qty,
+      quantityPrices,
       imageUrl: productDetail.imageUrl || "",
       buyNow: true,
     });
@@ -409,33 +466,85 @@ export default function ProductDetailPage({
               </button>
             </div>
 
-            <div className="font-black text-xl md:text-2xl text-ink mb-4 md:mb-6">{productDetail.price}</div>
+            <div className={`font-black text-xl md:text-2xl text-ink ${quantityPrices.length ? 'mb-2' : 'mb-4 md:mb-6'}`}>{priceDisplay}</div>
 
-            {hasOptions && (
+            {quantityPrices.length > 0 && (
+              <ul className="flex flex-wrap gap-2 mb-4 md:mb-6 text-xs font-bold text-brand">
+                {quantityPrices.map(tier => (
+                  <li key={tier.min_quantity} className="px-2.5 py-1 rounded-full bg-brand-soft">
+                    買 {tier.min_quantity} 件起每件 NTD$ {tier.unit_price}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {hasOptions && !twoLevel && (
               <div className="mb-4 md:mb-6">
                 <label className="block text-[11px] md:text-xs font-bold text-muted mb-2 uppercase">
                   {optionLabel || "選項"}{selectedOption ? `：${selectedOption.name}` : ""}
                 </label>
                 <div className="flex flex-wrap gap-2">
-                  {options.map(option => {
-                    const soldOut = option.stock <= 0;
-                    const active = option.option_id === selectedOptionId;
-                    return (
-                      <button
-                        key={option.option_id}
-                        type="button"
-                        disabled={soldOut}
-                        onClick={() => { setSelectedOptionId(option.option_id); setQuantity(1); }}
-                        className={`rounded-full border px-4 py-2 text-xs md:text-sm font-bold transition-colors ${
-                          active ? 'border-ink bg-ink text-white'
-                            : soldOut ? 'border-edge bg-mist text-muted/60 line-through cursor-not-allowed'
-                              : 'border-edge bg-white text-ink hover:border-ink'
-                        }`}
-                      >
-                        {option.name}{soldOut ? '（售完）' : ''}
-                      </button>
-                    );
-                  })}
+                  {options.map(option => (
+                    <OptionButton
+                      key={option.option_id}
+                      label={option.name}
+                      active={option.option_id === selectedOptionId}
+                      soldOut={option.stock <= 0}
+                      onClick={() => { setSelectedOptionId(option.option_id); setQuantity(1); }}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 兩層選項：先選第一層再選第二層；某個值底下的組合都沒庫存就不能選 */}
+            {hasOptions && twoLevel && (
+              <div className="mb-4 md:mb-6 space-y-4">
+                <div>
+                  <label className="block text-[11px] md:text-xs font-bold text-muted mb-2 uppercase">
+                    {optionLabel}{selectedValue1 ? `：${selectedValue1}` : ""}
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {values1.map(value1 => {
+                      const soldOut = !options.some(option => (option.value1 || option.name) === value1 && option.stock > 0);
+                      return (
+                        <OptionButton
+                          key={value1}
+                          label={value1}
+                          active={value1 === selectedValue1}
+                          soldOut={soldOut}
+                          onClick={() => {
+                            setSelectedValue1(value1);
+                            // 換了第一層，原本選的第二層在這個組合沒庫存就清掉
+                            const combo = comboOf(value1, selectedValue2);
+                            if (!combo || combo.stock <= 0) setSelectedValue2(null);
+                            setQuantity(1);
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] md:text-xs font-bold text-muted mb-2 uppercase">
+                    {optionLabel2}{selectedValue2 ? `：${selectedValue2}` : ""}
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {values2.map(value2 => {
+                      const soldOut = selectedValue1
+                        ? !((comboOf(selectedValue1, value2)?.stock || 0) > 0)
+                        : !options.some(option => option.value2 === value2 && option.stock > 0);
+                      return (
+                        <OptionButton
+                          key={value2}
+                          label={value2}
+                          active={value2 === selectedValue2}
+                          soldOut={soldOut}
+                          onClick={() => { setSelectedValue2(value2); setQuantity(1); }}
+                        />
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             )}
@@ -495,16 +604,14 @@ export default function ProductDetailPage({
                   {/* 優惠折扣只給這個活動接案成功的 KOC 看（後端決定）；還沒接案的 KOC 顯示解鎖提示，消費者不顯示 */}
                   {campaignData.discount_unlocked ? (
                     <div>
-                      <h3 className="font-bold text-ink mb-1 md:mb-2">優惠折扣</h3>
+                      <h3 className="font-bold text-ink mb-1 md:mb-2">優惠碼折扣</h3>
                       <p className="text-brand font-medium">
-                        {campaignData.discount_type === 'percentage'
-                          ? `${campaignData.discount_value}% off`
-                          : `折 $${campaignData.discount_value}`}
+                        {couponDiscountText(campaignData.discount_type, campaignData.discount_value) || '—'}
                       </p>
                     </div>
                   ) : userRole === 'koc' && (
                     <div>
-                      <h3 className="font-bold text-ink mb-1 md:mb-2">優惠折扣</h3>
+                      <h3 className="font-bold text-ink mb-1 md:mb-2">優惠碼折扣</h3>
                       <p className="inline-flex items-center gap-1.5 text-muted">
                         <Lock size={13} className="shrink-0" /> 接案成功後解鎖
                       </p>

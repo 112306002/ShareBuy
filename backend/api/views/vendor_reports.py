@@ -238,7 +238,8 @@ def _vendor_items_in_range(vendor_id, start_dt, end_dt, shipping_status=None, pr
         OrderItem.objects
         .filter(product__vendor_id=vendor_id)
         .select_related("order", "product")
-        .order_by("-order__created_at", "order_id")
+        # 同一張訂單裡的品項依商品編號、選項順序排（跟廠商訂單列表一致），匯出的順序才固定
+        .order_by("-order__created_at", "order_id", "product_id", "option__sort_order", "option_id")
     )
 
     if start_dt:

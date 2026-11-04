@@ -143,6 +143,10 @@ export const createAdminBundle = (data) => {
 // 活動管理（admin 代操任一廠商的活動／KOC 報名審核）
 // ======================================================
 
+export const getAdminPendingDiscountCampaigns = (adminId) => {
+  return api.get('/platform/campaign/pending-discount', { params: { Admin_id: adminId } })
+}
+
 export const getAdminCampaignList = (adminId, vendorId, status) => {
   return api.get('/platform/campaign/getlist', {
     params: {
@@ -186,6 +190,27 @@ export const getSupportDashboard = () => {
 // 退貨列表；params: { status: 'received' 或 'approved,returning', method: 'home' | 'cvs' }
 export const getPlatformReturns = (params = {}) => {
   return api.get('/platform/returns', { params })
+}
+
+// 買家逾期未取貨：列表（refund_status、q）、手動登記、刪除、退款、人工退款回填
+export const getUnclaimedPackages = (params = {}) => {
+  return api.get('/platform/unclaimed', { params })
+}
+
+export const createUnclaimedPackage = (data) => {
+  return api.post('/platform/unclaimed/create', data)
+}
+
+export const deleteUnclaimedPackage = (data) => {
+  return api.post('/platform/unclaimed/delete', data)
+}
+
+export const refundUnclaimedPackage = (data) => {
+  return api.post('/platform/unclaimed/refund', data)
+}
+
+export const markUnclaimedRefunded = (data) => {
+  return api.post('/platform/unclaimed/manual-refunded', data)
 }
 
 // 確認退款（帳務＋手續費＋綠界退刷；沒開自動退款時變成待人工退款）
@@ -312,14 +337,6 @@ export const confirmVendorPayoutBatch = (data) => {
   return api.post('/platform/vendor/payout-batch/confirm', data)
 }
 
-// 廠商貨款月結銀行批次轉帳 CSV；params: { Admin_id, status?: 預設 ready, vendor_id? }
-export const exportVendorPayoutBatches = (params = {}) => {
-  return api.get('/platform/vendor/payout-batches/export', {
-    params,
-    responseType: 'blob',
-  })
-}
-
 // ======================================================
 // 商品收貨成本價：貨款依「件數 × 成本價」月結撥給廠商
 // ======================================================
@@ -374,6 +391,16 @@ export const getPayoutSignatureDetail = (params = {}) => {
 }
 
 // KOC 銀行批次轉帳 CSV
+export const exportVendorPayoutTransfers = (params = {}) => {
+  return api.get('/platform/payouts/export', {
+    params: {
+      type: 'vendor',
+      ...params,
+    },
+    responseType: 'blob',
+  })
+}
+
 export const exportKocPayoutTransfers = (params = {}) => {
   return api.get('/platform/payouts/export', {
     params: {

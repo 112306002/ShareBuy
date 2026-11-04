@@ -25,6 +25,10 @@ REMUNERATION_SERVICE_CONTENT = '社群行銷推廣服務酬勞'
 MISSION_HISTORY_VISIBLE_DAYS = 90
 
 
+# 廠商送出的活動：優惠碼折扣由平台出，要平台設定折扣才上線；這段期間佔用商品檔期，但 KOC、消費者都看不到
+CAMPAIGN_PENDING_DISCOUNT = 'pending_discount'
+
+
 def exclude_hidden_missions(queryset):
     """
     套用在 KOCMissionNew 的 QuerySet 上，濾掉「已結束超過
@@ -335,7 +339,7 @@ def _sync_expired_promoting_missions():
     ).update(status='expired')
 
     updated_campaigns = Campaigns.objects.filter(
-        status='active',
+        status__in=['active', CAMPAIGN_PENDING_DISCOUNT],
         end_date__date__lt=today
     ).update(status='closed')
 

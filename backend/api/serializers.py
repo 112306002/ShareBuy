@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
+from api.bank_accounts import validate_bank_account_input
 from .models import (
     User, Order, OrderItem, Campaigns, CampaignProduct, Product,
     Application, KOCMissionNew, Submissions, KOC
@@ -17,8 +18,9 @@ class UpdateKOCProfileSerializer(serializers.Serializer):
     phone = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     email = serializers.EmailField(required=False, allow_null=True)
     address = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    bank_account = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    bank_account = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=50, validators=[validate_bank_account_input])
     bank_number = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    current_password = serializers.CharField(required=False, allow_blank=True, write_only=True, trim_whitespace=False)
     fb_account = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     fb_url = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     fb_url = serializers.CharField(required=False, allow_blank=True, allow_null=True)   # 新增
