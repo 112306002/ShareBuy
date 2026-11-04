@@ -56,6 +56,7 @@ function TaskBadge({ task }) {
         : task.endReason === 'admin_closed' ? '平台終止'
         : task.endReason === 'koc_returned' ? '退貨終止'
         : task.endReason === 'campaign_delisted' ? '活動已下架'
+        : task.endReason === 'product_delisted' ? '商品已下架'
         : '自行取消'}
     </span>
   );

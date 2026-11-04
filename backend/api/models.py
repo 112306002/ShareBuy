@@ -378,6 +378,7 @@ class KOCMissionNew(models.Model):
         ('admin_closed', '平台終止'),  # 管理員強制結案（見 platform.admin_force_close_mission）
         ('koc_returned', 'KOC退貨終止'),  # KOC 退掉申請任務用的訂單（見 platform.close_missions_for_koc_return）
         ('campaign_delisted', '活動已下架'),  # 所屬活動被廠商/平台下架（見 vendor._delist_campaign_missions）
+        ('product_delisted', '商品已下架'),  # 所屬活動推廣的商品被下架（見 vendor._delist_missions_for_product）
     ]
 
     kocmission_id = models.AutoField(primary_key=True, db_column='kocmission_id')
