@@ -781,6 +781,7 @@ def _vendor_product_update_impl(request):
 
     # 已經是不同售價的舊資料不擋，才不會連改庫存都改不了
     had_varied_prices = has_varied_option_prices(product)
+    previous_status = product.status
 
     try:
         with transaction.atomic():
@@ -806,10 +807,22 @@ def _vendor_product_update_impl(request):
     # 單品庫存變了，用到它的組合可售組數也要跟著更新
     resync_bundle_stock(component_ids=[product.product_id])
 
+    # 商品下架/上架連動用這個商品推廣的 KOC 任務（見 _delist_missions_for_product）
+    moved_count = 0
+    restored_count = 0
+    skipped_count = 0
+    if previous_status == "active" and product.status == "inactive":
+        moved_count = _delist_missions_for_product(product)
+    elif previous_status == "inactive" and product.status == "active":
+        restored_count, skipped_count = _relist_missions_for_product(product)
+
     return Response({
         "success": True,
         "err": "",
-        "product_id": product.product_id
+        "product_id": product.product_id,
+        "moved_mission_count": moved_count,
+        "restored_mission_count": restored_count,
+        "skipped_mission_count": skipped_count,
     }, status=status.HTTP_200_OK)
 
 
@@ -850,6 +863,7 @@ def _vendor_product_update_status_impl(request):
             "err": "Product not found"
         }, status=status.HTTP_404_NOT_FOUND)
 
+    previous_status = product.status
     product.status = new_status
     product.save()
 
@@ -857,11 +871,24 @@ def _vendor_product_update_status_impl(request):
     if not product.is_bundle:
         resync_bundle_stock(component_ids=[product.product_id])
 
+    # 商品下架/上架連動用這個商品推廣的 KOC 任務：下架時還沒結案的任務先移到已結案
+    # （不算違規）；重新上架時，如果活動還沒真的過期就復原回原本階段。
+    moved_count = 0
+    restored_count = 0
+    skipped_count = 0
+    if previous_status == "active" and new_status == "inactive":
+        moved_count = _delist_missions_for_product(product)
+    elif previous_status == "inactive" and new_status == "active":
+        restored_count, skipped_count = _relist_missions_for_product(product)
+
     return Response({
         "success": True,
         "err": "",
         "product_id": product.product_id,
-        "status": product.status
+        "status": product.status,
+        "moved_mission_count": moved_count,
+        "restored_mission_count": restored_count,
+        "skipped_mission_count": skipped_count,
     }, status=status.HTTP_200_OK)
 
 
@@ -2619,6 +2646,68 @@ def vendor_campaign_delist(request):
 @permission_classes([AllowAny])
 def vendor_campaign_relist(request):
     return _relist_campaign_impl(request, platform=False)
+
+
+# ==============================================================================
+# 商品下架／重新上架連動 KOC 任務：道理跟上面活動下架一樣，但觸發點是「商品」本身
+# 被下架，不是整個活動被下架——活動狀態不動，只動商品底下那些活動的任務。
+# 一個活動目前實務上都只綁一個商品（CampaignProduct 雖然設計成多對多，但現有資料
+# 每個活動都剛好一個商品），所以商品一下架，等於底下活動也沒有商品可以推廣了。
+# ==============================================================================
+
+def _delist_missions_for_product(product):
+    """商品下架：把推廣這個商品的活動底下還沒結案的任務記下階段、改成已結案。冪等。"""
+    campaign_ids = CampaignProduct.objects.filter(product=product).values_list('campaign_id', flat=True)
+
+    missions = KOCMissionNew.objects.filter(
+        application__campaign_id__in=list(campaign_ids)
+    ).exclude(stage='completed')
+
+    count = 0
+    for mission in missions:
+        mission.stage_before_delist = mission.stage
+        mission.stage = 'completed'
+        mission.end_reason = 'product_delisted'
+        mission.save(update_fields=['stage_before_delist', 'stage', 'end_reason'])
+        count += 1
+
+    return count
+
+
+def _relist_missions_for_product(product):
+    """
+    商品重新上架：把因為這個商品下架而結案的任務復原回原本階段。
+
+    活動如果已經真的過期（超過 end_date + promo_days 寬限期），就不恢復，維持已結案；
+    回傳 (restored_count, skipped_count)。
+    """
+    campaign_ids = CampaignProduct.objects.filter(product=product).values_list('campaign_id', flat=True)
+
+    missions = KOCMissionNew.objects.filter(
+        application__campaign_id__in=list(campaign_ids),
+        end_reason='product_delisted',
+        stage_before_delist__isnull=False,
+    ).select_related('application__campaign')
+
+    restored = 0
+    skipped = 0
+    now = timezone.now()
+
+    for mission in missions:
+        campaign = mission.application.campaign
+        deadline = campaign.end_date + timedelta(days=campaign.promo_days or 0)
+
+        if now > deadline:
+            skipped += 1
+            continue
+
+        mission.stage = mission.stage_before_delist
+        mission.stage_before_delist = None
+        mission.end_reason = None
+        mission.save(update_fields=['stage', 'stage_before_delist', 'end_reason'])
+        restored += 1
+
+    return restored, skipped
 
 
 def _vendor_campaign_delete_impl(request):

@@ -528,7 +528,7 @@ export default function Products() {
     const nextStatus = product.apiStatus === 'active' ? 'inactive' : 'active'
     try {
       setError('')
-      await updateVendorProduct({
+      const res = await updateVendorProduct({
         vendor_id: vendorId, product_id: product.id, product_name: product.name,
         price: product.price, discounted_price: product.discountedPrice, stock: product.stock,
         category: product.category === '未分類' ? '' : product.category, ad_category: product.adCategory || 'other',
@@ -538,6 +538,17 @@ export default function Products() {
         ...item, apiStatus: nextStatus,
         status: nextStatus !== 'active' ? 'delisted' : item.stock === 0 ? 'empty' : item.isPromoting ? 'active' : 'idle'
       } : item))
+
+      // 商品下架/上架會連動用這個商品推廣的 KOC 任務，告訴廠商連動了幾筆
+      if (nextStatus === 'inactive' && res.data.moved_mission_count > 0) {
+        toast.success(`已下架，${res.data.moved_mission_count} 個 KOC 任務已移到已結案`)
+      } else if (nextStatus === 'active') {
+        if (res.data.skipped_mission_count > 0) {
+          toast.success(`已重新上架，但活動已過期，${res.data.skipped_mission_count} 個任務維持已結案`)
+        } else if (res.data.restored_mission_count > 0) {
+          toast.success(`已重新上架，${res.data.restored_mission_count} 個任務已復原階段`)
+        }
+      }
     } catch (err) {
       setError(getErrorMessage(err, '商品狀態更新失敗'))
     }
