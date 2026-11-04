@@ -489,6 +489,26 @@ def admin_campaign_delete(request):
     return _vendor_campaign_delete_impl(request)
 
 
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_campaign_delist(request):
+    from api.views.vendor import _delist_campaign_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return _delist_campaign_impl(request, platform=True)
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def admin_campaign_relist(request):
+    from api.views.vendor import _relist_campaign_impl
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+    return _relist_campaign_impl(request, platform=True)
+
+
 # ==============================================================================
 # 訂單分潤計算（原本位於 vendor.py，依需求搬移到平台端統一管理）
 # ==============================================================================

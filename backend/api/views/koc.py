@@ -1424,6 +1424,20 @@ def get_mission_stage_counts(request):
     # 「資格審核」徽章 = 審核中 + 已退件但尚未被使用者移除的申請
     qualification_count = application_result['pending'] + application_result['rejected']
 
+    # 「已結案」徽章 = 只算上次看過這個分頁之後才結案的任務（未讀數），不是歷史結案
+    # 總數——不然看過一次之後紅點還是會一直留著。從沒看過（completed_tasks_seen_at
+    # 是 null）就全部算未讀，跟 mission_result['completed'] 一致。
+    if koc.completed_tasks_seen_at:
+        completed_count = exclude_hidden_missions(
+            KOCMissionNew.objects.filter(
+                koc=koc,
+                stage='completed',
+                updated_at__gt=koc.completed_tasks_seen_at,
+            )
+        ).count()
+    else:
+        completed_count = mission_result['completed']
+
     return Response({
         "success": True,
         "err": "",
@@ -1432,8 +1446,36 @@ def get_mission_stage_counts(request):
         "reviewing": mission_result['reviewing'],
         "publishing": mission_result['publishing'],
         "promoting": mission_result['promoting'],
-        "completed": mission_result['completed'],
+        "completed": completed_count,
     }, status=http_status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def mark_completed_tasks_seen(request):
+    """
+    KOC 打開首頁「已結案」分頁時呼叫，把 completed_tasks_seen_at 更新成現在時間，
+    下次 get_mission_stage_counts 算的未讀數就不會再把這之前結案的任務算進去。
+    URL: /koc/mission/markCompletedSeen
+    data: { User_id }
+    """
+    user_id = request.data.get('User_id')
+    if not user_id:
+        return Response({'success': False, 'err': 'User_id 為必填'}, status=http_status.HTTP_400_BAD_REQUEST)
+
+    try:
+        koc = KOC.objects.get(user_id=user_id)
+    except KOC.DoesNotExist:
+        return Response({'success': False, 'err': '找不到對應的 KOC'}, status=http_status.HTTP_404_NOT_FOUND)
+
+    koc.completed_tasks_seen_at = timezone.now()
+    koc.save(update_fields=['completed_tasks_seen_at'])
+
+    return Response({
+        'success': True,
+        'err': '',
+    }, status=http_status.HTTP_200_OK)
+
 
 # 刪除未通過申請紀錄
 @api_view(['DELETE'])
