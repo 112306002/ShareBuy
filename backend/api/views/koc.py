@@ -1138,6 +1138,10 @@ def get_tax_form_data(request):
         'service_content': REMUNERATION_SERVICE_CONTENT,
         'submitted_at': submitted_at.strftime('%Y-%m-%d') if submitted_at else None,
         'amount': amount,
+        # 給前端預填用：KOC 個人資料目前存的銀行代碼/帳號（上次申報用過的），
+        # 每次申報還是要求 KOC 重新確認/輸入，這裡只是省得每次都要重打一次
+        'bank_code': koc.bank_number,
+        'bank_account': koc.bank_account,
     }, status=http_status.HTTP_200_OK)
 
 
@@ -1158,6 +1162,13 @@ def submit_tax_form_file(request):
     user_id = request.data.get('User_id')
     if not user_id:
         return Response({'success': False, 'err': 'User_id 為必填'}, status=http_status.HTTP_400_BAD_REQUEST)
+
+    # 每次申報都要求重新輸入收款銀行代碼/帳號（不直接沿用個人資料舊值），確保
+    # 財務核准撥款時用的帳戶是 KOC 這次申報當下親自確認過的。
+    bank_code = (request.data.get('Bank_code') or '').strip()
+    bank_account = (request.data.get('Bank_account') or '').strip()
+    if not bank_code or not bank_account:
+        return Response({'success': False, 'err': '請填寫收款銀行代碼與帳號'}, status=http_status.HTTP_400_BAD_REQUEST)
 
     try:
         koc = KOC.objects.get(user_id=user_id)
@@ -1219,9 +1230,12 @@ def submit_tax_form_file(request):
             form.reject_reason = None
             form.reviewed_at = None
             form.reviewed_by_admin_id = None
+            form.bank_code = bank_code
+            form.bank_account = bank_account
             form.save(update_fields=[
                 'amount', 'status', 'submitted_at',
                 'reject_reason', 'reviewed_at', 'reviewed_by_admin_id',
+                'bank_code', 'bank_account',
             ])
             file_record = record_file(form)
             amount_changed = form.amount != previous_amount
@@ -1242,9 +1256,18 @@ def submit_tax_form_file(request):
                 amount=total,
                 status='pending_review',
                 submitted_at=now,
+                bank_code=bank_code,
+                bank_account=bank_account,
             )
             undeclared_earnings.update(remuneration_form=form)
             file_record = record_file(form)
+
+    # 順便更新個人資料的銀行欄位，當作「上次申報用過的」預設值，下次申報開表單時
+    # 可以先帶出來，但送出時 KOC 還是要重新確認過一次（見上方必填檢查）。
+    if koc.bank_number != bank_code or koc.bank_account != bank_account:
+        koc.bank_number = bank_code
+        koc.bank_account = bank_account
+        koc.save(update_fields=['bank_number', 'bank_account'])
 
     return Response({
         'success': True,

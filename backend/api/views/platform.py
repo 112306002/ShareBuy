@@ -1262,11 +1262,14 @@ def admin_export_payout_transfers(request):
         return Response({'success': False, 'err': "Vendor 貨款已改為月結批次，不再使用舊 VendorPayouts 匯出；type 請使用 'koc'"}, status=status.HTTP_400_BAD_REQUEST)
     fieldnames = ['撥款單號','KOC用戶ID','KOC名稱','銀行代碼','銀行帳號','戶名','金額','申請日期']
     rows=[]
-    payouts=(Payouts.objects.select_related('koc__koc_profile').filter(status=export_status).order_by('payout_date'))
+    # 銀行代碼/帳號是這筆撥款產生當下的快照（見 admin_generate_koc_payouts），
+    # 不是即時讀 KOC 個人資料——避免 KOC 後來改掉帳戶，匯出的 CSV 卻用新帳戶
+    # 轉帳到跟審核通過當下不同的地方。
+    payouts=(Payouts.objects.select_related('koc').filter(status=export_status).order_by('payout_date'))
     for p in payouts:
-        user=p.koc; kp=getattr(user,'koc_profile',None)
+        user=p.koc
         rows.append({'撥款單號':p.payout_id,'KOC用戶ID':user.user_id,'KOC名稱':user.display_name or user.name,
-                     '銀行代碼':(kp.bank_number if kp else '') or '','銀行帳號':(kp.bank_account if kp else '') or '',
+                     '銀行代碼':p.bank_code or '','銀行帳號':p.bank_account or '',
                      '戶名':user.name or '','金額':p.amount,'申請日期':p.payout_date})
     output=io.StringIO(); writer=csv.DictWriter(output,fieldnames=fieldnames); writer.writeheader(); writer.writerows(rows)
     response=HttpResponse('\ufeff'+output.getvalue(),content_type='text/csv; charset=utf-8')
@@ -2155,6 +2158,64 @@ def admin_list_vendor_payout_batches(request):
         'err': '',
         'batches': rows,
     }, status=status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def admin_export_vendor_payout_batches(request):
+    """
+    廠商貨款月結銀行轉帳用 CSV，用法比照 KOC 那支 admin_export_payout_transfers。
+
+    月結單只保存銀行帳號末四碼（隱碼快照），匯款用的完整帳號要從 Vendor 當下的
+    銀行資料拿，所以匯出的是「現在」的收款帳戶，不是月結單建立當下的快照——
+    如果廠商在月結單產生後才更新銀行帳戶，匯出的會是最新的那組。
+
+    GET /platform/vendor/payout-batches/export
+      ?Admin_id=1
+      &status=ready（預設；也可以帶其他狀態匯出歷史紀錄）
+      &vendor_id=<可選，只匯出單一廠商>
+    """
+    _admin_obj, err = require_admin_role(request, FINANCE_ADMIN_ROLES, source='query')
+    if err:
+        return err
+
+    export_status = request.query_params.get('status', 'ready')
+    vendor_id = request.query_params.get('vendor_id')
+
+    batches = (
+        VendorPayoutBatch.objects
+        .select_related('vendor')
+        .filter(status=export_status)
+        .order_by('vendor_id', 'period_start')
+    )
+
+    if vendor_id:
+        batches = batches.filter(vendor_id=vendor_id)
+
+    fieldnames = ['月結單號', '廠商ID', '廠商名稱', '銀行代碼', '銀行帳號', '戶名', '應撥金額', '月份']
+    rows = []
+
+    for batch in batches:
+        vendor = batch.vendor
+        rows.append({
+            '月結單號': batch.batch_id,
+            '廠商ID': vendor.vendor_id,
+            '廠商名稱': vendor.company_name,
+            '銀行代碼': vendor.bank_code or '',
+            '銀行帳號': vendor.bank_account or '',
+            '戶名': vendor.bank_account_name or '',
+            '應撥金額': batch.amount_due,
+            '月份': batch.period_start.strftime('%Y-%m'),
+        })
+
+    output = io.StringIO()
+    writer = csv.DictWriter(output, fieldnames=fieldnames)
+    writer.writeheader()
+    writer.writerows(rows)
+
+    response = HttpResponse('\ufeff' + output.getvalue(), content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="payout_transfers_vendor_{timezone.localdate()}.csv"'
+    return response
 
 
 @api_view(['POST'])
@@ -3076,7 +3137,12 @@ def admin_list_koc_payouts(request):
 
     payout_status = request.query_params.get('status', 'pending')
 
-    payouts = Payouts.objects.select_related('koc__koc_profile').order_by('-payout_date')
+    payouts = (
+        Payouts.objects
+        .select_related('koc')
+        .prefetch_related('remuneration_form__files')
+        .order_by('-payout_date')
+    )
 
     if payout_status:
         payouts = payouts.filter(status=payout_status)
@@ -3084,14 +3150,20 @@ def admin_list_koc_payouts(request):
     result = []
     for p in payouts:
         user = p.koc
-        koc_profile = getattr(user, 'koc_profile', None)
+        form = p.remuneration_form
         result.append({
             'Payout_id': p.payout_id,
             'Koc_user_id': user.user_id,
             'Koc_name': user.display_name or user.name,
+            # 這筆撥款產生當下複製的帳戶快照（見 admin_generate_koc_payouts），
+            # 不是 KOC 個人資料目前的值
             'Bank_display': (
-                f"{koc_profile.bank_number} {koc_profile.bank_account}"
-                if koc_profile and koc_profile.bank_account else '未設定'
+                f"{p.bank_code} {p.bank_account}" if p.bank_account else '未設定'
+            ),
+            # 這筆撥款的銀行帳戶是從哪張勞報單來的，財務可以直接開啟核對
+            'Remuneration_form_id': form.form_id if form else None,
+            'Remuneration_form_files': (
+                [serialize_tax_form_file(f) for f in form.files.all()] if form else []
             ),
             'Amount': p.amount,
             'Payout_date': p.payout_date,
@@ -3436,11 +3508,26 @@ def admin_generate_koc_payouts(request):
             locked_wallet.balance_available -= payout_amount
             locked_wallet.save(update_fields=['balance_available', 'updated_at'])
 
+            # 收款帳戶改成從 KOC 最近一張「審核通過」的勞報單複製快照（每次申報都
+            # 要求 KOC 重新確認過的帳戶），不再即時讀個人資料欄位——這位 KOC 能走到
+            # 這裡代表 unapproved_amount 已經是 0，理論上一定找得到至少一張核准的單；
+            # 真的找不到（例如這個欄位上線前就已核准的舊單）就留空字串，匯出 CSV
+            # 時財務會看到帳戶是空的，需要自己再去對照紙本勞報單。
+            latest_form = (
+                RemunerationForm.objects
+                .filter(koc=koc, status='approved')
+                .order_by('-reviewed_at', '-submitted_at')
+                .first()
+            )
+
             payout = Payouts.objects.create(
                 koc=koc.user,
                 amount=payout_amount,
                 payout_date=timezone.localdate(),
                 status='pending',
+                bank_code=latest_form.bank_code if latest_form else '',
+                bank_account=latest_form.bank_account if latest_form else '',
+                remuneration_form=latest_form,
             )
 
             # 把這筆撥款金額對應到的「可提領」分潤標記為已轉帳，
@@ -5773,6 +5860,9 @@ def admin_get_tax_forms(request):
             'koc_name': (koc_user.display_name or koc_user.name) if koc_user else '',
             'service_content': REMUNERATION_SERVICE_CONTENT,
             'amount': form.amount,
+            # KOC 申報當下輸入的收款帳戶，審核時財務可以跟上傳的勞報單檔案核對是否一致
+            'bank_code': form.bank_code,
+            'bank_account': form.bank_account,
             'status': form.status,
             # 舊流程的雲端連結（新的單是空字串）；新的單看 files（新到舊，第一筆是目前送審的檔案）
             'cloud_link_url': form.cloud_link_url,

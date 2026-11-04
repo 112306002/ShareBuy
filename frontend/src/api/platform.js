@@ -312,6 +312,14 @@ export const confirmVendorPayoutBatch = (data) => {
   return api.post('/platform/vendor/payout-batch/confirm', data)
 }
 
+// 廠商貨款月結銀行批次轉帳 CSV；params: { Admin_id, status?: 預設 ready, vendor_id? }
+export const exportVendorPayoutBatches = (params = {}) => {
+  return api.get('/platform/vendor/payout-batches/export', {
+    params,
+    responseType: 'blob',
+  })
+}
+
 // ======================================================
 // 商品收貨成本價：貨款依「件數 × 成本價」月結撥給廠商
 // ======================================================

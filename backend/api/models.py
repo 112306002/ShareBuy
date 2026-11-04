@@ -437,6 +437,13 @@ class RemunerationForm(models.Model):
     # 這張勞報單涵蓋的分潤加總金額（= 建立當下所有 Earnings.remuneration_form 剛好
     # 被指到這張單的加總，之後不會因為新的分潤產生而變動）
     amount = models.IntegerField(db_column='amount')
+    # 提交這張單當下 KOC 輸入的收款銀行代碼／帳號快照：每次申報都要求重新輸入
+    # （而不是直接沿用 KOC.bank_number/bank_account），因為核准後這筆錢就是匯去
+    # 這裡記的帳戶，不希望財務核准後、KOC 才悄悄改掉個人資料的帳戶卻沒人發現。
+    # 舊資料（這個欄位上線前就存在的單）會是空字串，不代表沒有銀行資料，只是
+    # 當時還沒收集。
+    bank_code = models.CharField(max_length=20, blank=True, default='', db_column='bank_code')
+    bank_account = models.CharField(max_length=50, blank=True, default='', db_column='bank_account')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending_review', db_column='status')
     cloud_link_url = models.URLField(max_length=500, blank=True, default='', db_column='cloud_link_url')
     submitted_at = models.DateTimeField(db_column='submitted_at')
@@ -2230,6 +2237,22 @@ class Payouts(models.Model):
     koc = models.ForeignKey(User, on_delete=models.CASCADE, db_column='koc_id')
     # amount：實際會匯入 KOC 銀行帳戶的淨額（財務對帳/CSV 匯出用的就是這個欄位）。
     amount = models.IntegerField()
+    # 產生這筆撥款當下，從這位 KOC 最近一張「審核通過」的勞報單
+    # （RemunerationForm.bank_code/bank_account）複製過來的收款帳戶快照。
+    # 之後 KOC 改個人資料或補交新的勞報單都不會回頭影響這筆已經產生的撥款。
+    # 舊資料（這個欄位上線前就產生的撥款）會是空字串。
+    bank_code = models.CharField(max_length=20, blank=True, default='')
+    bank_account = models.CharField(max_length=50, blank=True, default='')
+    # 這筆撥款的銀行帳戶快照是從哪一張勞報單複製來的，財務核對撥款時可以直接
+    # 開啟當初那張勞報單的檔案；null 代表產生撥款當下找不到審核通過的勞報單
+    # （理論上不該發生，或是這個欄位上線前就已產生的舊撥款）。
+    remuneration_form = models.ForeignKey(
+        'RemunerationForm',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='payouts',
+    )
     payout_date = models.DateField()
     status = models.CharField(max_length=50)
 

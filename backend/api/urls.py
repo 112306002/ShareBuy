@@ -52,6 +52,7 @@ from .views.platform import (
     admin_list_monthly_payout_ready_vendors,
     admin_generate_vendor_payout_batch,
     admin_list_vendor_payout_batches,
+    admin_export_vendor_payout_batches,
     admin_confirm_vendor_payout_batch,
     admin_export_payout_transfers,
     admin_list_koc_payouts,
@@ -192,6 +193,7 @@ urlpatterns = [
     path('platform/vendor/payout-batches/ready', admin_list_monthly_payout_ready_vendors, name='platform-vendor-payout-batches-ready'),
     path('platform/vendor/payout-batch/generate', admin_generate_vendor_payout_batch, name='platform-vendor-payout-batch-generate'),
     path('platform/vendor/payout-batches', admin_list_vendor_payout_batches, name='platform-vendor-payout-batches'),
+    path('platform/vendor/payout-batches/export', admin_export_vendor_payout_batches, name='platform-vendor-payout-batches-export'),
     path('platform/vendor/payout-batch/confirm', admin_confirm_vendor_payout_batch, name='platform-vendor-payout-batch-confirm'),
 
     # 舊路徑暫時保留，避免第 8～10 步前端尚未更新時直接 404；內容已經走新結算流程。
