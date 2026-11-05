@@ -147,6 +147,10 @@ export const getAdminPendingDiscountCampaigns = (adminId) => {
   return api.get('/platform/campaign/pending-discount', { params: { Admin_id: adminId } })
 }
 
+export const getProductDiscountSuggestion = (adminId, productId) => {
+  return api.get('/platform/product/discount-suggestion', { params: { Admin_id: adminId, product_id: productId } })
+}
+
 export const getAdminCampaignList = (adminId, vendorId, status) => {
   return api.get('/platform/campaign/getlist', {
     params: {

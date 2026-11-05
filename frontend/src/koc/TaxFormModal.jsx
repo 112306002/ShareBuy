@@ -3,6 +3,8 @@ import { AlertCircle, Banknote, Download, FileText, Loader2, ShieldCheck, Upload
 import api from '../api/index';
 import { getErrorMessage } from '../errorMessage';
 import { formatFileSize } from '../privateFile';
+import BankCodeInput from '../BankCodeInput';
+import { BANKS, bankLabel } from '../bankCodes';
 
 // 跟後端 api/tax_form_files.py 的限制一致；後端會再檢查一次檔案內容
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -24,10 +26,12 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
   const [file, setFile] = useState(null);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  // 每次申報都要求重新輸入/確認收款銀行代碼、帳號，不直接沿用個人資料舊值——
-  // 開窗時先帶出上次申報用過的值方便修改，但 KOC 還是要自己確認過一次才能送出
+  // 後端只回傳遮蔽後的帳號。有存過帳戶就預設沿用；沒有或改用新帳戶才要輸入
+  const [savedBank, setSavedBank] = useState({ code: '', masked: '' });
+  const [useSaved, setUseSaved] = useState(false);
   const [bankCode, setBankCode] = useState('');
   const [bankAccount, setBankAccount] = useState('');
+  const [bankPassword, setBankPassword] = useState('');
   const [bankLoading, setBankLoading] = useState(true);
 
   useEffect(() => {
@@ -35,8 +39,9 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
     api.get('/koc/mission/taxFormData', { params: { User_id: userId } })
       .then((res) => {
         if (cancelled || !res.data?.success) return;
-        setBankCode(res.data.bank_code || '');
-        setBankAccount(res.data.bank_account || '');
+        const masked = res.data.bank_account_masked || '';
+        setSavedBank({ code: res.data.bank_code || '', masked });
+        setUseSaved(Boolean(masked));
       })
       .catch(() => {})
       .finally(() => { if (!cancelled) setBankLoading(false); });
@@ -49,9 +54,19 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
       setError(message);
       return;
     }
-    if (!bankCode.trim() || !bankAccount.trim()) {
-      setError('請填寫收款銀行代碼與帳號');
-      return;
+    if (!useSaved) {
+      if (!BANKS.some((bank) => bank.code === bankCode)) {
+        setError('請從清單選擇銀行');
+        return;
+      }
+      if (!bankAccount.trim()) {
+        setError('請輸入完整帳戶號碼');
+        return;
+      }
+      if (savedBank.masked && !bankPassword) {
+        setError('請輸入目前密碼');
+        return;
+      }
     }
 
     try {
@@ -61,8 +76,13 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
       const formData = new FormData();
       formData.append('User_id', userId);
       formData.append('file', file);
-      formData.append('Bank_code', bankCode.trim());
-      formData.append('Bank_account', bankAccount.trim());
+      if (useSaved) {
+        formData.append('Use_saved_bank', 'true');
+      } else {
+        formData.append('Bank_code', bankCode);
+        formData.append('Bank_account', bankAccount.trim());
+        formData.append('Current_password', bankPassword);
+      }
       // api 預設 Content-Type 是 JSON，axios 會把 FormData 轉成 JSON，所以這裡要明確指定
       const res = await api.post('/koc/mission/submitTaxFormFile', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -133,35 +153,79 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
             </div>
           </div>
 
-          {/* 收款銀行資訊：每次申報都要重新確認/輸入，不是自動沿用個人資料 */}
+          {/* 收款帳戶：每次申報都要確認。沿用時畫面只有末五碼，完整帳號由後端帶入勞報單 */}
           <div className="mb-4 md:mb-5">
             <label className="flex items-center gap-1.5 text-[11px] md:text-xs font-bold text-ink mb-1.5 md:mb-2">
               <Banknote size={14} className="text-brand" />
-              收款銀行代碼與帳號
+              收款帳戶
             </label>
             <p className="text-[10px] md:text-[11px] text-muted mb-1.5 md:mb-2">
-              每次申報都請重新確認，核准後將依此帳戶匯款，請務必跟勞務報酬單上簽署的帳戶一致。
+              每次申報都請確認，核准後將依此帳戶匯款，請務必和勞務報酬單上手寫的帳號一致
             </p>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="text"
-                inputMode="numeric"
-                value={bankCode}
-                disabled={bankLoading}
-                onChange={(e) => setBankCode(e.target.value)}
-                placeholder="銀行代碼"
-                className="w-full border border-edge rounded-xl px-3 py-2.5 text-xs md:text-sm font-bold text-ink outline-none focus:border-brand disabled:opacity-50"
-              />
-              <input
-                type="text"
-                inputMode="numeric"
-                value={bankAccount}
-                disabled={bankLoading}
-                onChange={(e) => setBankAccount(e.target.value)}
-                placeholder="銀行帳號"
-                className="w-full border border-edge rounded-xl px-3 py-2.5 text-xs md:text-sm font-bold text-ink outline-none focus:border-brand disabled:opacity-50"
-              />
-            </div>
+
+            {savedBank.masked && (
+              <label className="flex items-center gap-2 border border-edge rounded-xl px-3 py-2.5 mb-2 text-xs md:text-sm font-bold text-ink cursor-pointer">
+                <input
+                  type="radio"
+                  name="tax-form-bank"
+                  checked={useSaved}
+                  disabled={bankLoading}
+                  onChange={() => setUseSaved(true)}
+                />
+                <span className="min-w-0">
+                  沿用這個帳戶
+                  <span className="block text-[11px] md:text-xs font-medium text-muted">
+                    {bankLabel(savedBank.code)} {savedBank.masked}
+                  </span>
+                </span>
+              </label>
+            )}
+
+            {savedBank.masked && (
+              <label className="flex items-center gap-2 border border-edge rounded-xl px-3 py-2.5 text-xs md:text-sm font-bold text-ink cursor-pointer">
+                <input
+                  type="radio"
+                  name="tax-form-bank"
+                  checked={!useSaved}
+                  disabled={bankLoading}
+                  onChange={() => setUseSaved(false)}
+                />
+                改用新帳戶
+              </label>
+            )}
+
+            {!useSaved && (
+              <div className="grid grid-cols-1 gap-2 mt-2">
+                <BankCodeInput
+                  value={bankCode}
+                  disabled={bankLoading}
+                  onChange={setBankCode}
+                  placeholder="銀行代碼或名稱"
+                  className="w-full border border-edge rounded-xl px-3 py-2.5 text-xs md:text-sm font-bold text-ink outline-none focus:border-brand disabled:opacity-50"
+                />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={bankAccount}
+                  disabled={bankLoading}
+                  onChange={(e) => setBankAccount(e.target.value.replace(/\D/g, '').slice(0, 50))}
+                  placeholder="帳戶號碼"
+                  className="w-full border border-edge rounded-xl px-3 py-2.5 text-xs md:text-sm font-bold text-ink outline-none focus:border-brand disabled:opacity-50"
+                />
+                {savedBank.masked && (
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    value={bankPassword}
+                    disabled={bankLoading}
+                    onChange={(e) => setBankPassword(e.target.value)}
+                    placeholder="目前密碼（變更帳戶需要驗證）"
+                    className="w-full border border-edge rounded-xl px-3 py-2.5 text-xs md:text-sm font-bold text-ink outline-none focus:border-brand disabled:opacity-50"
+                  />
+                )}
+              </div>
+            )}
           </div>
 
           {/* 開啟勞報單列印頁面：瀏覽器直接渲染表單，用「列印/儲存為 PDF」輸出。

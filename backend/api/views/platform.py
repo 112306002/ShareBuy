@@ -411,6 +411,21 @@ def admin_campaign_pending_discount(request):
     })
 
 
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def admin_product_discount_suggestion(request):
+    """平台設定優惠碼折扣時，表單帶入的公式建議值（見 api/discount_suggestion.py）。"""
+    from api.discount_suggestion import suggest_discount
+
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='query')
+    if err:
+        return err
+    product = Product.objects.filter(product_id=request.query_params.get('product_id')).first()
+    if not product:
+        return Response({'success': False, 'err': '找不到商品'}, status=http_status.HTTP_404_NOT_FOUND)
+    return Response({'success': True, 'err': '', **suggest_discount(product)})
+
+
 def _review_mode_from_request(request):
     """上架人員設定的審核方式（廠商審核／交給平台）；沒帶就不改。"""
     review_mode = request.data.get('review_mode')
@@ -513,6 +528,19 @@ def admin_campaign_relist(request):
 # 訂單分潤計算（原本位於 vendor.py，依需求搬移到平台端統一管理）
 # ==============================================================================
 
+def _placed_within_promo_period(order, coupon):
+    campaign = coupon.kocmission.application.campaign
+    deadline = campaign.end_date + timedelta(days=campaign.promo_days or 0)
+    return order.created_at <= deadline
+
+
+def _is_fully_refunded(order):
+    return (
+        order.payment_status == 'refunded'
+        or order.return_requests.filter(status='refunded', order_item__isnull=True).exists()
+    )
+
+
 def calculate_order_commission(order):
     """訂單完成後建立 KOC 分潤（見 api/koc_commission.py）。
 
@@ -535,8 +563,16 @@ def calculate_order_commission(order):
     except CouponNew.DoesNotExist:
         return {"created": False, "earning_id": None, "commission_amount": 0, "message": "找不到優惠碼"}
 
-    if coupon.status != "active":
+    # 活動到期（expired）不影響到期前下的訂單：消費者是正常用碼購買，只是活動結束後才完成。
+    # 其他非啟用狀態（KOC 退貨、平台終止、核准停用、帳號刪除）是刻意停止，不計分潤
+    if coupon.status == "expired":
+        if not _placed_within_promo_period(order, coupon):
+            return {"created": False, "earning_id": None, "commission_amount": 0, "message": "訂單在優惠碼效期後才成立"}
+    elif coupon.status != "active":
         return {"created": False, "earning_id": None, "commission_amount": 0, "message": "優惠碼尚未啟用"}
+
+    if _is_fully_refunded(order):
+        return {"created": False, "earning_id": None, "commission_amount": 0, "message": "訂單已退款"}
 
     mission = coupon.kocmission
     if not mission or not mission.koc_id or not mission.koc or not mission.koc.user:
@@ -574,9 +610,15 @@ def calculate_order_commission(order):
         product_id__in=campaign_product_ids,
         product__vendor_id=campaign.vendor_id,
     )
-    eligible_items = list(eligible_items)
-    commission_base = sum((Decimal(str(i.subtotal)) for i in eligible_items), Decimal('0.00'))
-    item_quantity = sum((i.quantity or 0) for i in eligible_items)
+    # 補算舊訂單時可能已經有單品項退款，退掉的件數不算
+    commission_base = Decimal('0.00')
+    item_quantity = 0
+    for item in eligible_items:
+        quantity = item.quantity or 0
+        kept = quantity - _refunded_quantity(item)
+        if kept > 0:
+            commission_base += (Decimal(str(item.subtotal)) * kept / quantity).quantize(Decimal('0.01'))
+            item_quantity += kept
     if commission_base <= 0:
         return {"created": False, "earning_id": None, "commission_amount": 0, "message": "沒有符合活動的訂單商品"}
 
@@ -3466,8 +3508,9 @@ def admin_confirm_koc_payout(request):
                 'koc_user_id': koc_user.user_id,
                 'koc_name': koc_user.display_name or koc_user.name,
                 'account_name': koc_user.name or '',
-                'bank_number': (koc.bank_number if koc else '') or '',
-                'bank_account_last5': (koc.bank_account[-5:] if koc else '') or '',
+                # 記實際要匯款的帳戶（撥款單快照），舊撥款單沒有快照才看個人資料
+                'bank_number': payout.bank_code or (koc.bank_number if koc else '') or '',
+                'bank_account_last5': (payout.bank_account or (koc.bank_account if koc else '') or '')[-5:],
                 'amount': payout.amount,
                 'payout_date': str(payout.payout_date),
                 'previous_status': 'pending',

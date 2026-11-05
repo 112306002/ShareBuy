@@ -21,6 +21,8 @@ class User(models.Model):
     # 預設 True 是為了不影響這個欄位加進來之前就已經存在的帳號；
     # 新註冊的帳號會在 user_signup 裡明確設成 False，寄出驗證碼後才會被翻成 True
     is_verified = models.BooleanField(default=True, db_column='is_verified')
+    # 使用者刪除帳號的時間（去識別化，見 api/account_deletion.py），null 代表帳號正常
+    deleted_at = models.DateTimeField(null=True, blank=True, db_column='deleted_at')
 
     class Meta:
         db_table = 'User'
@@ -46,11 +48,27 @@ class User(models.Model):
         return f"[{self.role}] {self.name}"
 
 
+class AccountDeletionLog(models.Model):
+    """帳號刪除紀錄，證明有處理當事人的刪除請求。不存任何個資，user_id 也不是外鍵"""
+    log_id = models.AutoField(primary_key=True)
+    user_id = models.CharField(max_length=50)
+    role = models.CharField(max_length=20)
+    # 這個帳號有分潤或撥款紀錄，本名和勞報單依法保留
+    financial_records_kept = models.BooleanField(default=False)
+    deleted_at = models.DateTimeField()
+
+    class Meta:
+        db_table = 'Account_Deletion_Log'
+
+    def __str__(self):
+        return f"AccountDeletionLog for {self.user_id}"
+
+
 class PasswordResetCode(models.Model):
     """忘記密碼流程用的驗證碼，寄到使用者信箱後憑碼重設密碼"""
     reset_id = models.AutoField(primary_key=True)
     user = models.ForeignKey(User, on_delete=models.CASCADE, db_column='user_id', related_name='password_reset_codes')
-    code = models.CharField(max_length=6)
+    code = models.CharField(max_length=64)  # 只存雜湊，見 api/verification_codes.py
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     is_used = models.BooleanField(default=False)
@@ -66,7 +84,7 @@ class EmailVerificationCode(models.Model):
     """註冊時驗證信箱真的存在用的驗證碼"""
     verification_id = models.AutoField(primary_key=True)
     user = models.ForeignKey(User, on_delete=models.CASCADE, db_column='user_id', related_name='email_verification_codes')
-    code = models.CharField(max_length=6)
+    code = models.CharField(max_length=64)  # 只存雜湊，見 api/verification_codes.py
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     is_used = models.BooleanField(default=False)
@@ -1043,7 +1061,7 @@ class AdminPasswordResetCode(models.Model):
     """平台管理員忘記密碼流程用的驗證碼；錯誤次數達上限就作廢"""
     reset_id = models.AutoField(primary_key=True)
     admin = models.ForeignKey(Admins, on_delete=models.CASCADE, db_column='admin_id', related_name='password_reset_codes')
-    code = models.CharField(max_length=6)
+    code = models.CharField(max_length=64)  # 只存雜湊，見 api/verification_codes.py
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     is_used = models.BooleanField(default=False)
@@ -2263,7 +2281,7 @@ class VendorEmailVerificationCode(models.Model):
     只是掛在 Vendor 底下——Vendor 是完全獨立的登入實體（不是 User），沒辦法共用同一張表。"""
     verification_id = models.AutoField(primary_key=True)
     vendor = models.ForeignKey(Vendor, on_delete=models.CASCADE, db_column='vendor_id', related_name='email_verification_codes')
-    code = models.CharField(max_length=6)
+    code = models.CharField(max_length=64)  # 只存雜湊，見 api/verification_codes.py
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     is_used = models.BooleanField(default=False)
@@ -2296,7 +2314,7 @@ class VendorPasswordResetCode(models.Model):
     結構跟消費者/KOC 用的 PasswordResetCode 一樣，只是掛在 Vendor 底下（Vendor 不是 User，沒辦法共用同一張表）。"""
     reset_id = models.AutoField(primary_key=True)
     vendor = models.ForeignKey(Vendor, on_delete=models.CASCADE, db_column='vendor_id', related_name='password_reset_codes')
-    code = models.CharField(max_length=6)
+    code = models.CharField(max_length=64)  # 只存雜湊，見 api/verification_codes.py
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     is_used = models.BooleanField(default=False)

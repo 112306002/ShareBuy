@@ -8,6 +8,8 @@ import hmac
 import json
 import os
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dotenv import load_dotenv
 load_dotenv()
 import time
@@ -55,6 +57,9 @@ QWEN_MODEL = os.getenv("QWEN_MODEL", "qwen2.5:7b-instruct-q4_K_M")
 _s2twp = opencc.OpenCC("s2twp")
 
 EMBED_MODEL = "models/gemini-embedding-001"
+EMBED_TIMEOUT_SECONDS = 8
+# 文案每一句查一次；長文案逐句排隊會很慢，同時查
+EMBED_MAX_WORKERS = 8
 CASE_INDEX_PATH = os.path.join(os.path.dirname(__file__), "case_index.json")
 
 # ---------------------------------------------------------------------------
@@ -87,6 +92,7 @@ def _embed_query(text):
         model=EMBED_MODEL,
         content=text,
         task_type="RETRIEVAL_QUERY",
+        request_options={"retry": None, "timeout": EMBED_TIMEOUT_SECONDS},
     )
     vec = np.array(result["embedding"], dtype=np.float32)
     return vec / (np.linalg.norm(vec) + 1e-8)
@@ -116,11 +122,18 @@ def retrieve_similar_cases(text, category, top_k=5):
     category_vectors = _case_vectors[category_idx]
 
     scored = {}  # case 在 _case_bank 中的 index -> 目前看過的最高相似度
-    for clause in clauses:
+    def embed_clause(clause):
         try:
-            query_vec = _embed_query(clause)
+            return _embed_query(clause)
         except Exception as e:
             print(f"查詢 embedding 失敗（子句：{clause[:20]}...），略過: {e}")
+            return None
+
+    with ThreadPoolExecutor(max_workers=EMBED_MAX_WORKERS) as pool:
+        query_vectors = list(pool.map(embed_clause, clauses))
+
+    for query_vec in query_vectors:
+        if query_vec is None:
             continue
 
         sims = category_vectors @ query_vec
@@ -338,13 +351,52 @@ def build_compliance_prompt(text, violations, category, retrieved_cases=None):
     return prompt
 
 
-# Gemini 模型依序嘗試：前一個額度用完（429）、服務忙碌（503）或逾時，就換下一個。
-# (模型名稱, 單次呼叫最多等幾秒)
-GEMINI_MODELS = [
-    ("gemini-3.8-flash", 60),
-    ("gemini-flash-latest", 60),
-    ("gemini-flash-lite-latest", 100),
-]
+# Gemini 模型依序嘗試，(模型名稱, 單次呼叫最多等幾秒)。
+# 用環境變數 GEMINI_MODELS 可以換模型，例如 "gemini-3.5-flash:30,gemini-3.1-flash-lite:15"。
+# 一般的檢測約 13 秒（3.5-flash）或 3 秒（flash-lite），等待上限不用抓太寬：
+# 以前每個模型等 60～100 秒，前面的模型壞掉時使用者要白等好幾分鐘。
+DEFAULT_GEMINI_MODELS = "gemini-3.5-flash:30,gemini-3.1-flash-lite:15,gemini-flash-lite-latest:15"
+# 一次呼叫（含換模型）的總時間上限，超過就放棄，/api/analyze 會退回只用規則比對
+GEMINI_TOTAL_BUDGET_SECONDS = 60
+GEMINI_MIN_ATTEMPT_SECONDS = 3
+# 模型失敗後多久不再試，避免每個請求都重新等一次已知壞掉的模型
+GEMINI_COOLDOWN_SECONDS = {
+    "ResourceExhausted": 300,  # 429 額度用完
+    "NotFound": 3600,  # 404 模型已下架
+    "PermissionDenied": 3600,
+    "ServiceUnavailable": 60,  # 503 服務忙碌
+    "DeadlineExceeded": 60,  # 逾時
+}
+GEMINI_DEFAULT_COOLDOWN_SECONDS = 30
+
+_gemini_blocked_until = {}  # 模型名稱 -> 這個時間之前先不試（time.monotonic）
+_gemini_lock = threading.Lock()
+
+
+def _parse_gemini_models(value):
+    models = []
+    for item in value.split(","):
+        name, _, seconds = item.strip().partition(":")
+        if name:
+            models.append((name, int(seconds) if seconds.isdigit() else 30))
+    return models
+
+
+GEMINI_MODELS = _parse_gemini_models(os.getenv("GEMINI_MODELS", DEFAULT_GEMINI_MODELS))
+
+
+def _block_gemini_model(model_name, error):
+    cooldown = GEMINI_COOLDOWN_SECONDS.get(type(error).__name__, GEMINI_DEFAULT_COOLDOWN_SECONDS)
+    with _gemini_lock:
+        _gemini_blocked_until[model_name] = time.monotonic() + cooldown
+
+
+def _usable_gemini_models():
+    now = time.monotonic()
+    with _gemini_lock:
+        usable = [model for model in GEMINI_MODELS if _gemini_blocked_until.get(model[0], 0) <= now]
+    # 全部都在冷卻時還是試最後一個（最輕量、最不容易失敗），不要完全不呼叫
+    return usable or GEMINI_MODELS[-1:]
 
 
 def call_gemini(prompt):
@@ -352,29 +404,35 @@ def call_gemini(prompt):
     呼叫 Gemini。SDK 內建的自動重試要關掉（retry=None）：
     它遇到 429 額度用完／503 服務忙碌時會默默重試好幾分鐘都不回報，
     使用者看到的就是檢測一直轉圈圈。關掉後失敗會立刻知道，改用下一個模型；
-    全部都失敗就把最後的錯誤往上拋，/api/analyze 會退回只用規則比對的結果。
+    失敗的模型會冷卻一段時間，全部都失敗就把最後的錯誤往上拋，
+    /api/analyze 會退回只用規則比對的結果。
     """
     if not GEMINI_API_KEY:
         return None
 
+    deadline = time.monotonic() + GEMINI_TOTAL_BUDGET_SECONDS
     last_error = None
-    for model_name, timeout_seconds in GEMINI_MODELS:
+    for model_name, timeout_seconds in _usable_gemini_models():
+        remaining = deadline - time.monotonic()
+        if remaining < GEMINI_MIN_ATTEMPT_SECONDS:
+            break
         started = time.time()
         try:
             response = genai.GenerativeModel(model_name).generate_content(
                 prompt,
                 generation_config={"temperature": 0.2},
-                request_options={"retry": None, "timeout": timeout_seconds},
+                request_options={"retry": None, "timeout": min(timeout_seconds, remaining)},
             )
             print(f"[Gemini] {model_name} 回應成功，耗時 {time.time() - started:.1f} 秒")
             return response.text
         except Exception as e:
             last_error = e
+            _block_gemini_model(model_name, e)
             print(
                 f"[Gemini] {model_name} 失敗（{time.time() - started:.1f} 秒）："
                 f"{type(e).__name__}: {str(e)[:200]}"
             )
-    raise last_error
+    raise last_error or TimeoutError("Gemini 超過總時間上限")
 
 
 def call_taide(prompt):

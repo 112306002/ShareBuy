@@ -6,7 +6,7 @@ import { formatCurrency, cn } from '../vendor/lib/utils'
 import {
   getAdminVendorList,
   getAdminProductList, getAdminBundleList, createAdminBundle,
-  getAdminCampaignList, getAdminPendingDiscountCampaigns, createAdminCampaign, updateAdminCampaign, deleteAdminCampaign,
+  getAdminCampaignList, getAdminPendingDiscountCampaigns, getProductDiscountSuggestion, createAdminCampaign, updateAdminCampaign, deleteAdminCampaign,
   delistAdminCampaign, relistAdminCampaign,
 } from '../api/platform'
 import { useToast } from '../vendor/components/ui/Toast'
@@ -377,6 +377,35 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       setForm(f => ({ ...f, discountType: 'percentage', discountValue: '' }))
     }
   }, [fixedDiscountBlocked, locked, form.discountType])
+
+  // 公式建議的折扣：帶入表單當預設值，平台人員可以改（算法見後端 api/discount_suggestion.py）
+  const [discountSuggestion, setDiscountSuggestion] = useState(null)
+
+  useEffect(() => {
+    if (!open || !form.prodId) {
+      setDiscountSuggestion(null)
+      return undefined
+    }
+    let cancelled = false
+    getProductDiscountSuggestion(localStorage.getItem('admin_id'), form.prodId)
+      .then(res => { if (!cancelled) setDiscountSuggestion(res.data) })
+      .catch(() => { if (!cancelled) setDiscountSuggestion(null) })
+    return () => { cancelled = true }
+  }, [open, form.prodId])
+
+  const suggestedDiscount = discountSuggestion?.[form.discountType === 'percentage' ? 'percentage' : 'fixed'] ?? null
+
+  useEffect(() => {
+    if (locked || !suggestedDiscount) return
+    // 只蓋掉還沒填的值，或切換優惠方式前帶入的建議值；人員自己改過的不動
+    const otherSuggestion = discountSuggestion?.[form.discountType === 'percentage' ? 'fixed' : 'percentage']
+    setForm(f => {
+      const untouched = f.discountValue === '' || Number(f.discountValue) === 0
+        || Number(f.discountValue) === otherSuggestion
+      return untouched ? { ...f, discountValue: String(suggestedDiscount) } : f
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [suggestedDiscount, form.discountType, locked])
 
   const selectedBoundCampaigns = getOtherBoundCampaigns(selectedExistingProduct)
 
@@ -1263,6 +1292,22 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                   onChange={set('discountValue')}
                   placeholder={form.discountType === 'percentage' ? '例：15' : '例：150'}
                 />
+                {discountSuggestion?.reason && (
+                  <p className="text-[11px] font-bold text-muted">{discountSuggestion.reason}</p>
+                )}
+                {suggestedDiscount !== null && (
+                  <p className="text-[11px] font-bold text-muted">
+                    {suggestedDiscount === 0
+                      ? '依公式這個商品沒有折扣空間'
+                      : `公式建議上限：${form.discountType === 'percentage' ? `${suggestedDiscount}%` : `NT$ ${suggestedDiscount}`}，可自行修改`}
+                  </p>
+                )}
+                {suggestedDiscount !== null && Number(form.discountValue) > suggestedDiscount && (
+                  <p className="flex items-center gap-1 text-[11px] font-bold text-red-600">
+                    <AlertCircle size={12} className="shrink-0" />
+                    超過公式建議，毛利可能低於設定的下限
+                  </p>
+                )}
                 {form.discountValue !== '' && Number(form.discountValue) <= 0 && (
                   <p className="flex items-center gap-1 text-[11px] font-bold text-red-600">
                     <AlertCircle size={12} className="shrink-0" />

@@ -148,6 +148,16 @@ class PayoutSignatureTest(TestCase):
 
     # ---- 簽核成功 ----
 
+    def test_koc_payout_signature_records_payout_snapshot_account(self):
+        # KOC 之後改個人資料，簽核要記的還是這筆撥款實際要匯的帳戶
+        Payouts.objects.filter(pk=self.payout.pk).update(bank_code='013', bank_account='55544433322211')
+        res = self._post(admin_confirm_koc_payout, self._signed(
+            self.finance, payout_id=self.payout.payout_id, status='completed'))
+        self.assertEqual(res.status_code, 200, res.data)
+        sig = PayoutSignature.objects.get(signature_id=res.data['signature_id'])
+        self.assertEqual(sig.payload['bank_number'], '013')
+        self.assertEqual(sig.payload['bank_account_last5'], '22211')
+
     def test_finance_signs_koc_payout(self):
         res = self._post(admin_confirm_koc_payout, self._signed(
             self.finance, payout_id=self.payout.payout_id, status='completed'))

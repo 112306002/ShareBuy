@@ -3,7 +3,7 @@ import logging
 import random, string, re, uuid
 import secrets
 from django.contrib.auth.hashers import make_password, check_password
-from api.bank_accounts import bank_info_changed, deny_bank_change, mask_bank_account
+from api.bank_accounts import bank_info_changed, deny_bank_change, mask_bank_account, notify_bank_change
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -47,6 +47,7 @@ from api.emails import (
     send_vendor_password_reset_email,
 )
 from api.notifications import create_notification
+from api.verification_codes import hash_code
 from api.erp_api import item_cost_amount, item_unit_cost
 from payments.services import get_order_payment_status, is_payment_effectively_failed, pick_relevant_payment, mark_payment_refund_pending
 from .platform import (
@@ -148,14 +149,14 @@ def vendor_register(request):
             code = _generate_vendor_verification_code()
             VendorEmailVerificationCode.objects.create(
                 vendor=vendor,
-                code=code,
+                code=hash_code(code),
                 expires_at=timezone.now() + timedelta(minutes=VENDOR_VERIFICATION_CODE_TTL_MINUTES),
             )
             # 寄信失敗要讓整筆註冊一起 rollback，不然這個 email 會卡在
             # 「已被註冊但帳號永遠拿不到驗證碼」的死狀態
             send_vendor_email_verification_email(vendor, code)
     except Exception as email_error:
-        logger.warning(f"廠商註冊寄送驗證信失敗（email={email}）: {email_error}")
+        logger.warning(f"廠商註冊寄送驗證信失敗: {email_error}")
         return Response({
             "success": False,
             "err": "驗證信寄送失敗，請稍後再試"
@@ -197,7 +198,7 @@ def vendor_verify_email(request):
         return Response({"success": True, "err": ""}, status=status.HTTP_200_OK)
 
     verification = VendorEmailVerificationCode.objects.filter(
-        vendor=vendor, code=code, is_used=False
+        vendor=vendor, code=hash_code(code), is_used=False
     ).order_by("-created_at").first()
 
     if not verification:
@@ -253,7 +254,7 @@ def vendor_resend_verification_code(request):
     code = _generate_vendor_verification_code()
     VendorEmailVerificationCode.objects.create(
         vendor=vendor,
-        code=code,
+        code=hash_code(code),
         expires_at=timezone.now() + timedelta(minutes=VENDOR_VERIFICATION_CODE_TTL_MINUTES),
     )
 
@@ -469,7 +470,7 @@ def vendor_forgot_password(request):
     code = _generate_vendor_verification_code()
     VendorPasswordResetCode.objects.create(
         vendor=vendor,
-        code=code,
+        code=hash_code(code),
         expires_at=timezone.now() + timedelta(minutes=VENDOR_PASSWORD_RESET_CODE_TTL_MINUTES),
     )
 
@@ -517,7 +518,7 @@ def vendor_reset_password(request):
 
     reset_code = (
         VendorPasswordResetCode.objects
-        .filter(vendor=vendor, code=code, is_used=False)
+        .filter(vendor=vendor, code=hash_code(code), is_used=False)
         .order_by("-created_at")
         .first()
     )
@@ -629,6 +630,7 @@ def vendor_profile_update(request):
             "err": serializer_error_message(serializer.errors)
         }, status=status.HTTP_400_BAD_REQUEST)
 
+    bank_changed = False
     if bank_info_changed(
         {
             "bank_code": vendor.bank_code,
@@ -640,8 +642,16 @@ def vendor_profile_update(request):
         denied = deny_bank_change(f"vendor:{vendor.vendor_id}", vendor.password, request.data.get("current_password"))
         if denied:
             return denied
+        bank_changed = True
 
+    previous_email = vendor.email
     serializer.save()
+
+    if bank_changed:
+        notify_bank_change(
+            vendor.contact_name or vendor.company_name, [previous_email, vendor.email],
+            vendor.bank_code, vendor.bank_account,
+        )
 
     return Response({
         "success": True,

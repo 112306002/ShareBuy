@@ -1,13 +1,18 @@
 """KOC、廠商銀行帳號的遮蔽和變更檢查。
 
 畫面和一般 API 只給末五碼；完整帳號只有平台財務的撥款 CSV 匯出（KOC、廠商）拿得到（會留操作紀錄）。
-改帳號等於改錢要匯去哪裡，token 被偷也不能直接改，所以要重新輸入密碼。
+改帳號等於改錢要匯去哪裡，token 被偷也不能直接改，所以要重新輸入密碼，改完也會寄信通知本人。
 """
+import logging
+
 from django.contrib.auth.hashers import check_password
 from rest_framework import serializers
 from rest_framework.response import Response
 
+from api.emails import send_bank_account_changed_email
 from api.rate_limit import _hit, _wait_message
+
+logger = logging.getLogger(__name__)
 
 # 只能選這些銀行，要和前端 frontend/src/bankCodes.js 的清單一致
 BANK_CODES = frozenset({
@@ -59,3 +64,12 @@ def deny_bank_change(account_key, password_hash, password):
     if not check_password(password, password_hash):
         return Response({'success': False, 'err': '目前密碼不正確'}, status=401)
     return None
+
+
+def notify_bank_change(name, emails, bank_code, bank_account):
+    # 一起改 email 時舊信箱也要收到，否則本人不會知道。寄信失敗不影響已存好的帳戶
+    recipients = list(dict.fromkeys(email for email in emails if email))
+    try:
+        send_bank_account_changed_email(name, recipients, bank_code, mask_bank_account(bank_account))
+    except Exception:
+        logger.exception('銀行帳戶變更通知信寄送失敗')

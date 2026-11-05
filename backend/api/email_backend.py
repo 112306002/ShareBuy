@@ -74,8 +74,8 @@ class SendGridEmailBackend(BaseEmailBackend):
                 # API key 權限不足）寫在 response body 裡，一併記下來才查得到
                 body = e.response.text if e.response is not None else ""
                 logger.exception(
-                    "透過 SendGrid 寄信失敗：subject=%s, to=%s, response=%s",
-                    message.subject, message.to, body,
+                    "透過 SendGrid 寄信失敗：subject=%s, response=%s",
+                    message.subject, body,
                 )
                 if not self.fail_silently:
                     raise

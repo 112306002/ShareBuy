@@ -1,6 +1,7 @@
 from django.urls import path
 
 from . import views
+from .views.account_deletion import account_delete, account_deletion_check
 from .views.auth import (
     user_signup, user_login, get_login_history, change_password,
     forgot_password, reset_password, verify_email, resend_verification_code,
@@ -85,6 +86,7 @@ from .views.platform import (
     admin_bundle_create,
     admin_campaign_getlist,
     admin_campaign_pending_discount,
+    admin_product_discount_suggestion,
     admin_campaign_create,
     admin_campaign_update,
     admin_campaign_delete,
@@ -221,6 +223,8 @@ urlpatterns = [
     path('platform/returns/disputes/resolve', admin_resolve_return_dispute, name='platform-returns-disputes-resolve'),
 
     # auth
+    path('user/account/deletionCheck', account_deletion_check, name='user-account-deletion-check'),
+    path('user/account/delete', account_delete, name='user-account-delete'),
     path('user/signUp', user_signup, name='user-signup'),
     path('user/login', user_login, name='user-login'),
     path('user/password/forgot', forgot_password, name='user-password-forgot'),
@@ -455,6 +459,7 @@ urlpatterns = [
     path('platform/bundle/create', admin_bundle_create, name='admin-bundle-create'),
     path('platform/campaign/getlist', admin_campaign_getlist, name='admin-campaign-getlist'),
     path('platform/campaign/pending-discount', admin_campaign_pending_discount, name='admin-campaign-pending-discount'),
+    path('platform/product/discount-suggestion', admin_product_discount_suggestion, name='admin-product-discount-suggestion'),
     path('platform/campaign/create', admin_campaign_create, name='admin-campaign-create'),
     path('platform/campaign/update', admin_campaign_update, name='admin-campaign-update'),
     path('platform/campaign/delete', admin_campaign_delete, name='admin-campaign-delete'),

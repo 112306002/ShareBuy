@@ -1,11 +1,14 @@
 import hashlib
+import re
 import uuid
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
 import requests
+from django.contrib.auth.hashers import make_password
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core import mail
 from django.core.mail import EmailMessage
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
@@ -683,9 +686,10 @@ class VendorEmailVerificationTests(TestCase):
         return self.client.post("/api/vendor/auth/register", data=payload, content_type="application/json")
 
     def get_latest_code(self, vendor_id):
-        return VendorEmailVerificationCode.objects.filter(
-            vendor_id=vendor_id
-        ).order_by("-created_at").first().code
+        # 資料庫只存雜湊，驗證碼要從寄出去的信裡拿
+        email = Vendor.objects.get(vendor_id=vendor_id).email
+        message = [item for item in mail.outbox if email in item.to][-1]
+        return re.search(r"\b\d{6}\b", message.body).group()
 
     def test_register_creates_unverified_vendor_and_sends_code(self):
         resp = self.register()
@@ -1221,8 +1225,8 @@ class TaxFormTests(TestCase):
             role="koc", name="別的 KOC", email="tax-form-other@example.com",
             password="x", phone="0900000001",
         )
-        self.koc = KOC.objects.create(user=self.user)
-        self.other_koc = KOC.objects.create(user=self.other_user)
+        self.koc = KOC.objects.create(user=self.user, bank_number="822", bank_account="00123456789012")
+        self.other_koc = KOC.objects.create(user=self.other_user, bank_number="013", bank_account="11122233344455")
         self.vendor = Vendor.objects.create(
             vendor_id="V00001", company_name="測試廠商", contact_name="廠商聯絡人",
             email="tax-form-vendor@example.com", password="x", tax_id="12345678",
@@ -1267,8 +1271,72 @@ class TaxFormTests(TestCase):
     def submit_file(self, name="signed.pdf", content=b"%PDF-1.4 signed tax form", user_id=None):
         return self.client.post(
             "/api/koc/mission/submitTaxFormFile",
-            data={"User_id": user_id or self.user.user_id, "file": SimpleUploadedFile(name, content)},
+            data={"User_id": user_id or self.user.user_id, "Use_saved_bank": "true", "file": SimpleUploadedFile(name, content)},
         )
+
+    # ── 勞報單的收款帳戶 ──
+
+    def submit_new_bank(self, **fields):
+        self.make_undeclared_earning()
+        data = {
+            "User_id": self.user.user_id,
+            "file": SimpleUploadedFile("signed.pdf", b"%PDF-1.4 signed tax form"),
+            **fields,
+        }
+        return self.client.post("/api/koc/mission/submitTaxFormFile", data=data)
+
+    def set_password(self, raw):
+        self.user.password = make_password(raw)
+        self.user.save(update_fields=["password"])
+
+    def test_tax_form_data_only_returns_masked_account(self):
+        resp = self.client.get("/api/koc/mission/taxFormData", {"User_id": self.user.user_id})
+        self.assertEqual(resp.data["bank_code"], "822")
+        self.assertEqual(resp.data["bank_account_masked"], "****89012")
+        self.assertNotIn("00123456789012", resp.content.decode())
+
+    def test_use_saved_bank_stores_full_account_without_password(self):
+        self.make_undeclared_earning()
+        self.assertEqual(self.submit_file().status_code, 200)
+        form = RemunerationForm.objects.get(koc=self.koc)
+        self.assertEqual((form.bank_code, form.bank_account), ("822", "00123456789012"))
+
+    def test_use_saved_bank_without_saved_account_is_rejected(self):
+        KOC.objects.filter(pk=self.koc.pk).update(bank_account="")
+        self.make_undeclared_earning()
+        self.assertEqual(self.submit_file().status_code, 400)
+        self.assertEqual(self.stored_files, {})
+
+    def test_new_bank_without_confirmation_fields_is_rejected(self):
+        self.assertEqual(self.submit_new_bank().status_code, 400)
+        self.assertEqual(self.stored_files, {})
+
+    def test_new_bank_with_wrong_password_changes_nothing(self):
+        self.set_password("right-password")
+        resp = self.submit_new_bank(Bank_code="013", Bank_account="99988877766655", Current_password="wrong")
+        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(self.stored_files, {})
+        self.assertFalse(RemunerationForm.objects.filter(koc=self.koc).exists())
+        self.assertEqual(KOC.objects.get(pk=self.koc.pk).bank_account, "00123456789012")
+
+    def test_new_bank_with_correct_password_updates_form_and_profile(self):
+        self.set_password("right-password")
+        resp = self.submit_new_bank(Bank_code="013", Bank_account="99988877766655", Current_password="right-password")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(RemunerationForm.objects.get(koc=self.koc).bank_account, "99988877766655")
+        koc = KOC.objects.get(pk=self.koc.pk)
+        self.assertEqual((koc.bank_number, koc.bank_account), ("013", "99988877766655"))
+
+    def test_typing_same_account_needs_no_password(self):
+        resp = self.submit_new_bank(Bank_code="822", Bank_account="00123456789012")
+        self.assertEqual(resp.status_code, 200)
+
+    def test_new_bank_must_be_listed_and_digits_only(self):
+        self.set_password("right-password")
+        for code, account in [("999", "99988877766655"), ("013", "822-123456"), ("013", "****89012")]:
+            resp = self.submit_new_bank(Bank_code=code, Bank_account=account, Current_password="right-password")
+            self.assertEqual(resp.status_code, 400, (code, account))
+        self.assertEqual(self.stored_files, {})
 
     # ── 勞報單資料（給前端渲染/列印用） ──
 
