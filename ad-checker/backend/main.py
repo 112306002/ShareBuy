@@ -58,6 +58,7 @@ _s2twp = opencc.OpenCC("s2twp")
 
 EMBED_MODEL = "models/gemini-embedding-001"
 EMBED_TIMEOUT_SECONDS = 8
+MAX_ALTERNATIVES_TO_CHECK = 3
 # 文案每一句查一次；長文案逐句排隊會很慢，同時查
 EMBED_MAX_WORKERS = 8
 CASE_INDEX_PATH = os.path.join(os.path.dirname(__file__), "case_index.json")
@@ -428,7 +429,8 @@ def call_gemini(prompt):
         try:
             response = genai.GenerativeModel(model_name).generate_content(
                 prompt,
-                generation_config={"temperature": 0.2},
+                # 0 才能讓同一篇文案每次結果盡量一致；換到備援模型時結果仍可能不同
+                generation_config={"temperature": 0},
                 request_options={"retry": None, "timeout": min(timeout_seconds, remaining)},
             )
             print(f"[Gemini] {model_name} 回應成功，耗時 {time.time() - started:.1f} 秒")
@@ -477,7 +479,34 @@ def call_taide(prompt):
         return _s2twp.convert(raw)
 
 
-def call_llm(text, violations, category):
+def _alternative_passes(alternative, category):
+    """用和正式檢測完全相同的流程檢查替代句，檢查失敗也當作沒通過"""
+    if detect_violations(alternative, category):
+        return False
+    try:
+        ai_result, gray_areas = call_llm(alternative, [], category, verify_alternatives=False)
+    except Exception as e:
+        print(f"替代句檢查失敗，不顯示這句: {type(e).__name__}")
+        return False
+    return bool(ai_result) and not gray_areas and not any(
+        risk.strip() for risk in ai_result.get("semantic_risks", [])
+    )
+
+
+def keep_passing_alternatives(alternatives, category):
+    """
+    只留下自己檢測得過的替代句，否則 KOC 照著建議改，貼回來又被標出來。
+    這裡是逐句單獨檢查，放回文章後前後文不同，仍可能被標出，畫面要說明。
+    """
+    candidates = [item.strip() for item in alternatives if item.strip()][:MAX_ALTERNATIVES_TO_CHECK]
+    if not candidates:
+        return []
+    with ThreadPoolExecutor(max_workers=MAX_ALTERNATIVES_TO_CHECK) as pool:
+        results = list(pool.map(lambda item: _alternative_passes(item, category), candidates))
+    return [item for item, passed in zip(candidates, results) if passed]
+
+
+def call_llm(text, violations, category, verify_alternatives=True):
     if not NGROK_ENDPOINT and not GEMINI_API_KEY:
         return None, []
 
@@ -525,7 +554,10 @@ def call_llm(text, violations, category):
         "overall_assessment": parsed.get("overall_assessment", ""),
         "semantic_risks": parsed.get("semantic_risks", []),
         "suggestions": parsed.get("suggestions", []),
-        "compliant_alternatives": parsed.get("compliant_alternatives", []),
+        "compliant_alternatives": (
+            keep_passing_alternatives(parsed.get("compliant_alternatives", []), category)
+            if verify_alternatives else parsed.get("compliant_alternatives", [])
+        ),
         "ai_enabled": True,
     }
     return ai_dict, gray_areas

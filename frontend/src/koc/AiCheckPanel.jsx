@@ -143,6 +143,9 @@ function AiCheckResult({ result }) {
           {analysis.compliant_alternatives?.length > 0 && (
             <>
               <div className="font-bold text-ink mt-2 mb-1">可以改用的說法</div>
+              <p className="text-[11px] text-muted mb-1">
+                這些句子已先通過同一套檢測。放回文章後前後文不同，仍可能被標出；內容也要符合您的真實經驗。
+              </p>
               <ul className="list-disc list-inside text-xs text-muted space-y-1">
                 {analysis.compliant_alternatives.map((s, i) => <li key={i}>{s}</li>)}
               </ul>
