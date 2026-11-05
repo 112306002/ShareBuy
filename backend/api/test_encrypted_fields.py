@@ -6,9 +6,10 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from api.encrypted_fields import ENCRYPTED_COLUMN_LENGTH, ENCRYPTED_PREFIX, FieldDecryptError, encrypt_value
-from api.models import KOC, User, Vendor
+from api.models import KOC, Payouts, RemunerationForm, User, Vendor
 from api.serializers import UpdateKOCProfileSerializer
 
 ACCOUNT = '00123456789012'
@@ -135,6 +136,19 @@ class EncryptBankAccountsCommandTests(EncryptedFieldBase):
         output = _run_command()
         self.assertEqual(_raw(self.koc), first)
         self.assertIn('已轉換 0 筆', output)
+
+    def test_also_encrypts_tax_forms_and_payouts(self):
+        form = RemunerationForm.objects.create(koc=self.koc, amount=100, submitted_at=timezone.now())
+        payout = Payouts.objects.create(koc=self.koc.user, amount=100, status='pending', payout_date='2026-11-01')
+        with connection.cursor() as cursor:
+            cursor.execute(f'UPDATE {RemunerationForm._meta.db_table} SET bank_account = %s', [ACCOUNT])
+            cursor.execute(f'UPDATE {Payouts._meta.db_table} SET bank_account = %s', [ACCOUNT])
+        _run_command()
+        for model, pk in ((RemunerationForm, form.pk), (Payouts, payout.pk)):
+            with connection.cursor() as cursor:
+                cursor.execute(f'SELECT bank_account FROM {model._meta.db_table}')
+                self.assertTrue(cursor.fetchone()[0].startswith(ENCRYPTED_PREFIX))
+            self.assertEqual(model.objects.get(pk=pk).bank_account, ACCOUNT)
 
     def test_reverse_restores_plaintext(self):
         _run_command()

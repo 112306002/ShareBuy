@@ -3466,8 +3466,9 @@ def admin_confirm_koc_payout(request):
                 'koc_user_id': koc_user.user_id,
                 'koc_name': koc_user.display_name or koc_user.name,
                 'account_name': koc_user.name or '',
-                'bank_number': (koc.bank_number if koc else '') or '',
-                'bank_account_last5': (koc.bank_account[-5:] if koc else '') or '',
+                # 記實際要匯款的帳戶（撥款單快照），舊撥款單沒有快照才看個人資料
+                'bank_number': payout.bank_code or (koc.bank_number if koc else '') or '',
+                'bank_account_last5': (payout.bank_account or (koc.bank_account if koc else '') or '')[-5:],
                 'amount': payout.amount,
                 'payout_date': str(payout.payout_date),
                 'previous_status': 'pending',

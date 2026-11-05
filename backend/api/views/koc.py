@@ -3,7 +3,9 @@ from datetime import timedelta
 from urllib.parse import urlencode
 
 from django.conf import settings
-from api.bank_accounts import bank_info_changed, deny_bank_change, mask_bank_account
+from api.bank_accounts import (
+    bank_info_changed, deny_bank_change, mask_bank_account, validate_bank_account_input, validate_bank_code_input,
+)
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.http import HttpResponseRedirect
@@ -11,6 +13,7 @@ from django.utils import timezone
 from django.db import transaction
 from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import TruncDate, TruncWeek, TruncMonth
+from rest_framework import serializers
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny   # 引入「允許任何人」
@@ -1163,10 +1166,9 @@ def get_tax_form_data(request):
         'service_content': REMUNERATION_SERVICE_CONTENT,
         'submitted_at': submitted_at.strftime('%Y-%m-%d') if submitted_at else None,
         'amount': amount,
-        # 給前端預填用：KOC 個人資料目前存的銀行代碼/帳號（上次申報用過的），
-        # 每次申報還是要求 KOC 重新確認/輸入，這裡只是省得每次都要重打一次
+        # 給「沿用這個帳戶」顯示用，完整帳號不傳到瀏覽器；沿用時由後端直接帶入
         'bank_code': koc.bank_number,
-        'bank_account': koc.bank_account,
+        'bank_account_masked': mask_bank_account(koc.bank_account),
     }, status=http_status.HTTP_200_OK)
 
 
@@ -1188,15 +1190,8 @@ def submit_tax_form_file(request):
     if not user_id:
         return Response({'success': False, 'err': 'User_id 為必填'}, status=http_status.HTTP_400_BAD_REQUEST)
 
-    # 每次申報都要求重新輸入收款銀行代碼/帳號（不直接沿用個人資料舊值），確保
-    # 財務核准撥款時用的帳戶是 KOC 這次申報當下親自確認過的。
-    bank_code = (request.data.get('Bank_code') or '').strip()
-    bank_account = (request.data.get('Bank_account') or '').strip()
-    if not bank_code or not bank_account:
-        return Response({'success': False, 'err': '請填寫收款銀行代碼與帳號'}, status=http_status.HTTP_400_BAD_REQUEST)
-
     try:
-        koc = KOC.objects.get(user_id=user_id)
+        koc = KOC.objects.select_related('user').get(user_id=user_id)
     except KOC.DoesNotExist:
         return Response({'success': False, 'err': '找不到對應的 KOC'}, status=http_status.HTTP_404_NOT_FOUND)
 
@@ -1213,6 +1208,32 @@ def submit_tax_form_file(request):
         user=koc.user, remuneration_form__isnull=True, status='withdrawable'
     ).exists():
         return Response({'success': False, 'err': '目前沒有可申報的分潤'}, status=http_status.HTTP_400_BAD_REQUEST)
+
+    # 每次申報都要 KOC 確認收款帳戶：沿用個人資料的帳戶，或改用新帳戶。
+    # 財務核准撥款時用的就是這裡存進勞報單的帳戶
+    if str(request.data.get('Use_saved_bank', '')).lower() == 'true':
+        bank_code, bank_account = koc.bank_number, koc.bank_account
+        if not bank_code or not bank_account:
+            return Response({'success': False, 'err': '尚未設定銀行帳戶，請改用新帳戶'}, status=http_status.HTTP_400_BAD_REQUEST)
+    else:
+        bank_code = (request.data.get('Bank_code') or '').strip()
+        bank_account = (request.data.get('Bank_account') or '').strip()
+        if not bank_code or not bank_account:
+            return Response({'success': False, 'err': '請填寫收款銀行代碼與帳戶號碼'}, status=http_status.HTTP_400_BAD_REQUEST)
+        try:
+            validate_bank_code_input(bank_code)
+            validate_bank_account_input(bank_account)
+        except serializers.ValidationError as error:
+            return Response({'success': False, 'err': str(error.detail[0])}, status=http_status.HTTP_400_BAD_REQUEST)
+        if bank_info_changed(
+            {'Bank_code': koc.bank_number, 'Bank_account': koc.bank_account},
+            {'Bank_code': bank_code, 'Bank_account': bank_account},
+        ):
+            denied = deny_bank_change(
+                f'koc:{koc.koc_id}', koc.user.password, request.data.get('Current_password'),
+            )
+            if denied:
+                return denied
 
     try:
         stored = store_tax_form_file(data, ext, koc.koc_id)

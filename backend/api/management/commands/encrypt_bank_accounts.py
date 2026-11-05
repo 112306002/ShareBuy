@@ -1,5 +1,5 @@
 """
-一次性補跑腳本：把 KOC、Vendor 的 bank_account 舊明文就地加密。
+一次性補跑腳本：把 KOC、Vendor、勞報單、撥款單的 bank_account 舊明文就地加密。
 
 要先部署新版程式並跑完 migrate（欄位加長），也要設定好 FIELD_ENCRYPTION_KEY。
 
@@ -18,9 +18,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 
 from api.encrypted_fields import FieldDecryptError, decrypt_value, encrypt_value, is_encrypted
-from api.models import KOC, Vendor
+from api.models import KOC, Payouts, RemunerationForm, Vendor
 
-TARGETS = [(KOC, 'bank_account'), (Vendor, 'bank_account')]
+TARGETS = [(KOC, 'bank_account'), (Vendor, 'bank_account'), (RemunerationForm, 'bank_account'), (Payouts, 'bank_account')]
 
 
 def _convert(raw, reverse):

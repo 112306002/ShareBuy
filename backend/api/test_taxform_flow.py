@@ -40,7 +40,7 @@ class TaxFormFlowDiagnosticTest(TestCase):
         self.koc_user = User.objects.create(
             role='koc', name='KOC_TF', email='koctf@test.com', password='x', phone='0911111112',
         )
-        self.koc = KOC.objects.create(koc_id='KOCTF01', user=self.koc_user, bank_account='1234567')
+        self.koc = KOC.objects.create(koc_id='KOCTF01', user=self.koc_user, bank_number='822', bank_account='1234567')
 
         self.product = Product.objects.create(
             vendor_id=self.vendor.vendor_id, product_name='商品TF', price=1000, stock=100, status='active',
@@ -76,6 +76,7 @@ class TaxFormFlowDiagnosticTest(TestCase):
     def _submit_tax_form(self):
         req = RequestFactory().post('/x', data={
             'User_id': self.koc_user.user_id,
+            'Use_saved_bank': 'true',
             'file': SimpleUploadedFile('signed.pdf', b'%PDF-1.4 signed'),
         })
         resp = submit_tax_form_file(req)
