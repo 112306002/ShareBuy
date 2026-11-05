@@ -217,6 +217,7 @@ class AnalyzeResponse(BaseModel):
     danger_count: int
     warning_count: int
     gray_count: int
+    semantic_count: int = 0
 
 
 def calc_score(violations, gray_areas):
@@ -226,11 +227,18 @@ def calc_score(violations, gray_areas):
     return max(0, 100 - danger * 18 - warning * 8 - gray * 5)
 
 
-def get_risk_level(score):
-    if score >= 80: return "none"
-    if score >= 60: return "low"
-    if score >= 35: return "medium"
-    return "high"
+def get_risk_level(violations, gray_areas, semantic_risks=()):
+    """
+    風險等級看「最嚴重的發現」，不看分數：廣告違規不是累積到一定數量才算，一句就可能被罰。
+    LLM 判定的語意風險先算中度，不直接算高風險，等評測確認誤報率再調整。
+    """
+    if any(v["severity"] == "danger" for v in violations):
+        return "high"
+    if violations or semantic_risks:
+        return "medium"
+    if gray_areas:
+        return "low"
+    return "none"
 
 
 def build_highlighted_segments(text, violations, gray_areas):
@@ -569,7 +577,8 @@ def analyze(req: AnalyzeRequest, x_aicheck_token: Optional[str] = Header(default
         gray_areas = []
 
     score = calc_score(violations, gray_areas)
-    risk_level = get_risk_level(score)
+    semantic_risks = [risk for risk in (ai_result.semantic_risks if ai_result else []) if risk.strip()]
+    risk_level = get_risk_level(violations, gray_areas, semantic_risks)
     segments = build_highlighted_segments(req.text, violations, gray_areas)
 
     return AnalyzeResponse(
@@ -583,4 +592,5 @@ def analyze(req: AnalyzeRequest, x_aicheck_token: Optional[str] = Header(default
         danger_count=sum(1 for v in violations if v["severity"] == "danger"),
         warning_count=sum(1 for v in violations if v["severity"] == "warning"),
         gray_count=len(gray_areas),
+        semantic_count=len(semantic_risks),
     )

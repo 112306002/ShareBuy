@@ -33,6 +33,7 @@ export interface HighlightSegment {
 export interface AnalyzeResponse {
   score: number
   risk_level: 'high' | 'medium' | 'low' | 'none'
+  semantic_count: number
   category: Category
   violations: Violation[]
   gray_areas: GrayArea[]

@@ -1,10 +1,10 @@
 import type { AnalyzeResponse, HighlightSegment, Violation, GrayArea } from '../types'
 
 const RISK_CONFIG = {
-  high:   { label: '高度合規風險', emoji: '✕', bg: '#FCEBEB', border: '#F09595', textColor: '#A32D2D', barColor: '#E24B4A' },
-  medium: { label: '中度合規風險', emoji: '⚠', bg: '#FAEEDA', border: '#FAC775', textColor: '#854F0B', barColor: '#BA7517' },
-  low:    { label: '低度合規風險', emoji: '！', bg: '#EAF3DE', border: '#C0DD97', textColor: '#3B6D11', barColor: '#639922' },
-  none:   { label: '合規風險極低', emoji: '✓', bg: '#E1F5EE', border: '#9FE1CB', textColor: '#0F6E56', barColor: '#1D9E75' },
+  high:   { label: '高風險：可能涉及法規禁止內容，建議修改', emoji: '✕', bg: '#FCEBEB', border: '#F09595', textColor: '#A32D2D', barColor: '#E24B4A' },
+  medium: { label: '中度風險：有誇大、不當用語或語意違規疑慮', emoji: '⚠', bg: '#FAEEDA', border: '#FAC775', textColor: '#854F0B', barColor: '#BA7517' },
+  low:    { label: '需要留意：依舉證情況可能有風險', emoji: '！', bg: '#EAF3DE', border: '#C0DD97', textColor: '#3B6D11', barColor: '#639922' },
+  none:   { label: '未偵測到明顯風險（不代表合法）', emoji: '✓', bg: '#E1F5EE', border: '#9FE1CB', textColor: '#0F6E56', barColor: '#1D9E75' },
 }
 
 interface Props {
@@ -72,17 +72,22 @@ export default function ResultPanel({ data }: Props) {
           <div style={{ fontSize: 12, color: '#999', marginTop: 4, display: 'flex', gap: 10 }}>
             <span style={{ color: '#A32D2D' }}>● 違規 {data.danger_count}</span>
             <span style={{ color: '#854F0B' }}>● 注意 {data.warning_count}</span>
+            <span style={{ color: '#854F0B' }}>● 語意風險 {data.semantic_count}</span>
             <span style={{ color: '#5340e0' }}>● 灰色地帶 {data.gray_count}</span>
           </div>
         </div>
-        <div style={{ textAlign: 'right' }}>
-          <div style={{ fontSize: 24, fontWeight: 500, color: risk.barColor }}>{data.score}</div>
-          <div style={{ fontSize: 11, color: '#999' }}>合規分數 / 100</div>
-          <div style={{ height: 6, width: 80, background: '#e5e5e5', borderRadius: 3, marginTop: 4, overflow: 'hidden' }}>
-            <div style={{ height: '100%', width: `${data.score}%`, background: risk.barColor, borderRadius: 3, transition: 'width 0.8s ease' }} />
-          </div>
-        </div>
       </div>
+
+      {data.semantic_count > 0 && (
+        <div style={{ ...card, marginBottom: 12 }}>
+          <div style={cardTitle}>AI 判定的語意風險</div>
+          <ul style={{ padding: 0, margin: 0, listStyle: 'none' }}>
+            {data.ai_analysis?.semantic_risks.filter(item => item.trim()).map((item, i) => (
+              <li key={i} style={{ fontSize: 13, color: '#854F0B', padding: '6px 0' }}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* 規則檢測 — 明確違規詞句（整行寬） */}
       <div style={{ ...card, marginBottom: 12 }}>

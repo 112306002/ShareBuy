@@ -8,10 +8,10 @@ import { getErrorMessage } from '../errorMessage';
 const ANALYZE_TIMEOUT_MS = 4 * 60 * 1000;
 
 const RISK_STYLES = {
-  none: { label: '低風險', className: 'text-ink' },
-  low: { label: '輕微風險', className: 'text-gold' },
-  medium: { label: '中度風險', className: 'text-brand' },
-  high: { label: '高風險', className: 'text-[#D93025]' },
+  none: { label: '未偵測到明顯風險', hint: '不代表文案一定合法', className: 'text-ink' },
+  low: { label: '需要留意', hint: '依舉證情況可能有風險', className: 'text-gold' },
+  medium: { label: '中度風險', hint: '有誇大、不當用語或語意違規疑慮', className: 'text-brand' },
+  high: { label: '高風險', hint: '可能涉及法規禁止內容，建議修改', className: 'text-[#D93025]' },
 };
 
 // 使用前的免責條款：內容與版本由後端提供（constants.AI_CHECK_TERMS），同意紀錄存在資料庫
@@ -73,11 +73,18 @@ function TermsModal({ terms, onAgree, onClose, agreeing, error }) {
 function AiCheckResult({ result }) {
   const risk = RISK_STYLES[result.risk_level] || { label: result.risk_level, className: 'text-ink' };
   const analysis = result.ai_analysis;
+  const semanticRisks = (analysis?.semantic_risks || []).filter(item => item.trim());
+  const findingCount = (result.violations?.length || 0) + (result.gray_areas?.length || 0) + semanticRisks.length;
   return (
     <div className="bg-mist border border-edge rounded-xl p-4 space-y-3 text-[13px] xl:text-sm">
-      <div className="flex items-center justify-between">
-        <span className="font-bold text-ink">合規分數</span>
-        <span className={`font-black text-base ${risk.className}`}>{result.score} 分・{risk.label}</span>
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-bold text-ink shrink-0">風險評估</span>
+          <span className={`font-black text-base text-right ${risk.className}`}>
+            {risk.label}{findingCount > 0 && `・${findingCount} 處要確認`}
+          </span>
+        </div>
+        {risk.hint && <p className="text-[11px] text-muted text-right mt-0.5">{risk.hint}</p>}
       </div>
 
       {result.violations?.length > 0 && (
@@ -101,6 +108,15 @@ function AiCheckResult({ result }) {
             <div key={i} className="text-xs bg-[#FDF6E3] text-[#6B5A2C] px-2.5 py-1.5 rounded-lg mb-1.5">
               <span className="font-bold text-[#8A6D1F]">「{g.phrase}」</span> — {g.reason}
             </div>
+          ))}
+        </div>
+      )}
+
+      {semanticRisks.length > 0 && (
+        <div>
+          <div className="font-bold text-brand mb-1.5">AI 判定的語意風險（{semanticRisks.length}）</div>
+          {semanticRisks.map((item, i) => (
+            <div key={i} className="text-xs bg-brand-soft text-ink px-2.5 py-1.5 rounded-lg mb-1.5">{item}</div>
           ))}
         </div>
       )}
@@ -135,7 +151,7 @@ function AiCheckResult({ result }) {
         </div>
       )}
 
-      {!result.violations?.length && !result.gray_areas?.length && (
+      {findingCount === 0 && (
         <p className="text-xs text-muted">沒有偵測到明顯的違規用詞。</p>
       )}
       <p className="text-[10px] text-muted border-t border-edge pt-2">
