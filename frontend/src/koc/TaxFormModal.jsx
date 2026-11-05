@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { AlertCircle, Download, FileText, Loader2, ShieldCheck, Upload, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertCircle, Banknote, Download, FileText, Loader2, ShieldCheck, Upload, X } from 'lucide-react';
 import api from '../api/index';
 import { getErrorMessage } from '../errorMessage';
 import { formatFileSize } from '../privateFile';
@@ -24,11 +24,33 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
   const [file, setFile] = useState(null);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // 每次申報都要求重新輸入/確認收款銀行代碼、帳號，不直接沿用個人資料舊值——
+  // 開窗時先帶出上次申報用過的值方便修改，但 KOC 還是要自己確認過一次才能送出
+  const [bankCode, setBankCode] = useState('');
+  const [bankAccount, setBankAccount] = useState('');
+  const [bankLoading, setBankLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.get('/koc/mission/taxFormData', { params: { User_id: userId } })
+      .then((res) => {
+        if (cancelled || !res.data?.success) return;
+        setBankCode(res.data.bank_code || '');
+        setBankAccount(res.data.bank_account || '');
+      })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setBankLoading(false); });
+    return () => { cancelled = true; };
+  }, [userId]);
 
   const handleSubmit = async () => {
     const message = validateFile(file);
     if (message) {
       setError(message);
+      return;
+    }
+    if (!bankCode.trim() || !bankAccount.trim()) {
+      setError('請填寫收款銀行代碼與帳號');
       return;
     }
 
@@ -39,6 +61,8 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
       const formData = new FormData();
       formData.append('User_id', userId);
       formData.append('file', file);
+      formData.append('Bank_code', bankCode.trim());
+      formData.append('Bank_account', bankAccount.trim());
       // api 預設 Content-Type 是 JSON，axios 會把 FormData 轉成 JSON，所以這裡要明確指定
       const res = await api.post('/koc/mission/submitTaxFormFile', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -106,6 +130,37 @@ export default function TaxFormModal({ amount, isResubmit, rejectReason, mergeAm
               <span className="text-brand font-black text-sm md:text-base">
                 NT$ {(amount || 0).toLocaleString()}
               </span>
+            </div>
+          </div>
+
+          {/* 收款銀行資訊：每次申報都要重新確認/輸入，不是自動沿用個人資料 */}
+          <div className="mb-4 md:mb-5">
+            <label className="flex items-center gap-1.5 text-[11px] md:text-xs font-bold text-ink mb-1.5 md:mb-2">
+              <Banknote size={14} className="text-brand" />
+              收款銀行代碼與帳號
+            </label>
+            <p className="text-[10px] md:text-[11px] text-muted mb-1.5 md:mb-2">
+              每次申報都請重新確認，核准後將依此帳戶匯款，請務必跟勞務報酬單上簽署的帳戶一致。
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                inputMode="numeric"
+                value={bankCode}
+                disabled={bankLoading}
+                onChange={(e) => setBankCode(e.target.value)}
+                placeholder="銀行代碼"
+                className="w-full border border-edge rounded-xl px-3 py-2.5 text-xs md:text-sm font-bold text-ink outline-none focus:border-brand disabled:opacity-50"
+              />
+              <input
+                type="text"
+                inputMode="numeric"
+                value={bankAccount}
+                disabled={bankLoading}
+                onChange={(e) => setBankAccount(e.target.value)}
+                placeholder="銀行帳號"
+                className="w-full border border-edge rounded-xl px-3 py-2.5 text-xs md:text-sm font-bold text-ink outline-none focus:border-brand disabled:opacity-50"
+              />
             </div>
           </div>
 

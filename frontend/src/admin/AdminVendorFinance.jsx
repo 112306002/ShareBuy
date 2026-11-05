@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowDownToLine,
   CheckCircle2,
+  ChevronRight,
   Clock3,
   Download,
   Loader2,
@@ -406,14 +407,6 @@ export default function AdminVendorFinance() {
     [filteredReadyVendors, filteredPayoutBatches]
   )
 
-  const filteredPendingAdjustments = useMemo(
-    () =>
-      goodsVendorFilter
-        ? pendingAdjustments.filter((item) => item.Vendor_id === goodsVendorFilter)
-        : pendingAdjustments,
-    [pendingAdjustments, goodsVendorFilter]
-  )
-
   const stuckAdjustmentsSummary = useMemo(() => {
     const stuckItems = pendingAdjustments.filter((item) => item.Stuck)
     return {
@@ -421,6 +414,39 @@ export default function AdminVendorFinance() {
       amount: stuckItems.reduce((sum, item) => sum + Number(item.amount || 0), 0),
     }
   }, [pendingAdjustments])
+
+  // 待扣欠款依廠商分組，金額最多的廠商排最前面；點了才展開看明細
+  const groupedPendingAdjustments = useMemo(() => {
+    const map = new Map()
+    pendingAdjustments.forEach((item) => {
+      if (!map.has(item.Vendor_id)) {
+        map.set(item.Vendor_id, {
+          vendorId: item.Vendor_id,
+          vendorName: item.Vendor_name,
+          items: [],
+          total: 0,
+          stuckCount: 0,
+        })
+      }
+      const group = map.get(item.Vendor_id)
+      group.items.push(item)
+      group.total += Number(item.amount || 0)
+      if (item.Stuck) group.stuckCount += 1
+    })
+    return Array.from(map.values()).sort((a, b) => b.total - a.total)
+  }, [pendingAdjustments])
+
+  const [expandedAdjustmentVendorIds, setExpandedAdjustmentVendorIds] =
+    useState(() => new Set())
+
+  const toggleAdjustmentVendor = (vendorId) => {
+    setExpandedAdjustmentVendorIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(vendorId)) next.delete(vendorId)
+      else next.add(vendorId)
+      return next
+    })
+  }
 
 
   const costVendors = useMemo(() => {
@@ -724,6 +750,7 @@ export default function AdminVendorFinance() {
         await exportVendorPayoutTransfers({
           Admin_id: adminId,
           status: 'ready',
+          ...(goodsVendorFilter ? { vendor_id: goodsVendorFilter } : {}),
         })
 
       downloadCsv(res, 'vendor_payouts')
@@ -1171,9 +1198,7 @@ export default function AdminVendorFinance() {
               <ActionButton
                 onClick={handleExportVendor}
                 disabled={
-                  !payoutBatches.some(
-                    (batch) => batch.Status === 'ready'
-                  )
+                  filteredPayoutBatches.filter((batch) => batch.Status === 'ready').length === 0
                 }
               >
                 <span className="inline-flex items-center gap-1.5">
@@ -1597,38 +1622,6 @@ export default function AdminVendorFinance() {
       ================================================== */}
       {activeTab === 'adjustments' && (
         <section className="space-y-5">
-          <div className="flex flex-col gap-3 rounded-[1.5rem] border border-edge bg-white p-5 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="text-[10px] font-bold tracking-wider text-muted">
-                指定廠商
-              </p>
-
-              <select
-                value={goodsVendorFilter}
-                onChange={(event) =>
-                  setGoodsVendorFilter(event.target.value)
-                }
-                className="mt-2 rounded-xl border border-edge bg-white px-3 py-2 text-sm font-bold text-ink outline-none focus:border-gold"
-              >
-                <option value="">全部廠商</option>
-                {goodsVendorOptions.map((vendor) => (
-                  <option key={vendor.id} value={vendor.id}>
-                    {vendor.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {stuckAdjustmentsSummary.count > 0 && (
-              <div className="text-[10px] leading-relaxed text-[#D93025] sm:text-right">
-                <p className="font-black">
-                  {stuckAdjustmentsSummary.count} 筆（共 {money(stuckAdjustmentsSummary.amount)}）卡住、可能永遠扣不到
-                </p>
-                <p>目前沒有排隊等撥款的訂單，需要另外跟廠商對帳。</p>
-              </div>
-            )}
-          </div>
-
           <div className="overflow-hidden rounded-[1.5rem] border border-edge bg-white">
             <div className="border-b border-edge bg-mist px-5 py-4">
               <h2 className="text-sm font-black text-ink">
@@ -1637,6 +1630,11 @@ export default function AdminVendorFinance() {
 
               <p className="mt-1 text-[10px] text-muted">
                 撥款後才發生的退貨扣回貨款、退貨運費、金流手續費，會在廠商下一次產生貨款月結單時自動扣除。
+                {stuckAdjustmentsSummary.count > 0 && (
+                  <span className="ml-1 font-bold text-[#D93025]">
+                    其中 {stuckAdjustmentsSummary.count} 筆（共 {money(stuckAdjustmentsSummary.amount)}）目前沒有排隊等撥款的訂單，可能永遠扣不到，需要另外跟廠商對帳。
+                  </span>
+                )}
               </p>
             </div>
 
@@ -1644,56 +1642,92 @@ export default function AdminVendorFinance() {
               <EmptyState>
                 {pendingAdjustmentsError}
               </EmptyState>
-            ) : filteredPendingAdjustments.length === 0 ? (
+            ) : groupedPendingAdjustments.length === 0 ? (
               <EmptyState>
-                {goodsVendorFilter ? '這個廠商目前沒有待扣的款項' : '目前沒有待扣的款項'}
+                目前沒有待扣的款項
               </EmptyState>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[780px]">
-                  <thead className="border-b border-edge">
-                    <tr className="text-left text-[10px] font-bold text-muted">
-                      <th className="px-5 py-3">廠商</th>
-                      <th className="px-5 py-3">類型</th>
-                      <th className="px-5 py-3">金額</th>
-                      <th className="px-5 py-3">關聯訂單</th>
-                      <th className="px-5 py-3">建立時間</th>
-                      <th className="px-5 py-3">狀態</th>
-                    </tr>
-                  </thead>
+              <div className="divide-y divide-edge">
+                {groupedPendingAdjustments.map((group) => {
+                  const isOpen = expandedAdjustmentVendorIds.has(group.vendorId)
+                  return (
+                    <div key={group.vendorId}>
+                      <button
+                        type="button"
+                        onClick={() => toggleAdjustmentVendor(group.vendorId)}
+                        className="w-full text-left px-4 py-4 sm:px-6 sm:py-5 hover:bg-mist transition-colors flex items-start gap-3"
+                      >
+                        <ChevronRight
+                          size={18}
+                          className={`mt-0.5 shrink-0 text-muted transition-transform ${isOpen ? 'rotate-90' : ''}`}
+                        />
 
-                  <tbody className="divide-y divide-edge">
-                    {filteredPendingAdjustments.map((item) => (
-                      <tr key={item.adjustment_id} className="text-xs text-ink">
-                        <td className="px-5 py-4">
-                          <p className="font-black">{item.Vendor_name}</p>
-                          <p className="mt-1 text-[10px] text-muted">{item.Vendor_id}</p>
-                        </td>
-                        <td className="px-5 py-4">{item.type_label}</td>
-                        <td className="px-5 py-4 font-black text-[#D93025]">
-                          − {money(item.amount)}
-                        </td>
-                        <td className="px-5 py-4 text-[10px] text-muted">
-                          {item.order_id ? `#${item.order_id}` : '—'}
-                        </td>
-                        <td className="px-5 py-4 text-[10px] text-muted">
-                          {dateText(item.created_at)}
-                        </td>
-                        <td className="px-5 py-4">
-                          {item.Stuck ? (
-                            <span className="rounded-full bg-[#FFF0F0] px-2 py-1 text-[10px] font-bold text-[#D93025]">
-                              卡住，無法自動扣回
-                            </span>
-                          ) : (
-                            <span className="rounded-full bg-cream px-2 py-1 text-[10px] font-bold text-gold-ink">
-                              等待下期月結扣除
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-black text-ink text-sm truncate">{group.vendorName}</span>
+                            <span className="text-[10px] text-muted">{group.vendorId}</span>
+                            {group.stuckCount > 0 && (
+                              <span className="rounded-full bg-[#FFF0F0] px-2 py-0.5 text-[10px] font-bold text-[#D93025]">
+                                {group.stuckCount} 筆卡住
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-[10px] font-bold text-muted">
+                            共 {group.items.length} 筆待扣
+                          </p>
+                        </div>
+
+                        <div className="shrink-0 text-right text-sm font-black text-[#D93025]">
+                          − {money(group.total)}
+                        </div>
+                      </button>
+
+                      {isOpen && (
+                        <div className="bg-cream/40 border-t border-edge overflow-x-auto">
+                          <table className="w-full min-w-[640px]">
+                            <thead className="border-b border-edge">
+                              <tr className="text-left text-[10px] font-bold text-muted">
+                                <th className="px-5 py-3">類型</th>
+                                <th className="px-5 py-3">金額</th>
+                                <th className="px-5 py-3">關聯訂單</th>
+                                <th className="px-5 py-3">建立時間</th>
+                                <th className="px-5 py-3">狀態</th>
+                              </tr>
+                            </thead>
+
+                            <tbody className="divide-y divide-edge">
+                              {group.items.map((item) => (
+                                <tr key={item.adjustment_id} className="text-xs text-ink">
+                                  <td className="px-5 py-4">{item.type_label}</td>
+                                  <td className="px-5 py-4 font-black text-[#D93025]">
+                                    − {money(item.amount)}
+                                  </td>
+                                  <td className="px-5 py-4 text-[10px] text-muted">
+                                    {item.order_id ? `#${item.order_id}` : '—'}
+                                  </td>
+                                  <td className="px-5 py-4 text-[10px] text-muted">
+                                    {dateText(item.created_at)}
+                                  </td>
+                                  <td className="px-5 py-4">
+                                    {item.Stuck ? (
+                                      <span className="rounded-full bg-[#FFF0F0] px-2 py-1 text-[10px] font-bold text-[#D93025]">
+                                        卡住，無法自動扣回
+                                      </span>
+                                    ) : (
+                                      <span className="rounded-full bg-cream px-2 py-1 text-[10px] font-bold text-gold-ink">
+                                        等待下期月結扣除
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             )}
           </div>

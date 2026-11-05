@@ -55,6 +55,8 @@ function TaskBadge({ task }) {
       {task.endReason === 'expired' ? '已過期'
         : task.endReason === 'admin_closed' ? '平台終止'
         : task.endReason === 'koc_returned' ? '退貨終止'
+        : task.endReason === 'campaign_delisted' ? '活動已下架'
+        : task.endReason === 'product_delisted' ? '商品已下架'
         : '自行取消'}
     </span>
   );
@@ -147,6 +149,16 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
     };
     fetchStageCounts();
   }, []);
+
+  // 切到「已結案」分頁就標記已讀：徽章數字歸零，之後只會算這之後才新結案的任務
+  useEffect(() => {
+    if (activeStage !== 5) return;
+    setStageCounts(prev => ({ ...prev, completed: 0 }));
+    api.post('/koc/mission/markCompletedSeen', { User_id: user_id }).catch(err => {
+      console.error('標記已結案已讀失敗', err);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeStage]);
 
   // 切換分頁時載入對應資料
   useEffect(() => {

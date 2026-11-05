@@ -169,6 +169,16 @@ export const deleteAdminCampaign = (data) => {
   return api.post('/platform/campaign/delete', data)
 }
 
+// 下架：還沒結案的 KOC 任務會一併移到已結案，不算 KOC 違規
+export const delistAdminCampaign = (data) => {
+  return api.post('/platform/campaign/delist', data)
+}
+
+// 重新上架：如果活動還沒真的過期，下架時移走的任務會復原回原本階段
+export const relistAdminCampaign = (data) => {
+  return api.post('/platform/campaign/relist', data)
+}
+
 // ======================================================
 // 平台資料查詢
 // ======================================================

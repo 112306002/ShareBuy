@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ExternalLink, CheckCircle2, XCircle, Loader2, FileText, Calendar, DollarSign, Search, Paperclip } from 'lucide-react';
+import { ExternalLink, CheckCircle2, XCircle, Loader2, FileText, Calendar, DollarSign, Banknote, Search, Paperclip } from 'lucide-react';
 import { getAdminTaxForms, reviewAdminTaxForm } from '../api/platform';
 import { getErrorMessage } from '../errorMessage';
 import { openPrivateFile, formatFileSize } from '../privateFile';
@@ -295,6 +295,12 @@ export default function AdminTaxForms() {
                   <span className="font-black text-brand text-sm">NT$ {(form.amount || 0).toLocaleString()}</span>
                 </div>
                 <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold text-muted flex items-center gap-1"><Banknote size={12}/> 申報收款帳戶</span>
+                  <span className="text-[10px] font-bold text-ink">
+                    {form.bank_account ? `${form.bank_code} ${form.bank_account}` : '未填寫（舊資料）'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold text-muted flex items-center gap-1"><Calendar size={12}/> 提交時間</span>
                   <span className="text-[10px] font-bold text-ink">{formatDateTime(form.submitted_at)}</span>
                 </div>
@@ -334,6 +340,7 @@ export default function AdminTaxForms() {
                 <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">網紅姓名</th>
                 <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">勞務內容</th>
                 <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">金額</th>
+                <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">申報收款帳戶</th>
                 <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">提交時間</th>
                 <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">狀態</th>
                 <th className="px-6 py-4 text-xs font-bold text-muted uppercase tracking-wider">勞報單檔案</th>
@@ -343,7 +350,7 @@ export default function AdminTaxForms() {
             <tbody className="divide-y divide-edge">
               {loading && (
                 <tr>
-                  <td colSpan={7} className="px-6 py-16 text-center text-sm font-bold text-muted">
+                  <td colSpan={8} className="px-6 py-16 text-center text-sm font-bold text-muted">
                     載入中...
                   </td>
                 </tr>
@@ -351,7 +358,7 @@ export default function AdminTaxForms() {
 
               {!loading && error && (
                 <tr>
-                  <td colSpan={7} className="px-6 py-16 text-center text-sm font-bold text-red-500">
+                  <td colSpan={8} className="px-6 py-16 text-center text-sm font-bold text-red-500">
                     {error}
                   </td>
                 </tr>
@@ -359,7 +366,7 @@ export default function AdminTaxForms() {
 
               {!loading && !error && shownForms.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-6 py-16 text-center text-sm font-bold text-muted">
+                  <td colSpan={8} className="px-6 py-16 text-center text-sm font-bold text-muted">
                     {emptyText}
                   </td>
                 </tr>
@@ -380,6 +387,11 @@ export default function AdminTaxForms() {
                   </td>
                   <td className="px-6 py-4 text-sm font-black text-brand">
                     NT$ {(form.amount || 0).toLocaleString()}
+                  </td>
+                  <td className="px-6 py-4 text-xs font-bold text-ink">
+                    {form.bank_account ? `${form.bank_code} ${form.bank_account}` : (
+                      <span className="text-muted font-normal">未填寫（舊資料）</span>
+                    )}
                   </td>
                   <td className="px-6 py-4 text-xs font-bold text-muted">
                     {formatDateTime(form.submitted_at)}

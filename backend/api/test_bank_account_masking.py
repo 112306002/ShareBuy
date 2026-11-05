@@ -157,7 +157,9 @@ class PlatformPayoutBankAccountTests(TestCase):
     def setUp(self):
         user = User.objects.create(user_id='U_PAY', role='koc', name='本名', email='p@test.com')
         KOC.objects.create(koc_id='K_PAY', user=user, bank_number='822', bank_account=ACCOUNT)
-        Payouts.objects.create(koc=user, amount=100, status='pending', payout_date='2026-11-01')
+        Payouts.objects.create(
+            koc=user, amount=100, status='pending', payout_date='2026-11-01', bank_code='822', bank_account=ACCOUNT,
+        )
         self.admin = Admins.objects.create(name='財務', email='f@test.com', password=make_password('x'), role='finance')
         self.auth = {'HTTP_AUTHORIZATION': f'Bearer {issue_admin_token(self.admin)}'}
 

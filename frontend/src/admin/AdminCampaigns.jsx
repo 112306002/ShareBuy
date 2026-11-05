@@ -1,12 +1,13 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, UserCheck, Search } from 'lucide-react'
+import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, UserCheck, Search, EyeOff, Eye } from 'lucide-react'
 import { formatCurrency, cn } from '../vendor/lib/utils'
 import {
   getAdminVendorList,
   getAdminProductList, getAdminBundleList, createAdminBundle,
   getAdminCampaignList, getAdminPendingDiscountCampaigns, createAdminCampaign, updateAdminCampaign, deleteAdminCampaign,
+  delistAdminCampaign, relistAdminCampaign,
 } from '../api/platform'
 import { useToast } from '../vendor/components/ui/Toast'
 import { commissionModeHint, commissionTiersText } from '../commissionText'
@@ -50,6 +51,7 @@ function Badge({ status }) {
     scheduled: { label: '排程中', cls: 'bg-mist border border-edge text-ink', dot: 'bg-gold' },
     promo:  { label: '推廣中', cls: 'bg-cream text-ink', dot: 'bg-brand' },
     closed: { label: '已結案 (已失效)', cls: 'bg-white border border-edge text-muted', dot: 'bg-edge' },
+    delisted: { label: '已下架', cls: 'bg-[#FFF0F0] border border-[#FFD7D2] text-[#D93025]', dot: 'bg-[#D93025]' },
     draft:  { label: '草稿', cls: 'bg-white border border-edge text-muted', dot: 'bg-muted' },
     pending_discount: { label: '待平台設定折扣', cls: 'bg-mist border border-edge text-ink', dot: 'bg-gold' },
   }[status] || { label: status, cls: 'bg-mist text-muted', dot: 'bg-muted/50' }
@@ -1507,6 +1509,61 @@ export default function AdminCampaigns() {
     }
   }
 
+  const [delistingId, setDelistingId] = useState(null)
+
+  const handleToggleDelist = async campaign => {
+    const isDelisted = campaign.status === 'delisted'
+
+    const confirmed = await confirm({
+      title: isDelisted ? `重新上架「${campaign.name || '未命名任務'}」？` : `下架「${campaign.name || '未命名任務'}」？`,
+      description: isDelisted
+        ? '如果活動還沒真的過期，下架時移到已結案的 KOC 任務會復原回原本階段。'
+        : '下架後消費者看不到這個活動，還沒結案的 KOC 任務（上傳作品、推廣中）會一併移到已結案，不會算 KOC 違規。',
+      confirmText: isDelisted ? '重新上架' : '下架',
+      danger: !isDelisted,
+    })
+
+    if (!confirmed) return
+
+    setDelistingId(campaign.id)
+    try {
+      const action = isDelisted ? relistAdminCampaign : delistAdminCampaign
+      const res = await action({
+        Admin_id: adminId,
+        campaign_id: campaign.id,
+      })
+
+      setItems(previous =>
+        previous.map(item =>
+          item.id === campaign.id ? { ...item, status: res.data.status } : item
+        )
+      )
+      setSelectedTask(previous =>
+        previous && previous.id === campaign.id ? { ...previous, status: res.data.status } : previous
+      )
+
+      if (isDelisted) {
+        toast.success(
+          res.data.skipped_mission_count > 0
+            ? `已重新上架，但活動已過期，${res.data.skipped_mission_count} 個任務維持已結案`
+            : `已重新上架${res.data.restored_mission_count > 0 ? `，${res.data.restored_mission_count} 個任務已復原階段` : ''}`
+        )
+      } else {
+        toast.success(
+          res.data.moved_mission_count > 0
+            ? `已下架，${res.data.moved_mission_count} 個任務已移到已結案`
+            : '已下架'
+        )
+      }
+    } catch (error) {
+      toast.error(
+        getErrorMessage(error, isDelisted ? '重新上架失敗' : '下架失敗')
+      )
+    } finally {
+      setDelistingId(null)
+    }
+  }
+
   const handleOpenWizard = () => {
     setEditingDraft(null)
     setWizardOpen(true)
@@ -1732,8 +1789,8 @@ export default function AdminCampaigns() {
   const shownItems = searchText
     ? items.filter(c => (c.name || '').toLowerCase().includes(searchText))
     : items
-  const openItems = shownItems.filter(c => c.status !== 'closed')
-  const closedItems = shownItems.filter(c => c.status === 'closed')
+  const openItems = shownItems.filter(c => c.status !== 'closed' && c.status !== 'delisted')
+  const closedItems = shownItems.filter(c => c.status === 'closed' || c.status === 'delisted')
   const campaignSections = [
     { key: 'open', items: openItems, show: true },
     // 搜尋時已結案的也直接展開，才看得到搜尋結果
@@ -2051,20 +2108,39 @@ export default function AdminCampaigns() {
               </div>
             </div>
           </div>
-          <div className="px-4 sm:px-8 py-4 sm:py-5 border-t border-edge bg-mist flex justify-between items-center shrink-0">
+          <div className="px-4 sm:px-8 py-4 sm:py-5 border-t border-edge bg-mist flex flex-wrap justify-between items-center gap-3 shrink-0">
             <Button variant="outline" onClick={() => setSelectedTask(null)} className="px-6">關閉</Button>
-            <Button
-              variant="brand"
-              className="gap-2 px-6"
-              onClick={() => {
-                const task = selectedTask
-                setSelectedTask(null)
-                setEditingDraft(task)
-                setWizardOpen(true)
-              }}
-            >
-              <Edit3 size={14} /> 編輯任務
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {['active', 'pending_discount', 'delisted'].includes(selectedTask.status) && (
+                <Button
+                  variant="outline"
+                  className="gap-2 px-6"
+                  disabled={delistingId === selectedTask.id}
+                  onClick={() => handleToggleDelist(selectedTask)}
+                >
+                  {delistingId === selectedTask.id ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : selectedTask.status === 'delisted' ? (
+                    <Eye size={14} />
+                  ) : (
+                    <EyeOff size={14} />
+                  )}
+                  {selectedTask.status === 'delisted' ? '重新上架' : '下架'}
+                </Button>
+              )}
+              <Button
+                variant="brand"
+                className="gap-2 px-6"
+                onClick={() => {
+                  const task = selectedTask
+                  setSelectedTask(null)
+                  setEditingDraft(task)
+                  setWizardOpen(true)
+                }}
+              >
+                <Edit3 size={14} /> 編輯任務
+              </Button>
+            </div>
           </div>
         </Modal>
       )}

@@ -88,6 +88,8 @@ from .views.platform import (
     admin_campaign_create,
     admin_campaign_update,
     admin_campaign_delete,
+    admin_campaign_delist,
+    admin_campaign_relist,
 )
 
 from .views.consumer import (
@@ -152,6 +154,7 @@ urlpatterns = [
     path('koc/mission/getDetail', views.mission_get_detail, name='koc-mission-get-detail'),
     path('koc/mission/getlist', views.get_mission_list, name='koc-mission-get-list'),
     path('koc/mission/getStageCounts', views.get_mission_stage_counts, name='koc-mission-get-stage-counts'),
+    path('koc/mission/markCompletedSeen', views.mark_completed_tasks_seen, name='koc-mission-mark-completed-seen'),
     path('koc/mission/submitTaxFormFile', views.submit_tax_form_file, name='koc-mission-submit-tax-form-file'),
     path('koc/mission/taxFormFile', views.koc_tax_form_file, name='koc-mission-tax-form-file'),
     path('koc/mission/taxFormData', views.get_tax_form_data, name='koc-mission-tax-form-data'),
@@ -311,6 +314,8 @@ urlpatterns = [
     path('vendor/campaign/update', vendor.vendor_campaign_update, name='vendor-campaign-update'),
     path('vendor/campaign/getlist', vendor.vendor_campaign_getlist, name='vendor-campaign-getlist'),
     path('vendor/campaign/delete', vendor.vendor_campaign_delete, name='vendor-campaign-delete'),
+    path('vendor/campaign/delist', vendor.vendor_campaign_delist, name='vendor-campaign-delist'),
+    path('vendor/campaign/relist', vendor.vendor_campaign_relist, name='vendor-campaign-relist'),
 
     # Vendor KOC 報名審核 API
     path('vendor/application/getlist', vendor.vendor_application_getlist, name='vendor-application-getlist'),
@@ -453,6 +458,8 @@ urlpatterns = [
     path('platform/campaign/create', admin_campaign_create, name='admin-campaign-create'),
     path('platform/campaign/update', admin_campaign_update, name='admin-campaign-update'),
     path('platform/campaign/delete', admin_campaign_delete, name='admin-campaign-delete'),
+    path('platform/campaign/delist', admin_campaign_delist, name='admin-campaign-delist'),
+    path('platform/campaign/relist', admin_campaign_relist, name='admin-campaign-relist'),
 
 
     path('user/loginHistory', get_login_history, name='get-login-history'),

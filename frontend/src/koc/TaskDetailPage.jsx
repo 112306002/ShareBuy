@@ -397,6 +397,11 @@ export default function TaskDetailPage({ task, onBack }) {
   // KOC 退掉申請任務時買的商品 → 任務終止、分潤不發（見後端 close_missions_for_koc_return），
   // 所以不顯示「任務已完成」和填勞報單的提醒
   const isReturnClosed = (detail?.end_reason ?? task?.endReason) === 'koc_returned';
+  // 所屬活動被下架、或活動推廣的商品被下架而提前結案：已經產生的分潤不受影響，
+  // 照常申報勞報單；如果之後重新上架，任務會自動恢復到原本的階段（不會停在這裡）
+  const delistEndReason = detail?.end_reason ?? task?.endReason;
+  const isDelisted = delistEndReason === 'campaign_delisted' || delistEndReason === 'product_delisted';
+  const isProductDelisted = delistEndReason === 'product_delisted';
 
   const handleSaveDraft = async () => {
     setIsSaving(true);
@@ -609,12 +614,22 @@ export default function TaskDetailPage({ task, onBack }) {
                   <CheckCircle2 size={32} className="text-muted xl:w-12 xl:h-12" />
                 </div>
                 <h3 className="text-xl xl:text-2xl font-bold text-ink mb-2 xl:mb-3">
-                  {isReturnClosed ? '任務已因退貨終止' : '任務已完成'}
+                  {isReturnClosed
+                    ? '任務已因退貨終止'
+                    : isProductDelisted
+                      ? '商品已下架，任務提前結案'
+                      : isDelisted
+                        ? '活動已下架，任務提前結案'
+                        : '任務已完成'}
                 </h3>
                 <p className="text-xs xl:text-sm text-muted font-medium leading-relaxed">
                   {isReturnClosed
                     ? '您已將申請這個任務時購買的商品退貨，依平台條款，此任務已終止，任務分潤不予發放。'
-                    : '感謝您的合作！這個任務已經順利結案，分潤將依實際轉換計算，完成後會出現在您的收益明細中。'}
+                    : isProductDelisted
+                      ? '這個任務推廣的商品已經被下架，任務因此提前結案，不算您的違約。已經產生的分潤不受影響，請依正常流程申報勞報單；如果商品之後重新上架，任務會自動恢復到原本的階段。'
+                      : isDelisted
+                        ? '這個任務所屬的活動已經被下架，任務因此提前結案，不算您的違約。已經產生的分潤不受影響，請依正常流程申報勞報單；如果活動之後重新上架，任務會自動恢復到原本的階段。'
+                        : '感謝您的合作！這個任務已經順利結案，分潤將依實際轉換計算，完成後會出現在您的收益明細中。'}
                 </p>
               </div>
 

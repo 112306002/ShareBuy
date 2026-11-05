@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Download,
   Loader2,
+  Paperclip,
   RefreshCw,
   ReceiptText,
   ShieldCheck,
@@ -25,6 +26,7 @@ import {
   getPayoutSignatureDetail,
 } from '../api/platform'
 import { getErrorMessage } from '../errorMessage'
+import { openPrivateFile } from '../privateFile'
 import PayoutSignatureModal from './PayoutSignatureModal'
 import { buildStatement } from './payoutSignatureStatement'
 import {
@@ -384,6 +386,12 @@ export default function AdminKocFinance() {
   }
 
 
+  const handleViewTaxFormFile = (file) => {
+    openPrivateFile('/platform/taxForms/file', { file_id: file.file_id })
+      .catch((err) => showToast(getErrorMessage(err, '檔案開啟失敗，請稍後再試'), 'error'))
+  }
+
+
   const handleExportKoc = async () => {
     try {
       const res =
@@ -697,6 +705,10 @@ export default function AdminKocFinance() {
                       </th>
 
                       <th className="px-5 py-3">
+                        勞報單
+                      </th>
+
+                      <th className="px-5 py-3">
                         操作
                       </th>
                     </tr>
@@ -775,6 +787,26 @@ export default function AdminKocFinance() {
                                 }
                                 type="koc"
                               />
+                            </td>
+
+                            <td className="px-5 py-4">
+                              {(() => {
+                                const files = payout.Remuneration_form_files ?? payout.remuneration_form_files ?? []
+                                const latestFile = files[0]
+                                return latestFile ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleViewTaxFormFile(latestFile)}
+                                    title={latestFile.file_name}
+                                    className="inline-flex max-w-[160px] items-center gap-1 text-[11px] font-bold text-brand hover:underline bg-white border border-edge px-2 py-1 rounded-md shadow-sm hover:border-brand/30"
+                                  >
+                                    <Paperclip size={11} className="shrink-0" />
+                                    <span className="truncate">查看勞報單</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-[10px] text-muted">—</span>
+                                )
+                              })()}
                             </td>
 
                             <td className="px-5 py-4">
