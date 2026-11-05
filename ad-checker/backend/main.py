@@ -502,7 +502,8 @@ def call_llm(text, violations, category):
         return None, []
 
     clean = raw.replace("```json", "").replace("```", "").strip()
-    parsed = json.loads(clean)
+    # strict=False：輕量模型常在字串裡直接換行，內容其實沒問題
+    parsed = json.loads(clean, strict=False)
 
     gray_areas = []
     for ga in parsed.get("gray_areas", []):
