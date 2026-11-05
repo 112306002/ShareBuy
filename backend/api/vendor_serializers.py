@@ -1,7 +1,7 @@
 import re
 from rest_framework import serializers
 
-from api.bank_accounts import validate_bank_account_input
+from api.bank_accounts import validate_bank_account_input, validate_bank_code_input
 from api.product_description_files import DescriptionFilesField
 from .models import Vendor, Product, Campaigns, CampaignProduct, Application, KOCMissionNew, Submissions
 from .views.constants import PRODUCT_CATEGORY_CODES
@@ -67,6 +67,9 @@ class VendorProfileUpdateSerializer(serializers.ModelSerializer):
             "bank_account",
             "bank_account_name",
         ]
+
+    def validate_bank_code(self, value):
+        return validate_bank_code_input(value)
 
     def validate_bank_account(self, value):
         return validate_bank_account_input(value)

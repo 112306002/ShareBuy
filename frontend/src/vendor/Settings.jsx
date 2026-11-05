@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { getVendorProfile, updateVendorProfile } from '../api/vendor'
 import { API_BASE_URL } from '../config'
+import BankCodeInput from '../BankCodeInput'
+import { BANKS } from '../bankCodes'
 import { useNavigate } from 'react-router-dom'
 import {
   LogOut,
@@ -423,13 +425,13 @@ export default function Settings() {
       }
 
       if (changingBank) {
-        if (!profile.bank_code) {
-          setError('請填寫銀行代碼')
+        if (!BANKS.some(bank => bank.code === profile.bank_code)) {
+          setError('請從清單選擇銀行')
           return
         }
 
         if (!profile.bank_account.trim()) {
-          setError('請輸入完整銀行帳號')
+          setError('請輸入完整帳戶號碼')
           return
         }
 
@@ -986,27 +988,27 @@ export default function Settings() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
 
-                <Input
-                  label="銀行代碼"
-                  name="bank_code"
-                  value={profile.bank_code}
-                  disabled={!changingBank}
-                  onChange={event =>
-                    setProfile(previous => ({
-                      ...previous,
-                      bank_code:
-                        event.target.value
-                          .replace(/\D/g, '')
-                          .slice(0, 10),
-                    }))
-                  }
-                  inputMode="numeric"
-                  placeholder="例如 822"
-                />
+                <div className="flex flex-col gap-1.5 w-full">
+                  <label className="text-[11px] sm:text-xs font-bold text-muted uppercase tracking-wider">
+                    銀行代碼
+                  </label>
+
+                  <BankCodeInput
+                    value={profile.bank_code}
+                    disabled={!changingBank}
+                    onChange={code =>
+                      setProfile(previous => ({
+                        ...previous,
+                        bank_code: code,
+                      }))
+                    }
+                    className="w-full bg-mist border border-edge rounded-xl sm:rounded-2xl px-4 sm:px-5 py-3 sm:py-3.5 text-[13px] sm:text-sm font-medium text-ink outline-none focus:border-brand focus:bg-white focus:ring-4 focus:ring-brand/10 transition-all placeholder:text-muted/50 hover:border-brand/30 disabled:cursor-not-allowed disabled:opacity-70 disabled:hover:border-edge"
+                  />
+                </div>
 
 
                 <Input
-                  label="銀行帳號"
+                  label="帳戶號碼"
                   name="bank_account"
                   value={changingBank ? profile.bank_account : savedBank.masked}
                   disabled={!changingBank}
@@ -1020,7 +1022,7 @@ export default function Settings() {
                     }))
                   }
                   inputMode="numeric"
-                  placeholder={changingBank ? '請輸入完整銀行帳號' : '尚未設定'}
+                  placeholder={changingBank ? '請輸入完整帳戶號碼' : '尚未設定'}
                   autoComplete="off"
                 />
 

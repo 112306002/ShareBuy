@@ -81,6 +81,18 @@ class VendorBankAccountTests(TestCase):
         self.assertEqual(self._update(bank_account=MASKED, current_password=PASSWORD).status_code, 400)
         self.assertEqual(self._account(), ACCOUNT)
 
+    def test_account_must_be_digits_only(self):
+        self.assertEqual(self._update(bank_account='822-123456', current_password=PASSWORD).status_code, 400)
+        self.assertEqual(self._account(), ACCOUNT)
+
+    def test_bank_code_must_be_in_list(self):
+        self.assertEqual(self._update(bank_code='999', current_password=PASSWORD).status_code, 400)
+        self.assertEqual(Vendor.objects.get(pk='V00001').bank_code, '822')
+
+    def test_listed_bank_code_saves(self):
+        self.assertEqual(self._update(bank_code='824', current_password=PASSWORD).status_code, 200)
+        self.assertEqual(Vendor.objects.get(pk='V00001').bank_code, '824')
+
     def test_stale_page_sending_blank_account_cannot_clear_it(self):
         self.assertEqual(self._update(bank_account='').status_code, 400)
         self.assertEqual(self._account(), ACCOUNT)
@@ -129,6 +141,14 @@ class KocBankAccountTests(TestCase):
         self.assertEqual(self._update(bank_account=NEW_ACCOUNT, current_password=PASSWORD).status_code, 200)
         self.assertEqual(KOC.objects.get(pk='K_BANK').bank_account, NEW_ACCOUNT)
 
+    def test_bank_code_must_be_in_list(self):
+        self.assertEqual(self._update(bank_number='999', current_password=PASSWORD).status_code, 400)
+        self.assertEqual(KOC.objects.get(pk='K_BANK').bank_number, '822')
+
+    def test_account_must_be_digits_only(self):
+        self.assertEqual(self._update(bank_account='822-123456', current_password=PASSWORD).status_code, 400)
+        self.assertEqual(KOC.objects.get(pk='K_BANK').bank_account, ACCOUNT)
+
     def test_bank_code_change_needs_password(self):
         self.assertEqual(self._update(bank_number='013').status_code, 400)
 
@@ -137,7 +157,9 @@ class PlatformPayoutBankAccountTests(TestCase):
     def setUp(self):
         user = User.objects.create(user_id='U_PAY', role='koc', name='本名', email='p@test.com')
         KOC.objects.create(koc_id='K_PAY', user=user, bank_number='822', bank_account=ACCOUNT)
-        Payouts.objects.create(koc=user, amount=100, status='pending', payout_date='2026-11-01')
+        Payouts.objects.create(
+            koc=user, amount=100, status='pending', payout_date='2026-11-01', bank_code='822', bank_account=ACCOUNT,
+        )
         self.admin = Admins.objects.create(name='財務', email='f@test.com', password=make_password('x'), role='finance')
         self.auth = {'HTTP_AUTHORIZATION': f'Bearer {issue_admin_token(self.admin)}'}
 
@@ -153,7 +175,7 @@ class PlatformPayoutBankAccountTests(TestCase):
         )
         self.assertEqual(response.status_code, 200, response.content)
         rows = list(csv.DictReader(io.StringIO(response.content.decode('utf-8-sig'))))
-        self.assertEqual(rows[0]['銀行帳號'], ACCOUNT)
+        self.assertEqual(rows[0]['帳戶號碼'], ACCOUNT)
         log = AdminAuditLogs.objects.get(action_type='export_koc_payout_transfers')
         self.assertEqual(log.admin_id, self.admin)
         self.assertNotIn(ACCOUNT, log.action_reason)
@@ -185,7 +207,7 @@ class VendorPayoutExportTests(TestCase):
 
     def test_has_full_account_and_leaves_audit_log(self):
         rows = self._export()
-        self.assertEqual(rows[0]['銀行帳號'], ACCOUNT)
+        self.assertEqual(rows[0]['帳戶號碼'], ACCOUNT)
         self.assertEqual(rows[0]['金額'], '10000.00')
         self.assertEqual(rows[0]['帳戶檢核'], '一致')
         log = AdminAuditLogs.objects.get(action_type='export_vendor_payout_transfers')
@@ -200,7 +222,7 @@ class VendorPayoutExportTests(TestCase):
         self.vendor.bank_account = NEW_ACCOUNT
         self.vendor.save()
         rows = self._export()
-        self.assertEqual(rows[0]['銀行帳號'], NEW_ACCOUNT)
+        self.assertEqual(rows[0]['帳戶號碼'], NEW_ACCOUNT)
         self.assertIn('已變更', rows[0]['帳戶檢核'])
 
     def test_old_batch_with_four_digits_is_not_flagged(self):

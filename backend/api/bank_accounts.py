@@ -9,6 +9,13 @@ from rest_framework.response import Response
 
 from api.rate_limit import _hit, _wait_message
 
+# 只能選這些銀行，要和前端 frontend/src/bankCodes.js 的清單一致
+BANK_CODES = frozenset({
+    '004', '005', '006', '007', '008', '009', '011', '012', '013', '015', '016', '017', '021',
+    '048', '050', '052', '053', '054', '081', '101', '102', '103', '108', '118', '147',
+    '803', '805', '806', '807', '808', '809', '810', '812', '816', '822', '823', '824', '826',
+})
+
 # 登入有次數限制，這裡沒有的話拿到 token 的人可以改打這支 API 猜密碼
 PASSWORD_ATTEMPT_LIMIT = 10
 PASSWORD_ATTEMPT_SECONDS = 10 * 60
@@ -21,9 +28,15 @@ def mask_bank_account(value):
 
 
 def validate_bank_account_input(value):
-    # 遮蔽後的文字不能被當成新帳號存回去
-    if value and '*' in value:
-        raise serializers.ValidationError('請輸入完整的銀行帳號')
+    # 只能是數字，銀行代碼另外一格；遮蔽後的文字（****12345）也會在這裡被擋下
+    if value and not (value.isascii() and value.isdigit()):
+        raise serializers.ValidationError('帳戶號碼只能輸入數字，請輸入完整的帳戶號碼')
+    return value
+
+
+def validate_bank_code_input(value):
+    if value and value not in BANK_CODES:
+        raise serializers.ValidationError('請從清單選擇銀行')
     return value
 
 
