@@ -1,4 +1,5 @@
 """Gemini 換模型、冷卻和時間上限的測試。用假的模型和時鐘，不會呼叫外部 API。"""
+import json
 import time
 import unittest
 from unittest.mock import patch
@@ -150,6 +151,72 @@ class ModelOutputTests(unittest.TestCase):
             ai_result, gray_areas = main.call_llm('文案', [], 'food')
         self.assertEqual(ai_result['overall_assessment'], '第一行\n第二行')
         self.assertEqual(gray_areas, [])
+
+
+class AlternativeVerificationTests(unittest.TestCase):
+    """建議的替代句不能自己都過不了檢測"""
+
+    def _analyze(self, alternatives, flagged=(), semantic=(), failing=()):
+        def fake_model(prompt):
+            if '【待審文案】\n原文' in prompt:
+                return json.dumps({'gray_areas': [], 'semantic_risks': [], 'compliant_alternatives': alternatives}, ensure_ascii=False)
+            for item in failing:
+                if f'【待審文案】\n{item}' in prompt:
+                    raise RuntimeError('503')
+            gray = [{'phrase': item} for item in flagged if f'【待審文案】\n{item}' in prompt]
+            risks = ['有風險' for item in semantic if f'【待審文案】\n{item}' in prompt]
+            return json.dumps({'gray_areas': gray, 'semantic_risks': risks}, ensure_ascii=False)
+
+        with patch.object(main, 'GEMINI_API_KEY', 'fake'), patch.object(main, 'NGROK_ENDPOINT', ''), \
+                patch.object(main, 'retrieve_similar_cases', return_value=[]), \
+                patch.object(main, 'call_gemini', side_effect=fake_model) as model:
+            ai_result, _ = main.call_llm('原文', [], 'food')
+        return ai_result['compliant_alternatives'], model
+
+    def test_passing_alternative_is_kept(self):
+        kept, model = self._analyze(['味道清爽好入口'])
+        self.assertEqual(kept, ['味道清爽好入口'])
+        self.assertEqual(model.call_count, 2)
+
+    def test_alternative_flagged_as_gray_is_removed(self):
+        kept, _ = self._analyze(['味道清爽', '氣色變好'], flagged=['氣色變好'])
+        self.assertEqual(kept, ['味道清爽'])
+
+    def test_alternative_with_semantic_risk_is_removed(self):
+        kept, _ = self._analyze(['味道清爽', '喝了很有精神'], semantic=['喝了很有精神'])
+        self.assertEqual(kept, ['味道清爽'])
+
+    def test_alternative_with_rule_violation_is_removed_without_calling_model(self):
+        word = next(group for group in main.detect_violations.__globals__['PROHIBITED_GROUPS'] if group['key'] == 'food_medical_efficacy')['words'][0]
+        kept, model = self._analyze([f'可以{word}'])
+        self.assertEqual(kept, [])
+        self.assertEqual(model.call_count, 1)
+
+    def test_failed_check_does_not_show_unverified_alternative(self):
+        kept, _ = self._analyze(['味道清爽'], failing=['味道清爽'])
+        self.assertEqual(kept, [])
+
+    def test_only_checks_limited_number_to_keep_cost_down(self):
+        kept, model = self._analyze([f'句子{i}' for i in range(6)])
+        self.assertEqual(len(kept), main.MAX_ALTERNATIVES_TO_CHECK)
+        self.assertEqual(model.call_count, main.MAX_ALTERNATIVES_TO_CHECK + 1)
+
+
+class TemperatureTests(GeminiFallbackTests):
+    def test_uses_temperature_zero_for_consistency(self):
+        seen = {}
+
+        class Recording:
+            def __init__(self, name):
+                pass
+
+            def generate_content(self, prompt, generation_config, request_options):
+                seen.update(generation_config)
+                return FakeResponse()
+
+        with patch.object(main.genai, 'GenerativeModel', Recording):
+            main.call_gemini('p')
+        self.assertEqual(seen['temperature'], 0)
 
 
 class ConfigTests(unittest.TestCase):
