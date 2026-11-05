@@ -140,6 +140,18 @@ class GeminiFallbackTests(unittest.TestCase):
             self.assertIsNone(main.call_gemini('p'))
 
 
+class ModelOutputTests(unittest.TestCase):
+    def test_line_break_inside_json_string_is_accepted(self):
+        # 輕量模型會在字串裡直接換行，以前會解析失敗，整次退回只用規則
+        raw = '{"overall_assessment": "第一行\n第二行", "gray_areas": [], "semantic_risks": [], "suggestions": []}'
+        with patch.object(main, 'GEMINI_API_KEY', 'fake'), patch.object(main, 'NGROK_ENDPOINT', ''), \
+                patch.object(main, 'retrieve_similar_cases', return_value=[]), \
+                patch.object(main, 'call_gemini', return_value=raw):
+            ai_result, gray_areas = main.call_llm('文案', [], 'food')
+        self.assertEqual(ai_result['overall_assessment'], '第一行\n第二行')
+        self.assertEqual(gray_areas, [])
+
+
 class ConfigTests(unittest.TestCase):
     def test_parse_models(self):
         self.assertEqual(main._parse_gemini_models('a:10, b:20'), [('a', 10), ('b', 20)])
