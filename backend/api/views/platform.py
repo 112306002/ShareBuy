@@ -1344,13 +1344,13 @@ def _export_vendor_payout_transfers(admin_obj, export_status):
         .filter(status=export_status)
         .order_by('scheduled_payout_date', 'batch_id')
     )
-    fieldnames = ['月結單號', '廠商編號', '廠商名稱', '銀行代碼', '銀行帳號', '戶名', '金額', '預計撥款日', '帳戶檢核']
+    fieldnames = ['月結單號', '廠商編號', '廠商名稱', '銀行代碼', '帳戶號碼', '戶名', '金額', '預計撥款日', '帳戶檢核']
     rows = [{
         '月結單號': batch.batch_id,
         '廠商編號': batch.vendor_id,
         '廠商名稱': _csv_safe(batch.vendor.company_name),
         '銀行代碼': batch.vendor.bank_code or '',
-        '銀行帳號': batch.vendor.bank_account or '',
+        '帳戶號碼': batch.vendor.bank_account or '',
         '戶名': _csv_safe(batch.vendor.bank_account_name),
         '金額': batch.amount_due,
         '預計撥款日': batch.scheduled_payout_date,
@@ -1384,13 +1384,13 @@ def admin_export_payout_transfers(request):
     export_status = request.query_params.get('status', 'pending')
     if export_type != 'koc':
         return Response({'success': False, 'err': "type 請使用 'koc' 或 'vendor'"}, status=status.HTTP_400_BAD_REQUEST)
-    fieldnames = ['撥款單號','KOC用戶ID','KOC名稱','銀行代碼','銀行帳號','戶名','金額','申請日期']
+    fieldnames = ['撥款單號','KOC用戶ID','KOC名稱','銀行代碼','帳戶號碼','戶名','金額','申請日期']
     rows=[]
     payouts=(Payouts.objects.select_related('koc__koc_profile').filter(status=export_status).order_by('payout_date'))
     for p in payouts:
         user=p.koc; kp=getattr(user,'koc_profile',None)
         rows.append({'撥款單號':p.payout_id,'KOC用戶ID':user.user_id,'KOC名稱':_csv_safe(user.display_name or user.name),
-                     '銀行代碼':(kp.bank_number if kp else '') or '','銀行帳號':(kp.bank_account if kp else '') or '',
+                     '銀行代碼':(kp.bank_number if kp else '') or '','帳戶號碼':(kp.bank_account if kp else '') or '',
                      '戶名':_csv_safe(user.name),'金額':p.amount,'申請日期':p.payout_date})
     # 這裡拿得到完整銀行帳號，要留紀錄
     AdminAuditLogs.objects.create(

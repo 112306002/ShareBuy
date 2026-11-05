@@ -2,6 +2,8 @@ import React, { useState, useEffect } from "react";
 import { X } from "lucide-react";
 import api from '../api/index';
 import { formatApiError } from '../errorMessage';
+import BankCodeInput from '../BankCodeInput';
+import { BANKS } from '../bankCodes';
 
 function Field({ label, value, onChange, disabled, type = "text", placeholder }) {
   return (
@@ -96,8 +98,8 @@ export default function ProfileInfo({ isKOC = false }) {
 
   // 確認更新：打 update_koc_profile API
   const handleUpdate = async () => {
-    if (bankEditable && (!form.bankCode || !form.bankAccount.trim() || !bankPassword)) {
-      showToast("✗ 請選擇銀行並輸入完整帳號和目前密碼");
+    if (bankEditable && (!BANKS.some((bank) => bank.code === form.bankCode) || !form.bankAccount.trim() || !bankPassword)) {
+      showToast("✗ 請從清單選擇銀行，並輸入完整帳戶號碼和目前密碼");
       return;
     }
     try {
@@ -272,31 +274,26 @@ export default function ProfileInfo({ isKOC = false }) {
             <div className="grid grid-cols-1 gap-4 md:gap-6 md:grid-cols-2 mb-6 md:mb-8">
               <div>
                 <label className="mb-1.5 md:mb-2 block text-[11px] md:text-xs font-bold tracking-wider text-muted uppercase">
-                  銀行帳戶
+                  銀行代碼
                 </label>
-                <select
+                <BankCodeInput
                   value={form.bankCode}
-                  onChange={(e) => setForm({ ...form, bankCode: e.target.value })}
+                  onChange={(code) => setForm((f) => ({ ...f, bankCode: code }))}
                   disabled={!bankEditable}
-                  className={`w-full rounded-xl md:rounded-2xl border px-4 md:px-5 py-3 md:py-3.5 text-xs md:text-sm outline-none transition-all appearance-none ${
+                  className={`w-full rounded-xl md:rounded-2xl border px-4 md:px-5 py-3 md:py-3.5 text-xs md:text-sm outline-none transition-all ${
                     !bankEditable 
                       ? "bg-cream border-edge text-muted cursor-not-allowed opacity-80" 
                       : "bg-white border-edge text-ink focus:border-brand focus:ring-4 focus:ring-brand/10 shadow-sm"
                   }`}
-                >
-                  <option value="" disabled>選擇銀行帳戶</option>
-                  <option value="822">中國信託 (822)</option>
-                  <option value="013">國泰世華 (013)</option>
-                  <option value="012">台北富邦 (012)</option>
-                </select>
+                />
               </div>
 
               <Field
-                label="銀行帳戶號碼"
+                label="帳戶號碼"
                 value={bankEditable ? form.bankAccount : savedBank.masked}
-                onChange={(v) => setForm({ ...form, bankAccount: v })}
+                onChange={(v) => setForm({ ...form, bankAccount: v.replace(/\D/g, '').slice(0, 50) })}
                 disabled={!bankEditable}
-                placeholder={bankEditable ? "請輸入完整帳號" : "尚未設定"}
+                placeholder={bankEditable ? "請輸入完整帳戶號碼" : "尚未設定"}
               />
               {bankEditable && (
                 <Field
