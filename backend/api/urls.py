@@ -1,6 +1,7 @@
 from django.urls import path
 
 from . import views
+from .views.account_deletion import account_delete, account_deletion_check
 from .views.auth import (
     user_signup, user_login, get_login_history, change_password,
     forgot_password, reset_password, verify_email, resend_verification_code,
@@ -221,6 +222,8 @@ urlpatterns = [
     path('platform/returns/disputes/resolve', admin_resolve_return_dispute, name='platform-returns-disputes-resolve'),
 
     # auth
+    path('user/account/deletionCheck', account_deletion_check, name='user-account-deletion-check'),
+    path('user/account/delete', account_delete, name='user-account-delete'),
     path('user/signUp', user_signup, name='user-signup'),
     path('user/login', user_login, name='user-login'),
     path('user/password/forgot', forgot_password, name='user-password-forgot'),

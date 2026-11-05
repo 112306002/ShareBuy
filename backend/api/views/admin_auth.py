@@ -22,6 +22,7 @@ from rest_framework.response import Response
 
 from api.emails import send_admin_password_reset_email
 from api.models import AdminLoginHistory, AdminPasswordResetCode, Admins
+from api.verification_codes import hash_code
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +112,7 @@ def admin_forgot_password(request):
             AdminPasswordResetCode.objects.filter(admin=admin, is_used=False).update(is_used=True)
             AdminPasswordResetCode.objects.create(
                 admin=admin,
-                code=code,
+                code=hash_code(code),
                 expires_at=timezone.now() + timedelta(minutes=ADMIN_RESET_CODE_TTL_MINUTES),
             )
             # 寄信失敗就整筆 rollback，不留下一組使用者永遠收不到的驗證碼
@@ -168,7 +169,7 @@ def admin_reset_password(request):
             return Response({'success': False, 'err': GENERIC_RESET_FAIL_MESSAGE},
                             status=status.HTTP_400_BAD_REQUEST)
 
-        if not constant_time_compare(reset_code.code, code):
+        if not constant_time_compare(reset_code.code, hash_code(code)):
             reset_code.failed_attempts += 1
             remaining = ADMIN_RESET_CODE_MAX_ATTEMPTS - reset_code.failed_attempts
             if remaining <= 0:

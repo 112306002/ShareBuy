@@ -4,7 +4,8 @@ from urllib.parse import urlencode
 
 from django.conf import settings
 from api.bank_accounts import (
-    bank_info_changed, deny_bank_change, mask_bank_account, validate_bank_account_input, validate_bank_code_input,
+    bank_info_changed, deny_bank_change, mask_bank_account, notify_bank_change,
+    validate_bank_account_input, validate_bank_code_input,
 )
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
@@ -161,10 +162,13 @@ def update_koc_profile(request):
         }, status=http_status.HTTP_404_NOT_FOUND)
 
     # 要先檢查，密碼錯就整筆都不存
+    bank_changed = False
+    previous_email = user.email
     if bank_info_changed({"bank_account": koc.bank_account, "bank_number": koc.bank_number}, data):
         denied = deny_bank_change(f"koc:{koc.koc_id}", user.password, data.get('current_password'))
         if denied:
             return denied
+        bank_changed = True
 
     # 更新 User 表欄位
     if data.get('user_name'):
@@ -198,6 +202,11 @@ def update_koc_profile(request):
     if data.get('threads_account') is not None:  # 新增
         koc.threads_account = data['threads_account']
     koc.save()
+
+    if bank_changed:
+        notify_bank_change(
+            user.display_name or user.name, [previous_email, user.email], koc.bank_number, koc.bank_account,
+        )
 
     return Response({
         "success": True,
@@ -1209,6 +1218,7 @@ def submit_tax_form_file(request):
     ).exists():
         return Response({'success': False, 'err': '目前沒有可申報的分潤'}, status=http_status.HTTP_400_BAD_REQUEST)
 
+    bank_changed = False
     # 每次申報都要 KOC 確認收款帳戶：沿用個人資料的帳戶，或改用新帳戶。
     # 財務核准撥款時用的就是這裡存進勞報單的帳戶
     if str(request.data.get('Use_saved_bank', '')).lower() == 'true':
@@ -1234,6 +1244,7 @@ def submit_tax_form_file(request):
             )
             if denied:
                 return denied
+            bank_changed = True
 
     try:
         stored = store_tax_form_file(data, ext, koc.koc_id)
@@ -1314,6 +1325,8 @@ def submit_tax_form_file(request):
         koc.bank_number = bank_code
         koc.bank_account = bank_account
         koc.save(update_fields=['bank_number', 'bank_account'])
+    if bank_changed:
+        notify_bank_change(koc.user.display_name or koc.user.name, [koc.user.email], bank_code, bank_account)
 
     return Response({
         'success': True,

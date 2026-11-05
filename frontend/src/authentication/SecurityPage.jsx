@@ -38,6 +38,13 @@ export default function SecurityPage({ onLogout }) {
   const [loadingSessions, setLoadingSessions] = useState(true);
   const [passwordUpdatedAt, setPasswordUpdatedAt] = useState(null);
 
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteCheck, setDeleteCheck] = useState(null);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleteConfirm, setDeleteConfirm] = useState("");
+  const [deleteError, setDeleteError] = useState("");
+  const [deleting, setDeleting] = useState(false);
+
   useEffect(() => {
     const fetchLoginHistory = async () => {
       const userId = localStorage.getItem("userId");
@@ -148,6 +155,50 @@ export default function SecurityPage({ onLogout }) {
       showToast("網路錯誤，請稍後再試");
     } finally {
       setSavingPassword(false);
+    }
+  };
+
+  const openDeleteAccount = async () => {
+    setDeletePassword("");
+    setDeleteConfirm("");
+    setDeleteError("");
+    setDeleteCheck(null);
+    setDeleteOpen(true);
+    try {
+      const userId = localStorage.getItem("userId");
+      const res = await fetch(`${API_BASE_URL}/api/user/account/deletionCheck?user_id=${userId}`);
+      const data = await res.json();
+      if (!data.success) throw new Error(data.err);
+      setDeleteCheck(data);
+    } catch (err) {
+      setDeleteError(formatApiError(err.message) || "載入失敗，請稍後再試");
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/user/account/delete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          user_id: localStorage.getItem("userId"),
+          password: deletePassword,
+          confirm_text: deleteConfirm,
+        }),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        setDeleteError(formatApiError(data.err) || "刪除失敗，請稍後再試");
+        return;
+      }
+      setDeleteOpen(false);
+      onLogout?.();
+    } catch {
+      setDeleteError("刪除失敗，請稍後再試");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -295,6 +346,89 @@ export default function SecurityPage({ onLogout }) {
             <button
               onClick={() => setPwOpen(false)}
               className="w-full sm:flex-1 rounded-xl md:rounded-full border border-gray-200 bg-white px-4 py-3 md:py-3.5 text-xs md:text-sm font-bold text-gray-500 transition-all hover:border-slate-800 hover:text-slate-800 order-2 sm:order-1"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* =========================================
+          刪除帳號
+      ========================================== */}
+      <div className="my-6 md:my-10 h-px w-full bg-gray-100" />
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 rounded-2xl border border-red-100 bg-white p-5 md:p-6 shadow-sm">
+        <div>
+          <div className="text-sm md:text-base font-bold text-slate-800">刪除帳號</div>
+          <div className="mt-1 text-xs md:text-sm font-medium text-gray-400">
+            清除您的聯絡資料並停用帳號，此動作無法復原
+          </div>
+        </div>
+        <button
+          onClick={openDeleteAccount}
+          className="w-full md:w-auto rounded-xl md:rounded-full border border-red-200 bg-white px-6 py-2.5 md:py-3 text-xs md:text-sm font-bold text-red-600 hover:bg-red-50"
+        >
+          刪除帳號
+        </button>
+      </div>
+
+      <Modal open={deleteOpen} title="刪除帳號" onClose={() => setDeleteOpen(false)}>
+        <div className="space-y-4 text-xs md:text-sm text-slate-600">
+          {!deleteCheck && !deleteError && <div className="font-bold text-gray-400">載入中...</div>}
+
+          {deleteCheck?.blockers?.length > 0 && (
+            <div className="rounded-xl bg-amber-50 p-4 text-amber-800">
+              <div className="font-bold mb-1.5">目前還不能刪除帳號：</div>
+              <ul className="list-disc list-inside space-y-1">
+                {deleteCheck.blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}
+              </ul>
+            </div>
+          )}
+
+          {deleteCheck?.blockers?.length === 0 && (
+            <>
+              <div>
+                <div className="font-bold text-slate-800 mb-1">會清除</div>
+                Email、電話、暱稱、收件地址、社群帳號、個人資料上的銀行帳戶、購物車、收藏和登入紀錄。帳號無法再登入，也無法復原。
+              </div>
+              <div>
+                <div className="font-bold text-slate-800 mb-1">會依法令保留</div>
+                訂單、發票與客服對話{deleteCheck.financial_records && "；因為有分潤紀錄，也會保留本名、分潤、撥款與勞務報酬單（含當時的收款帳戶）"}。
+              </div>
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                placeholder="目前密碼"
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-red-300"
+              />
+              <input
+                type="text"
+                autoComplete="off"
+                value={deleteConfirm}
+                onChange={(e) => setDeleteConfirm(e.target.value)}
+                placeholder={`請輸入「${deleteCheck.confirm_text}」確認`}
+                className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-red-300"
+              />
+            </>
+          )}
+
+          {deleteError && <div className="font-bold text-red-600">{deleteError}</div>}
+
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            {deleteCheck?.blockers?.length === 0 && (
+              <button
+                onClick={handleDeleteAccount}
+                disabled={deleting || !deletePassword || deleteConfirm !== deleteCheck.confirm_text}
+                className="w-full sm:flex-1 rounded-xl md:rounded-full bg-red-600 px-4 py-3 text-xs md:text-sm font-bold text-white disabled:opacity-50"
+              >
+                {deleting ? "刪除中..." : "確認刪除"}
+              </button>
+            )}
+            <button
+              onClick={() => setDeleteOpen(false)}
+              className="w-full sm:flex-1 rounded-xl md:rounded-full border border-gray-200 bg-white px-4 py-3 text-xs md:text-sm font-bold text-slate-600"
             >
               取消
             </button>

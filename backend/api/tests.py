@@ -1,4 +1,5 @@
 import hashlib
+import re
 import uuid
 from datetime import timedelta
 from decimal import Decimal
@@ -7,6 +8,7 @@ from unittest.mock import patch
 import requests
 from django.contrib.auth.hashers import make_password
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core import mail
 from django.core.mail import EmailMessage
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
@@ -684,9 +686,10 @@ class VendorEmailVerificationTests(TestCase):
         return self.client.post("/api/vendor/auth/register", data=payload, content_type="application/json")
 
     def get_latest_code(self, vendor_id):
-        return VendorEmailVerificationCode.objects.filter(
-            vendor_id=vendor_id
-        ).order_by("-created_at").first().code
+        # 資料庫只存雜湊，驗證碼要從寄出去的信裡拿
+        email = Vendor.objects.get(vendor_id=vendor_id).email
+        message = [item for item in mail.outbox if email in item.to][-1]
+        return re.search(r"\b\d{6}\b", message.body).group()
 
     def test_register_creates_unverified_vendor_and_sends_code(self):
         resp = self.register()

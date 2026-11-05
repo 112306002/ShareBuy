@@ -10,6 +10,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework import status
 from api.models import User, PasswordResetCode, EmailVerificationCode, LoginHistory
+from api.verification_codes import hash_code
 from django.contrib.auth.hashers import make_password, check_password
 from api.emails import send_password_reset_email, send_email_verification_email
 
@@ -85,14 +86,14 @@ def user_signup(request):
                 code = _generate_verification_code()
                 EmailVerificationCode.objects.create(
                     user=user,
-                    code=code,
+                    code=hash_code(code),
                     expires_at=timezone.now() + timedelta(minutes=VERIFICATION_CODE_TTL_MINUTES),
                 )
                 # 寄信失敗要讓整筆註冊一起 rollback，不然這個 email 會卡在
                 # 「已被註冊但帳號永遠拿不到驗證碼」的死狀態
                 send_email_verification_email(user, code)
     except Exception as email_error:
-        logger.warning(f"寄送註冊驗證信失敗（email={email}）: {email_error}")
+        logger.warning(f"寄送註冊驗證信失敗: {email_error}")
         return Response(
             {'success': False, 'err': '驗證信寄送失敗，請稍後再試'},
             status=status.HTTP_502_BAD_GATEWAY
@@ -131,7 +132,7 @@ def verify_email(request):
         return Response({'success': True, 'err': ''}, status=status.HTTP_200_OK)
 
     verification = EmailVerificationCode.objects.filter(
-        user=user, code=code, is_used=False
+        user=user, code=hash_code(code), is_used=False
     ).order_by('-created_at').first()
 
     if not verification:
@@ -184,7 +185,7 @@ def resend_verification_code(request):
     code = _generate_verification_code()
     EmailVerificationCode.objects.create(
         user=user,
-        code=code,
+        code=hash_code(code),
         expires_at=timezone.now() + timedelta(minutes=VERIFICATION_CODE_TTL_MINUTES),
     )
 
@@ -287,7 +288,7 @@ def forgot_password(request):
     code = _generate_verification_code()
     PasswordResetCode.objects.create(
         user=user,
-        code=code,
+        code=hash_code(code),
         expires_at=timezone.now() + timedelta(minutes=RESET_CODE_TTL_MINUTES),
     )
 
@@ -332,7 +333,7 @@ def reset_password(request):
         )
 
     reset_code = PasswordResetCode.objects.filter(
-        user=user, code=code, is_used=False
+        user=user, code=hash_code(code), is_used=False
     ).order_by('-created_at').first()
 
     if not reset_code:

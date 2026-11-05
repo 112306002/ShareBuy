@@ -2,6 +2,7 @@ import logging
 
 from django.conf import settings
 from django.core.mail import send_mail
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
@@ -282,5 +283,48 @@ def send_return_problem_report_email(return_request, recipients):
         message=message,
         from_email=settings.DEFAULT_FROM_EMAIL,
         recipient_list=list(recipients),
+        fail_silently=False,
+    )
+
+
+def send_bank_account_changed_email(name, recipients, bank_code, masked_account):
+    """銀行帳戶被變更時通知本人，帳號只放末五碼。"""
+    subject = "【KOC Platform】您的收款銀行帳戶已變更"
+    changed_at = timezone.localtime().strftime("%Y-%m-%d %H:%M")
+    message = (
+        f"{name} 您好，\n\n"
+        f"您的收款銀行帳戶已於 {changed_at} 變更為：\n"
+        f"銀行代碼：{bank_code}\n"
+        f"帳戶號碼：{masked_account}\n\n"
+        "之後的款項會匯入這個帳戶。\n"
+        "如果這不是您本人的操作，請立即修改密碼並聯絡客服，避免款項匯入他人帳戶。\n\n"
+        "KOC Platform 團隊"
+    )
+
+    send_mail(
+        subject=subject,
+        message=message,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=recipients,
+        fail_silently=False,
+    )
+
+
+def send_account_deleted_email(name, email):
+    """帳號刪除後寄到原信箱確認，被盜用時本人才知道。"""
+    subject = "【KOC Platform】您的帳號已刪除"
+    message = (
+        f"{name} 您好，\n\n"
+        "您的帳號已依您的申請刪除，聯絡資料、收件地址和個人資料上的銀行帳戶都已清除，也無法再登入。\n"
+        "訂單、發票、分潤與撥款紀錄會依法令保留，保留期間不會用於其他用途。\n\n"
+        "如果這不是您本人的操作，請立即聯絡客服。\n\n"
+        "KOC Platform 團隊"
+    )
+
+    send_mail(
+        subject=subject,
+        message=message,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[email],
         fail_silently=False,
     )
