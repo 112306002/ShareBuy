@@ -411,6 +411,21 @@ def admin_campaign_pending_discount(request):
     })
 
 
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def admin_product_discount_suggestion(request):
+    """平台設定優惠碼折扣時，表單帶入的公式建議值（見 api/discount_suggestion.py）。"""
+    from api.discount_suggestion import suggest_discount
+
+    _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='query')
+    if err:
+        return err
+    product = Product.objects.filter(product_id=request.query_params.get('product_id')).first()
+    if not product:
+        return Response({'success': False, 'err': '找不到商品'}, status=http_status.HTTP_404_NOT_FOUND)
+    return Response({'success': True, 'err': '', **suggest_discount(product)})
+
+
 def _review_mode_from_request(request):
     """上架人員設定的審核方式（廠商審核／交給平台）；沒帶就不改。"""
     review_mode = request.data.get('review_mode')
