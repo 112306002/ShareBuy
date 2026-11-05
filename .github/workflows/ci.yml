@@ -36,7 +36,7 @@ jobs:
     env:
       # 全部都是 CI 專用的假值，不放任何正式環境的金鑰
       DEBUG: "True"
-      SECRET_KEY: ci-only-secret-key
+      SECRET_KEY: ci-only-secret-key-not-used-in-production-0123456789
       TEST_DB_HOST: 127.0.0.1
       TEST_DB_PORT: "3306"
       TEST_DB_USER: root

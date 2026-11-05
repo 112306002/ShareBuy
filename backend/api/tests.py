@@ -334,6 +334,15 @@ class CreateOrderShippingFeeTests(TestCase):
         self.assertEqual(resp.status_code, 201)
         self.assertEqual(resp.json()["totalAmount"], 630.0)
 
+    @override_settings(
+        ECPAY_MERCHANT_ID="3002607",
+        ECPAY_HASH_KEY="test-hash-key",
+        ECPAY_HASH_IV="test-hash-iv",
+        ECPAY_RETURN_URL="https://example.test/api/payments/ecpay/notify/",
+        ECPAY_ORDER_RESULT_URL="https://example.test/api/payments/ecpay/result/",
+        ECPAY_CLIENT_BACK_URL="https://example.test/api/payments/ecpay/client-back/",
+        ECPAY_ENV="stage",
+    )
     def test_ecpay_total_amount_includes_shipping_fee(self):
         order_resp = self.create_order("home")
         order_id = order_resp.json()["orderId"]
