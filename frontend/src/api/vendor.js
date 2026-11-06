@@ -4,6 +4,11 @@ import api from './index'
 // 廠商帳號
 // ======================================================
 
+// 輸入寄到新信箱的驗證碼，完成變更 Email
+export const confirmVendorEmailChange = (data) => {
+  return api.post('/vendor/email/confirm', data)
+}
+
 // 廠商註冊
 export const registerVendor = (data) => {
   return api.post('/vendor/auth/register', data)

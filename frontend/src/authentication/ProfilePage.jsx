@@ -3,6 +3,8 @@ import { X } from "lucide-react";
 import api from '../api/index';
 import { formatApiError } from '../errorMessage';
 import BankCodeInput from '../BankCodeInput';
+import EmailChangeVerify from '../EmailChangeVerify';
+import { setToken } from '../authSession';
 import { BANKS } from '../bankCodes';
 
 function Field({ label, value, onChange, disabled, type = "text", placeholder }) {
@@ -52,6 +54,11 @@ export default function ProfileInfo({ isKOC = false }) {
   const [changingBank, setChangingBank] = useState(false);
   const [bankPassword, setBankPassword] = useState("");
   const bankEditable = editing && changingBank;
+  // 改 Email 要重新輸入密碼：Email 是忘記密碼的收件地址
+  const [savedEmail, setSavedEmail] = useState("");
+  const [emailPassword, setEmailPassword] = useState("");
+  const [pendingEmail, setPendingEmail] = useState("");
+  const emailChanged = Boolean(form.email.trim()) && form.email.trim().toLowerCase() !== savedEmail.trim().toLowerCase();
 
   const stopChangingBank = (bank = savedBank) => {
     setForm((f) => ({ ...f, bankCode: bank.code, bankAccount: "" }));
@@ -81,6 +88,7 @@ export default function ProfileInfo({ isKOC = false }) {
             threadsUsername: res.data.threads_account || '',
           });
           setSavedBank({ code: res.data.bank_number || '', masked: res.data.bank_account_masked || '' });
+          setSavedEmail(res.data.email || '');
         }
       } catch (err) {
         console.error('載入個人資料失敗', err);
@@ -102,6 +110,10 @@ export default function ProfileInfo({ isKOC = false }) {
       showToast("✗ 請從清單選擇銀行，並輸入完整帳戶號碼和目前密碼");
       return;
     }
+    if (emailChanged && !bankPassword && !emailPassword) {
+      showToast("✗ 變更 Email 請輸入目前密碼");
+      return;
+    }
     try {
       const res = await api.post('/koc/profile/updateProfile', {
         user_id: user_id,
@@ -111,8 +123,9 @@ export default function ProfileInfo({ isKOC = false }) {
         email: form.email,
         address: form.address,
         ...(bankEditable
-          ? { bank_number: form.bankCode, bank_account: form.bankAccount.trim(), current_password: bankPassword }
+          ? { bank_number: form.bankCode, bank_account: form.bankAccount.trim() }
           : {}),
+        ...(bankEditable || emailChanged ? { current_password: bankPassword || emailPassword } : {}),
         fb_account: form.fbUrl,       
         ig_account: form.igUsername,  
         threads_account: form.threadsUsername,  
@@ -121,6 +134,13 @@ export default function ProfileInfo({ isKOC = false }) {
       if (res.data.success) {
         showToast("✓ 資料已更新");
         setEditing(false);
+        setEmailPassword("");
+        if (res.data.email_pending) {
+          // Email 要等新信箱的驗證碼確認後才變更，欄位先顯示原本的
+          setPendingEmail(res.data.email_pending);
+          setForm((f) => ({ ...f, email: savedEmail }));
+          showToast("✓ 資料已更新，請到新信箱收驗證碼完成 Email 變更");
+        }
         if (bankEditable) {
           const account = form.bankAccount.trim();
           const bank = { code: form.bankCode, masked: account.length > 5 ? `****${account.slice(-5)}` : "****" };
@@ -160,6 +180,10 @@ export default function ProfileInfo({ isKOC = false }) {
         <button
           onClick={() => {
             if (editing && changingBank) stopChangingBank();
+            if (editing) {
+              setForm((f) => ({ ...f, email: savedEmail }));
+              setEmailPassword("");
+            }
             setEditing(!editing);
           }}
           className={`w-full sm:w-auto rounded-xl md:rounded-full px-8 py-3 text-xs md:text-sm font-bold transition-all shadow-sm ${
@@ -218,6 +242,35 @@ export default function ProfileInfo({ isKOC = false }) {
             disabled={!editing}
             placeholder="電子郵件"
           />
+          {pendingEmail && (
+            <div className="md:col-span-2">
+              <EmailChangeVerify
+                pendingEmail={pendingEmail}
+                onCancel={() => setPendingEmail("")}
+                onConfirm={async (code) => {
+                  try {
+                    const res = await api.post('/user/email/confirm', { user_id, code });
+                    setToken("user", res.data.token);
+                    setSavedEmail(res.data.email);
+                    setForm((f) => ({ ...f, email: res.data.email }));
+                    setPendingEmail("");
+                    showToast("✓ Email 已變更，其他裝置的登入已失效");
+                  } catch (err) {
+                    throw new Error(formatApiError(err.response?.data?.err) || "驗證失敗，請稍後再試");
+                  }
+                }}
+              />
+            </div>
+          )}
+          {editing && emailChanged && (
+            <Field
+              label="目前密碼（變更 Email 需要驗證）"
+              type="password"
+              value={emailPassword}
+              onChange={setEmailPassword}
+              placeholder="請輸入登入密碼"
+            />
+          )}
         </div>
 
         <div className="mb-6 md:mb-10">

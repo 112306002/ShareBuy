@@ -287,6 +287,58 @@ def send_return_problem_report_email(return_request, recipients):
     )
 
 
+def _mask_email(email):
+    name, _, domain = email.partition('@')
+    return f'{name[:2]}***@{domain}'
+
+
+def send_email_change_code_email(name, new_email, code):
+    """變更 Email 的驗證碼，寄到新信箱。收不到就不會變更，寄信失敗要讓呼叫端知道"""
+    send_mail(
+        subject="【KOC Platform】請驗證您的新 Email",
+        message=(
+            f"{name} 您好，\n\n"
+            f"您正在把帳號 Email 變更為這個信箱，驗證碼為：{code}\n\n"
+            "此驗證碼將於 10 分鐘後失效，輸入後才會完成變更。\n"
+            "如果這不是您本人的操作，請忽略此信，帳號 Email 不會被變更。\n\n"
+            "KOC Platform 團隊"
+        ),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[new_email],
+        fail_silently=False,
+    )
+
+
+def send_email_changed_email(name, old_email, new_email):
+    """Email 被變更時通知新舊信箱。舊信箱只看得到部分新信箱，避免個資外洩給舊信箱現在的持有人。"""
+    changed_at = timezone.localtime().strftime("%Y-%m-%d %H:%M")
+    subject = "【KOC Platform】您的帳號 Email 已變更"
+    send_mail(
+        subject=subject,
+        message=(
+            f"{name} 您好，\n\n"
+            f"您的帳號 Email 已於 {changed_at} 變更為 {_mask_email(new_email)}，之後忘記密碼的驗證碼會寄到新信箱。\n"
+            "如果這不是您本人的操作，您的帳號可能已被盜用，請立即聯絡客服。\n\n"
+            "KOC Platform 團隊"
+        ),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[old_email],
+        fail_silently=False,
+    )
+    send_mail(
+        subject=subject,
+        message=(
+            f"{name} 您好，\n\n"
+            f"這個信箱已於 {changed_at} 設定為您帳號的 Email。\n"
+            "如果這不是您本人的操作，請聯絡客服。\n\n"
+            "KOC Platform 團隊"
+        ),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[new_email],
+        fail_silently=False,
+    )
+
+
 def send_bank_account_changed_email(name, recipients, bank_code, masked_account):
     """銀行帳戶被變更時通知本人，帳號只放末五碼。"""
     subject = "【KOC Platform】您的收款銀行帳戶已變更"
