@@ -3,8 +3,9 @@ from datetime import timedelta
 from urllib.parse import urlencode
 
 from django.conf import settings
+from api.account_security import email_changed, email_in_use, require_password, start_email_change
 from api.bank_accounts import (
-    bank_info_changed, deny_bank_change, mask_bank_account, notify_bank_change,
+    bank_info_changed, mask_bank_account, notify_bank_change,
     validate_bank_account_input, validate_bank_code_input,
 )
 from django.core.exceptions import ValidationError
@@ -162,13 +163,14 @@ def update_koc_profile(request):
         }, status=http_status.HTTP_404_NOT_FOUND)
 
     # 要先檢查，密碼錯就整筆都不存
-    bank_changed = False
     previous_email = user.email
-    if bank_info_changed({"bank_account": koc.bank_account, "bank_number": koc.bank_number}, data):
-        denied = deny_bank_change(f"koc:{koc.koc_id}", user.password, data.get('current_password'))
+    bank_changed = bank_info_changed({"bank_account": koc.bank_account, "bank_number": koc.bank_number}, data)
+    email_was_changed = email_changed(previous_email, data.get('email'))
+    if bank_changed or email_was_changed:
+        action = '變更 Email' if email_was_changed and not bank_changed else '變更銀行帳戶'
+        denied = require_password(f"koc:{koc.koc_id}", user.password, data.get('current_password'), action)
         if denied:
             return denied
-        bank_changed = True
 
     # 更新 User 表欄位
     if data.get('user_name'):
@@ -177,13 +179,22 @@ def update_koc_profile(request):
         user.display_name = data['display_name']
     if data.get('phone'):
         user.phone = data['phone']
-    if data.get('email'):
-        if User.objects.filter(email=data['email']).exclude(pk=user.pk).exists():
+    # Email 不在這裡直接變更：驗證碼寄到新信箱，輸入後才生效（見 api/account_security.py）
+    email_pending = None
+    if email_was_changed:
+        if email_in_use(user, data['email']):
             return Response({
                 "success": False,
                 "err": "此 email 已被使用"
             }, status=http_status.HTTP_400_BAD_REQUEST)
-        user.email = data['email']
+        try:
+            email_pending = start_email_change(user, user.display_name or user.name, data['email'])
+        except Exception:
+            logger.exception('變更 Email 驗證碼寄送失敗（user_id=%s）', user.user_id)
+            return Response({
+                "success": False,
+                "err": "驗證碼寄送失敗，請稍後再試；這次的修改都沒有儲存"
+            }, status=http_status.HTTP_502_BAD_GATEWAY)
     user.save()
 
     # 更新 KOC 表欄位
@@ -207,11 +218,11 @@ def update_koc_profile(request):
         notify_bank_change(
             user.display_name or user.name, [previous_email, user.email], koc.bank_number, koc.bank_account,
         )
-
     return Response({
         "success": True,
         "err": "",
-        "user_id": user.user_id
+        "user_id": user.user_id,
+        "email_pending": email_pending,
     }, status=http_status.HTTP_200_OK)
 
 # 獲取可申請代言列表    
@@ -1239,8 +1250,8 @@ def submit_tax_form_file(request):
             {'Bank_code': koc.bank_number, 'Bank_account': koc.bank_account},
             {'Bank_code': bank_code, 'Bank_account': bank_account},
         ):
-            denied = deny_bank_change(
-                f'koc:{koc.koc_id}', koc.user.password, request.data.get('Current_password'),
+            denied = require_password(
+                f'koc:{koc.koc_id}', koc.user.password, request.data.get('Current_password'), '變更銀行帳戶',
             )
             if denied:
                 return denied
@@ -2026,24 +2037,41 @@ def koc_apply(request):
             "err": "找不到對應的使用者"
         }, status=http_status.HTTP_404_NOT_FOUND)
 
+    # 申請表單也能改 Email，一樣要驗證密碼，否則 token 被偷的人可以從這裡接管帳號
+    previous_email = user.email
+    email_was_changed = email_changed(previous_email, data.get('email'))
+    if email_was_changed:
+        denied = require_password(f"user:{user.user_id}", user.password, data.get('current_password'), '變更 Email')
+        if denied:
+            return denied
+
     # 如果有填 name 或 email，直接更新 User 表
     user_updated = False
     if data.get('name'):
         user.display_name = data['name']
         user_updated = True
-    if data.get('email'):
-        # 檢查 email 是否被其他人用過
-        if User.objects.filter(email=data['email']).exclude(pk=user.pk).exists():
-            return Response({
-                "success": False,
-                "err": "此電子郵件已被使用"
-            }, status=http_status.HTTP_400_BAD_REQUEST)
-        user.email = data['email']
-        user_updated = True
+    # Email 不在這裡直接變更：驗證碼寄到新信箱，輸入後才生效
+    if email_was_changed and email_in_use(user, data['email']):
+        return Response({
+            "success": False,
+            "err": "此電子郵件已被使用"
+        }, status=http_status.HTTP_400_BAD_REQUEST)
     if user_updated:
         user.save()
 
     existing_koc = KOC.objects.filter(user=user).first()
+
+    email_pending = None
+    already_applied = existing_koc and existing_koc.approval_status in ['pending', 'approved']
+    if email_was_changed and not already_applied:
+        try:
+            email_pending = start_email_change(user, user.display_name or user.name, data['email'])
+        except Exception:
+            logger.exception('變更 Email 驗證碼寄送失敗（user_id=%s）', user.user_id)
+            return Response({
+                "success": False,
+                "err": "驗證碼寄送失敗，請稍後再試"
+            }, status=http_status.HTTP_502_BAD_GATEWAY)
 
     if existing_koc:
         if existing_koc.approval_status in ['pending', 'approved']:
@@ -2068,6 +2096,7 @@ def koc_apply(request):
             return Response({
                 "success": True,
                 "err": "",
+                "email_pending": email_pending,
                 "koc_id": existing_koc.koc_id,
                 "message": "已重新提交申請，請等待確認"
             }, status=http_status.HTTP_200_OK)
@@ -2090,6 +2119,7 @@ def koc_apply(request):
     return Response({
         "success": True,
         "err": "",
+        "email_pending": email_pending,
         "koc_id": koc.koc_id,
         "message": "申請已送出，請等待確認"
     }, status=http_status.HTTP_200_OK)

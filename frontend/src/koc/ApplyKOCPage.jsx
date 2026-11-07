@@ -2,6 +2,8 @@ import React, { useMemo, useState, useEffect } from "react";
 import { Check } from "lucide-react";
 import api from '../api/index';
 import { formatApiError } from '../errorMessage';
+import EmailChangeVerify from '../EmailChangeVerify';
+import { setToken } from '../authSession';
 
 const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -9,6 +11,11 @@ export default function ApplyKOCPage({ onSubmit, onViewIntro }) {
     const user_id = localStorage.getItem('userId'); // 每次渲染重新讀取，避免登入前就被凍結
     const [displayName, setDisplayName] = useState("");
     const [email, setEmail] = useState("");
+    // 這裡填的就是帳號的登入 Email，改掉要重新輸入密碼
+    const [accountEmail, setAccountEmail] = useState("");
+    const [emailPassword, setEmailPassword] = useState("");
+    const [pendingEmail, setPendingEmail] = useState("");
+    const emailChanged = Boolean(accountEmail) && email.trim().toLowerCase() !== accountEmail.trim().toLowerCase();
     const [fbUsername, setFbUsername] = useState("");
     const [fbUrl, setFbUrl] = useState("");
     const [igUsername, setIgUsername] = useState("");
@@ -56,6 +63,8 @@ export default function ApplyKOCPage({ onSubmit, onViewIntro }) {
                 if (res.data.success) {
                     setApplicationStatus(res.data.approval_status);
                     setRejectReason(res.data.reject_reason);
+                    setAccountEmail(res.data.email || "");
+                    setEmail((current) => current || res.data.email || "");
                 }
             } catch (err) {
                 console.error("查詢申請狀態失敗", err);
@@ -78,6 +87,10 @@ export default function ApplyKOCPage({ onSubmit, onViewIntro }) {
     const socialErrors = useMemo(() => !hasAnySocial, [hasAnySocial]);
 
     const handleSubmit = async () => {
+        if (emailChanged && !emailPassword) {
+            showToast("✗ 變更 Email 請輸入目前密碼");
+            return;
+        }
         setTouched({
             displayName: true,
             email: true,
@@ -130,6 +143,7 @@ export default function ApplyKOCPage({ onSubmit, onViewIntro }) {
                 user_id: user_id,
                 name: displayName.trim(),
                 email: email.trim(),
+                ...(emailChanged ? { current_password: emailPassword } : {}),
                 fb_account: fbUsername.trim() || '',
                 fb_url: fbUrl.trim() || '',
                 ig_account: igUsername.trim() || '',
@@ -139,6 +153,7 @@ export default function ApplyKOCPage({ onSubmit, onViewIntro }) {
             });
 
             if (res.data.success) {
+                if (res.data.email_pending) setPendingEmail(res.data.email_pending);
                 setSubmitState("success");
                 setShowSuccessModal(true);
             } else {
@@ -148,13 +163,33 @@ export default function ApplyKOCPage({ onSubmit, onViewIntro }) {
         } catch (err) {
             console.error('申請失敗', err);
             setSubmitState("idle");
-            showToast("送出失敗，請稍後再試");
+            showToast("✗ " + (formatApiError(err.response?.data?.err) || "送出失敗，請稍後再試"));
         }
     };
 
 
     return (
         <div className="animate-in fade-in duration-500 max-w-3xl p-4 md:p-0 mx-auto pb-12">
+            {pendingEmail && (
+                <div className="mb-6">
+                    <EmailChangeVerify
+                        pendingEmail={pendingEmail}
+                        onCancel={() => setPendingEmail("")}
+                        onConfirm={async (code) => {
+                            try {
+                                const res = await api.post('/user/email/confirm', { user_id, code });
+                                setToken("user", res.data.token);
+                                setAccountEmail(res.data.email);
+                                setEmail(res.data.email);
+                                setPendingEmail("");
+                                showToast("✓ Email 已變更");
+                            } catch (err) {
+                                throw new Error(formatApiError(err.response?.data?.err) || "驗證失敗，請稍後再試");
+                            }
+                        }}
+                    />
+                </div>
+            )}
             <div className="mb-8 md:mb-10 flex flex-col gap-2">
                 <h2 className="text-2xl md:text-[28px] font-display font-bold text-ink">我想成為 KOC</h2>
                 {onViewIntro && (
@@ -210,6 +245,16 @@ export default function ApplyKOCPage({ onSubmit, onViewIntro }) {
                                 onChange={(e) => setEmail(e.target.value)}
                                 onBlur={() => setTouched((p) => ({ ...p, email: true }))}
                             />
+                            {emailChanged && (
+                                <input
+                                    type="password"
+                                    autoComplete="current-password"
+                                    className={`${baseInputClass} mt-2`}
+                                    placeholder="這是您的登入 Email，變更請輸入目前密碼"
+                                    value={emailPassword}
+                                    onChange={(e) => setEmailPassword(e.target.value)}
+                                />
+                            )}
                         </div>
                     </div>
                 </div>

@@ -78,24 +78,24 @@ def _fingerprint(password_hash):
 
 
 def _load_subject(role, subject_id):
-    """回傳 (編號, 密碼雜湊)；帳號不存在或已停用回傳 None。"""
+    """回傳 (編號, 密碼雜湊, token 版本號)；帳號不存在或已停用回傳 None。"""
     from api.models import Admins, User, Vendor
 
     if role == VENDOR:
-        obj = Vendor.objects.filter(vendor_id=subject_id).only('vendor_id', 'password').first()
-        return (obj.vendor_id, obj.password) if obj else None
+        obj = Vendor.objects.filter(vendor_id=subject_id).only('vendor_id', 'password', 'token_version').first()
+        return (obj.vendor_id, obj.password, obj.token_version) if obj else None
     if role == ADMIN:
         obj = Admins.objects.filter(admin_id=subject_id).only('admin_id', 'password', 'status').first()
         if not obj or is_admin_disabled(obj):
             return None
-        return (obj.admin_id, obj.password)
+        return (obj.admin_id, obj.password, 0)
     if role == USER:
-        obj = User.objects.filter(user_id=subject_id).only('user_id', 'password').first()
-        return (obj.user_id, obj.password) if obj else None
+        obj = User.objects.filter(user_id=subject_id).only('user_id', 'password', 'token_version').first()
+        return (obj.user_id, obj.password, obj.token_version) if obj else None
     return None
 
 
-def issue_token(role, subject_id, password_hash, lifetime=TOKEN_LIFETIME):
+def issue_token(role, subject_id, password_hash, lifetime=TOKEN_LIFETIME, version=0):
     from rest_framework_simplejwt.tokens import AccessToken
 
     token = AccessToken()
@@ -103,11 +103,12 @@ def issue_token(role, subject_id, password_hash, lifetime=TOKEN_LIFETIME):
     token['role'] = role
     token['sub_id'] = str(subject_id)
     token['pwd'] = _fingerprint(password_hash)
+    token['ver'] = version
     return str(token)
 
 
 def issue_vendor_token(vendor):
-    return issue_token(VENDOR, vendor.vendor_id, vendor.password)
+    return issue_token(VENDOR, vendor.vendor_id, vendor.password, version=vendor.token_version)
 
 
 def issue_admin_token(admin):
@@ -115,7 +116,7 @@ def issue_admin_token(admin):
 
 
 def issue_user_token(user):
-    return issue_token(USER, user.user_id, user.password)
+    return issue_token(USER, user.user_id, user.password, version=user.token_version)
 
 
 def verify_token(raw_token):
@@ -132,6 +133,9 @@ def verify_token(raw_token):
         return None
     subject = _load_subject(role, subject_id)
     if not subject or token.get('pwd') != _fingerprint(subject[1]):
+        return None
+    # 這個欄位上線前發的 token 沒有 ver，視為 0，部署時不會把所有人登出
+    if token.get('ver', 0) != subject[2]:
         return None
     return role, str(subject[0])
 

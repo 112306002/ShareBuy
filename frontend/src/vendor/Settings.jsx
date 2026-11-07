@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { getVendorProfile, updateVendorProfile } from '../api/vendor'
+import { confirmVendorEmailChange, getVendorProfile, updateVendorProfile } from '../api/vendor'
+import EmailChangeVerify from '../EmailChangeVerify'
+import { updateVendorToken } from '../vendorSession'
 import { API_BASE_URL } from '../config'
 import BankCodeInput from '../BankCodeInput'
 import { BANKS } from '../bankCodes'
@@ -168,6 +170,11 @@ export default function Settings() {
   const [savedBank, setSavedBank] = useState({ code: '', name: '', masked: '' })
   const [changingBank, setChangingBank] = useState(false)
   const [bankPassword, setBankPassword] = useState('')
+  // 改 Email 要重新輸入密碼：Email 是忘記密碼的收件地址
+  const [savedEmail, setSavedEmail] = useState('')
+  const [emailPassword, setEmailPassword] = useState('')
+  const [pendingEmail, setPendingEmail] = useState('')
+  const emailChanged = Boolean(profile.email.trim()) && profile.email.trim().toLowerCase() !== savedEmail.trim().toLowerCase()
   const storeWindowRef = useRef(null)
   const pageRef = useRef(null)
   const [activeSection, setActiveSection] = useState(SETTINGS_SECTIONS[0].id)
@@ -232,6 +239,7 @@ export default function Settings() {
           bank_account_name:
             vendor.bank_account_name || '',
         })
+        setSavedEmail(vendor.email || '')
         setSavedBank({
           code: vendor.bank_code || '',
           name: vendor.bank_account_name || '',
@@ -424,6 +432,11 @@ export default function Settings() {
         return
       }
 
+      if (emailChanged && !bankPassword && !emailPassword) {
+        setError('變更 Email 請輸入目前密碼')
+        return
+      }
+
       if (changingBank) {
         if (!BANKS.some(bank => bank.code === profile.bank_code)) {
           setError('請從清單選擇銀行')
@@ -446,7 +459,7 @@ export default function Settings() {
         }
       }
 
-      await updateVendorProfile({
+      const res = await updateVendorProfile({
         vendor_id: vendorId,
 
         company_name:
@@ -491,10 +504,17 @@ export default function Settings() {
               bank_code: profile.bank_code.trim(),
               bank_account: profile.bank_account.trim(),
               bank_account_name: profile.bank_account_name.trim(),
-              current_password: bankPassword,
             }
           : {}),
+        ...(changingBank || emailChanged ? { current_password: bankPassword || emailPassword } : {}),
       })
+
+      setEmailPassword('')
+      if (res.data.email_pending) {
+        // Email 要等新信箱的驗證碼確認後才變更，欄位先顯示原本的
+        setPendingEmail(res.data.email_pending)
+        setProfile(previous => ({ ...previous, email: savedEmail }))
+      }
 
       if (changingBank) {
         const newAccount = profile.bank_account.trim()
@@ -631,6 +651,38 @@ export default function Settings() {
                   onChange={handleProfileChange}
                   placeholder="example@email.com"
                 />
+
+                {pendingEmail && (
+                  <div className="md:col-span-2">
+                    <EmailChangeVerify
+                      pendingEmail={pendingEmail}
+                      onCancel={() => setPendingEmail('')}
+                      onConfirm={async code => {
+                        try {
+                          const res = await confirmVendorEmailChange({ vendor_id: vendorId, code })
+                          updateVendorToken(res.data.token)
+                          setSavedEmail(res.data.email)
+                          setProfile(previous => ({ ...previous, email: res.data.email }))
+                          setPendingEmail('')
+                          setMessage('Email 已變更，其他裝置的登入已失效')
+                        } catch (err) {
+                          throw new Error(err.response?.data?.err || '驗證失敗，請稍後再試')
+                        }
+                      }}
+                    />
+                  </div>
+                )}
+
+                {emailChanged && (
+                  <Input
+                    label="目前密碼（變更 Email 需要驗證）"
+                    type="password"
+                    value={emailPassword}
+                    onChange={event => setEmailPassword(event.target.value)}
+                    autoComplete="current-password"
+                    placeholder="請輸入登入密碼"
+                  />
+                )}
 
                 <Input
                   label="統一編號"
