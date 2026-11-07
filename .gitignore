@@ -14,3 +14,7 @@ venv/
 
 # 系統暫存檔
 .DS_Store
+
+# 宣傳影片輸出檔（檔案大，不進版控）
+promo-video/*.mp4
+promo-video/*.part.mp4

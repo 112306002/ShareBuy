@@ -1,0 +1,226 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  html,body{margin:0;padding:0;background:#F4F3F9;overflow:hidden}
+  svg{display:block}
+  text{font-family:"Noto Serif CJK TC","Noto Serif CJK SC",serif}
+</style></head>
+<body>
+<svg id="svg" width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <defs>
+    <pattern id="grid" width="54" height="54" patternUnits="userSpaceOnUse">
+      <path d="M54 0H0V54" fill="none" stroke="#E4E2EC" stroke-width="2"/>
+    </pattern>
+    <filter id="ink" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence id="turb" type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="3"/>
+      <feDisplacementMap in="SourceGraphic" scale="3.2" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+  <rect width="1080" height="1920" fill="#F4F3F9"/>
+  <rect width="1080" height="1920" fill="url(#grid)"/>
+
+  <g id="ads"></g>
+
+  <g id="inkLayer" filter="url(#ink)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path id="main" stroke="#6E64AF" stroke-width="7" pathLength="1"/>
+    <path id="ring" stroke="#6E64AF" stroke-width="7" pathLength="1"/>
+    <g id="people"></g>
+    <path id="word" stroke="#6E64AF" stroke-width="13" pathLength="1" transform="translate(92 692) scale(0.5)"
+      d="M 48 255 C 60 285 90 297 122 297 C 165 297 200 280 200 248 C 200 210 175 195 140 182 C 100 168 62 155 62 112 C 62 72 90 48 128 48 C 160 48 190 62 198 92 L 297 55 L 297 297 L 297 160 C 315 148 345 145 380 145 C 415 145 430 170 430 210 L 430 297 L 662 280 C 640 297 620 298 595 298 C 545 298 518 262 518 222 C 518 180 548 146 595 146 C 630 146 662 165 665 190 L 665 145 L 665 275 C 665 290 678 298 692 300 L 775 145 L 775 297 L 775 190 C 790 160 820 147 855 147 C 880 147 895 155 905 165 L 940 225 L 1050 225 C 1052 175 1025 138 995 138 C 958 138 935 172 935 220 C 935 268 962 300 1002 300 C 1030 300 1052 292 1068 282 L 1155 297 L 1155 55 L 1235 55 C 1275 55 1285 80 1285 110 C 1285 145 1265 168 1230 170 L 1155 170 L 1245 170 C 1285 172 1302 205 1302 235 C 1302 275 1280 297 1240 297 L 1395 110 L 1395 230 C 1395 272 1420 290 1460 290 C 1500 290 1525 272 1525 230 L 1525 110 L 1610 150 L 1702 285 L 1755 150 L 1702 285 C 1690 340 1665 385 1618 392"/>
+    <g id="faces" stroke="#A8803A" transform="translate(92 692) scale(0.5)">
+      <path id="smile" stroke-width="13" pathLength="1" d="M 1358 318 Q 1460 395 1562 318"/>
+      <path id="face1" stroke-width="10" pathLength="1" d="M 1398 93 A 38 38 0 1 1 1398.1 93 M 1383 66 L 1383 67 M 1413 66 L 1413 67 M 1382 82 Q 1398 94 1414 82"/>
+      <path id="face2" stroke-width="10" pathLength="1" d="M 1520 93 A 38 38 0 1 1 1520.1 93 M 1505 66 L 1505 67 M 1535 66 L 1535 67 M 1504 82 Q 1520 94 1536 82"/>
+    </g>
+  </g>
+
+  <g id="brand" opacity="0">
+    <image id="png" href="../frontend/src/assets/ShareBuy.png" x="92" y="692" width="896" height="216.5"/>
+    <text id="tag" x="540" y="1010" text-anchor="middle" font-size="56" font-weight="600" fill="#1F1D2B" letter-spacing="1">Discover. Share. <tspan fill="#A8803A" font-style="italic">Earn.</tspan></text>
+  </g>
+  <circle id="dot" r="15" fill="#A8803A" opacity="0"/>
+
+  <text id="sub" x="540" y="1520" text-anchor="middle" font-size="54" font-weight="600" fill="#504785" letter-spacing="3"></text>
+
+  <!-- hidden sampler -->
+  <path id="sampler" d="" fill="none" stroke="none"/>
+</svg>
+<script>
+const NS='http://www.w3.org/2000/svg';
+const $=id=>document.getElementById(id);
+const N=700;
+
+// ---------- seeded random ----------
+function rng(seed){let s=seed>>>0;return()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296;}}
+
+// ---------- geometry helpers ----------
+function sample(d){
+  const p=$('sampler'); p.setAttribute('d',d);
+  const L=p.getTotalLength(), out=[];
+  for(let i=0;i<N;i++){const q=p.getPointAtLength(L*i/(N-1));out.push([q.x,q.y]);}
+  return out;
+}
+function toD(pts){let s='M'+pts[0][0].toFixed(1)+' '+pts[0][1].toFixed(1);for(let i=1;i<pts.length;i++)s+='L'+pts[i][0].toFixed(1)+' '+pts[i][1].toFixed(1);return s;}
+const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+const prog=(t,a,b)=>clamp((t-a)/(b-a));
+const ease=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const easeOut=x=>1-Math.pow(1-x,3);
+const lerp=(a,b,x)=>a+(b-a)*x;
+
+// smooth noise per index for the "tangle" in the middle of a morph
+const tangle=(()=>{const r=rng(11);const k=[];for(let i=0;i<24;i++)k.push([r()*2-1,r()*2-1]);
+  return i=>{const u=i/(N-1)*23,j=Math.floor(u),f=u-j,a=k[j],b=k[Math.min(j+1,23)],s=f*f*(3-2*f);return[lerp(a[0],b[0],s),lerp(a[1],b[1],s)];};})();
+function morph(A,B,x,amp=90){
+  const e=ease(x), w=Math.sin(Math.PI*x)*amp;
+  return A.map((a,i)=>{const n=tangle(i);const sw=Math.sin(i/N*Math.PI*6+x*4)*w*0.35;
+    return[lerp(a[0],B[i][0],e)+n[0]*w+sw, lerp(a[1],B[i][1],e)+n[1]*w-sw];});
+}
+function xf(P,cx,cy,s,dx,dy){return P.map(p=>[cx+(p[0]-cx)*s+dx, cy+(p[1]-cy)*s+dy]);}
+
+// ---------- shapes ----------
+const PHONE='M540 1180 H400 Q350 1180 350 1130 V510 Q350 460 400 460 H680 Q730 460 730 510 V1130 Q730 1180 680 1180 H540';
+const SHOP=(()=>{let d='M380 900 V700 L360 700 L380 620';for(let i=0;i<8;i++){const x0=380+i*40;d+=` Q${x0+20} 588 ${x0+40} 620`;}
+  return d+' L720 700 L700 700 V900 H580 V810 H500 V900 H380';})();
+const CAMERA='M540 840 H390 Q360 840 360 810 V640 Q360 610 390 610 H450 L470 580 H560 L580 610 H690 Q720 610 720 640 V810 Q720 840 690 840 H540 V810 A85 85 0 1 1 540.1 810';
+const CART='M360 640 H415 L470 845 H680 L715 700 H432 L470 845 L495 880 A22 22 0 1 1 494.9 880 L655 880 A22 22 0 1 1 654.9 880';
+const HEART=(()=>{let d='';for(let i=0;i<=200;i++){const t=i/200*Math.PI*2;const x=540+13*16*Math.pow(Math.sin(t),3);
+  const y=800-13*(13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t));d+=(i?'L':'M')+x.toFixed(1)+' '+y.toFixed(1);}return d;})();
+const SCRIB=(()=>{const r=rng(5);let pts=[];for(let i=0;i<46;i++)pts.push([380+r()*320,500+i*14+r()*60]);
+  let d='M'+pts[0].join(' ');for(let i=1;i<pts.length;i++){const p=pts[i-1],q=pts[i];d+=` Q${p[0]} ${q[1]} ${q[0]} ${q[1]}`;}return d;})();
+const RING='M540 560 A250 250 0 1 1 539.9 560';
+const LINE='M92 810 L988 810';
+
+const S={};
+for(const [k,d] of Object.entries({PHONE,SHOP,CAMERA,CART,HEART,SCRIB,RING,LINE})) S[k]=sample(d);
+
+// ---------- people ----------
+const PERSON='M-62 170 Q-72 70 -40 14 A42 42 0 1 1 40 14 Q72 70 62 170 Z';
+const people=[];
+for(let i=0;i<3;i++){
+  const g=document.createElementNS(NS,'g');
+  const p=document.createElementNS(NS,'path');p.setAttribute('d',PERSON);p.setAttribute('stroke','#6E64AF');p.setAttribute('stroke-width','7');p.setAttribute('pathLength','1');p.setAttribute('vector-effect','non-scaling-stroke');
+  const f=document.createElementNS(NS,'path');f.setAttribute('d','M-15 -10 L-15 -9 M15 -10 L15 -9 M-17 8 Q0 22 17 8');f.setAttribute('stroke','#6E64AF');f.setAttribute('stroke-width','7');f.setAttribute('vector-effect','non-scaling-stroke');
+  g.appendChild(p);g.appendChild(f);$('people').appendChild(g);people.push({g,p,f});
+}
+const ROW=[[270,1105],[540,1105],[810,1105]];
+const ON_RING=[[324,895],[540,520],[756,895]];
+const DRAW_AT=[13.0,18.0,23.0];
+
+// ---------- ads ----------
+const ads=[];
+(()=>{const r=rng(21);const times=[1.0,1.7,2.3,2.8,3.2,3.55,3.85,4.1,4.32,4.52,4.7,4.86,5.0,5.13,5.25,5.36,5.46];
+  const labels=['SALE','AD','限時','AD','HOT','AD','SALE','AD','限時','AD','AD','HOT','AD','SALE','AD','AD','AD'];
+  times.forEach((tm,i)=>{
+    const g=document.createElementNS(NS,'g');
+    g.innerHTML=`<rect x="-140" y="-72" width="280" height="144" rx="16" fill="#FFFFFF" stroke="#948DC4" stroke-width="3"/>
+      <rect x="-124" y="-56" width="104" height="112" rx="10" fill="#ECEAF6"/>
+      <path d="M-124 40 L-88 0 L-60 26 L-44 12 L-20 40" fill="none" stroke="#DCD7F0" stroke-width="5" stroke-linejoin="round"/>
+      <rect x="-4" y="-46" width="112" height="16" rx="8" fill="#DCD7F0"/>
+      <rect x="-4" y="-18" width="80" height="16" rx="8" fill="#ECEAF6"/>
+      <rect x="-4" y="22" width="${labels[i].length>2?84:60}" height="34" rx="17" fill="#F5EAD0"/>
+      <text x="${labels[i].length>2?38:26}" y="47" text-anchor="middle" font-size="22" font-weight="600" fill="#7A5A1E" style="font-family:'Noto Sans CJK TC',sans-serif">${labels[i]}</text>`;
+    $('ads').appendChild(g);
+    ads.push({g,tm,x:455+r()*170,y:560+r()*520,rot:(r()*2-1)*9});
+  });})();
+
+// ---------- subtitles ----------
+const SUBS=[[0.6,4.8,'今天又滑過幾則廣告？'],[5.6,11.8,'你真正會買的，是朋友說好用的那個'],[12.6,16.8,'品牌，找不到真實的聲音'],
+  [17.6,21.8,'小創作者，接不到合作'],[22.6,25.9,'消費者，不知道該相信誰'],[26.7,30.8,'如果把三個人連在一起呢？'],[36.6,39.5,'Discover｜發現你喜歡的品牌']];
+
+// ---------- frame ----------
+function setLine(el,pts,drawP=1,op=1){
+  if(!pts||op<=0.001){el.setAttribute('opacity',0);return;}
+  el.setAttribute('d',toD(pts));el.setAttribute('opacity',op);
+  el.setAttribute('stroke-dasharray','1 1');el.setAttribute('stroke-dashoffset',(1-drawP).toFixed(4));
+}
+function mainState(t){
+  if(t<7) return [S.PHONE, prog(t,0,1.0)];
+  if(t<8) return [morph(S.PHONE,S.SCRIB,prog(t,7,8)),1];
+  if(t<9.2) return [S.SCRIB,1];
+  if(t<10.3) return [morph(S.SCRIB,S.HEART,prog(t,9.2,10.3)),1];
+  if(t<12){const b=1+0.07*Math.sin(Math.PI*prog(t,10.6,11.0));return [xf(S.HEART,540,800,b,0,0),1];}
+  if(t<12.9) return [morph(S.HEART,S.SHOP,prog(t,12,12.9)),1];
+  if(t<17) return [S.SHOP,1];
+  if(t<17.9) return [morph(S.SHOP,S.CAMERA,prog(t,17,17.9)),1];
+  if(t<22) return [S.CAMERA,1];
+  if(t<22.9) return [morph(S.CAMERA,S.CART,prog(t,22,22.9)),1];
+  const k=ease(prog(t,26,27.6));
+  return [xf(S.CART,540,780,lerp(1,0.55,k),0,lerp(0,40,k)),1];
+}
+let mainOp=1;
+window.render=function(t){
+  $('turb').setAttribute('seed',1+Math.floor(t*8)%5);
+
+  // main line
+  let [mp,md]=mainState(t);
+  let op=1-prog(t,31,31.5);
+  if(t>=36.8){mp=S.PHONE;md=easeOut(prog(t,36.8,38.1));op=1;}
+  setLine($('main'),mp,md,op);
+
+  // ads
+  ads.forEach(a=>{
+    const ap=prog(t,a.tm,a.tm+0.14); const fade=1-prog(t,7.9+((a.x*7)%10)/10,8.9);
+    if(ap<=0||fade<=0){a.g.setAttribute('opacity',0);return;}
+    const s=lerp(0.6,0.84,easeOut(ap)) * (1+0.05*Math.sin(Math.PI*ap));
+    a.g.setAttribute('opacity',fade);a.g.setAttribute('transform',`translate(${a.x} ${a.y}) rotate(${a.rot}) scale(${s})`);
+  });
+
+  // people
+  const mk=ease(prog(t,26,27.6)); const pfade=1-prog(t,31,31.5);
+  people.forEach((P,i)=>{
+    const dp=prog(t,DRAW_AT[i],DRAW_AT[i]+1.1);
+    if(dp<=0||pfade<=0){P.g.setAttribute('opacity',0);return;}
+    const x=lerp(ROW[i][0],ON_RING[i][0],mk)+(i===1?-Math.sin(Math.PI*mk)*200:0), y=lerp(ROW[i][1],ON_RING[i][1],mk), s=lerp(0.9,0.72,mk)*(1-0.25*prog(t,31,31.5));
+    P.g.setAttribute('opacity',pfade);P.g.setAttribute('transform',`translate(${x} ${y}) scale(${s})`);
+    P.p.setAttribute('stroke-dasharray','1 1');P.p.setAttribute('stroke-dashoffset',1-easeOut(dp));
+    P.f.setAttribute('opacity',prog(t,DRAW_AT[i]+0.9,DRAW_AT[i]+1.15));
+  });
+
+  // ring: draw, then open into a line, then retract to the left
+  if(t<27.4) setLine($('ring'),null);
+  else if(t<31) setLine($('ring'),S.RING,easeOut(prog(t,27.4,29.0)));
+  else if(t<31.9) setLine($('ring'),morph(S.RING,S.LINE,prog(t,31,31.9),60),1);
+  else setLine($('ring'),S.LINE,1-ease(prog(t,31.9,32.4)),t<32.4?1:0);
+
+  // word written in one line, then gold smile + faces
+  const wp=prog(t,32.0,33.9), wfade=1-prog(t,34.5,35.1);
+  $('word').setAttribute('stroke-dasharray','1 1');$('word').setAttribute('stroke-dashoffset',1-ease(wp));
+  $('word').setAttribute('opacity',wp>0?wfade:0);
+  $('smile').setAttribute('stroke-dasharray','1 1');$('smile').setAttribute('stroke-dashoffset',1-easeOut(prog(t,33.8,34.3)));
+  ['face1','face2'].forEach((f,i)=>{const fp=prog(t,33.9+i*0.15,34.35+i*0.15);$(f).setAttribute('stroke-dasharray','1 1');$(f).setAttribute('stroke-dashoffset',1-easeOut(fp));});
+  $('faces').setAttribute('opacity',t>33.8?wfade:0);
+
+  // brand image + tagline, then shrink into a gold dot
+  const bin=prog(t,34.4,35.0), bout=ease(prog(t,35.6,36.2));
+  const tagIn=easeOut(prog(t,34.9,35.5));
+  $('brand').setAttribute('opacity',bin*(1-bout));
+  $('brand').setAttribute('transform',`translate(540 860) scale(${lerp(1,0.05,bout)}) translate(-540 -860)`);
+  $('tag').setAttribute('opacity',tagIn);$('tag').setAttribute('transform',`translate(0 ${(1-tagIn)*18})`);
+
+  // gold dot: appears, rolls down to the phone's start point
+  const dIn=prog(t,35.95,36.15), roll=ease(prog(t,36.25,36.85));
+  $('dot').setAttribute('opacity',t>35.9?dIn:0);
+  $('dot').setAttribute('cx',540);$('dot').setAttribute('cy',lerp(860,1180,roll)+(-Math.sin(Math.PI*roll)*60));
+
+  // subtitle
+  const sub=$('sub');let shown=false;
+  for(const [a,b,txt] of SUBS){ if(t>=a&&t<b){const fi=easeOut(prog(t,a,a+0.4)),fo=1-prog(t,b-0.3,b);
+      sub.textContent=txt;sub.setAttribute('opacity',fi*fo);sub.setAttribute('transform',`translate(0 ${(1-fi)*14})`);shown=true;}}
+  if(!shown) sub.setAttribute('opacity',0);
+};
+window.ready=true;
+render(0);
+
+// ---------- 播放模式：直接用瀏覽器打開就會循環播放（v2 節奏，31 秒） ----------
+// 輸出影片時網址會帶 ?render，這段就不會執行，改由輸出程式一格一格呼叫 render(t)。
+const TIMEMAP=[[0,0],[8,12],[17,26],[20.5,31],[24.2,35.0],[24.7,35.5],[27.5,35.5],[31.0,39.0]];
+function toOrig(t){for(let i=1;i<TIMEMAP.length;i++){const [a,oa]=TIMEMAP[i-1],[b,ob]=TIMEMAP[i];if(t<=b)return oa+(ob-oa)*(t-a)/(b-a);}return 39;}
+if(!location.search.includes('render')){
+  const svg=$('svg');
+  const fit=()=>{const k=Math.min(innerWidth/1080,innerHeight/1920);svg.style.width=1080*k+'px';svg.style.height=1920*k+'px';svg.style.margin='0 auto';};
+  addEventListener('resize',fit);fit();
+  const t0=performance.now();
+  (function loop(now){render(toOrig(((now-t0)/1000)%31));requestAnimationFrame(loop);})(t0);
+}
+</script>
+</body></html>
