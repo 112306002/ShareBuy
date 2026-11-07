@@ -17,6 +17,7 @@ import httpx
 import opencc
 import google.generativeai as genai
 import numpy as np
+from allowed_phrases import is_allowed_phrase, prompt_examples
 from rules import detect_violations, applicable_groups, CATEGORY_NAMES
 
 app = FastAPI(title="廣告文案品質檢測系統 API", version="1.1.0")
@@ -293,6 +294,7 @@ def build_highlighted_segments(text, violations, gray_areas):
 
 def build_compliance_prompt(text, violations, category, retrieved_cases=None):
     cat_name = CATEGORY_NAMES.get(category, "食品")
+    allowed_examples = prompt_examples(category) or "（這個類別沒有通用的允許清單，依法規判斷）"
     violation_summary = (
         f"規則引擎已偵測到的明確違規詞：{'、'.join(v['word'] for v in violations)}"
         if violations else "規則引擎未偵測到明確違規詞。"
@@ -324,16 +326,27 @@ def build_compliance_prompt(text, violations, category, retrieved_cases=None):
 {cases_block}
 你的任務分三部分：
 1. semantic_risks：找出語意層級「明確違規」的問題（即使規則引擎沒抓到字面詞）。
-2. gray_areas：判讀「灰色地帶」。這些不是固定禁用詞，而是需要靠語意與舉證可能性判斷的踩線說法，例如「1瓶抵12瓶」這類無法舉證的誇大數字、「業界唯一」這類排他宣稱、「7天有感」這類時效宣稱、暗示性療效、見證式宣稱、體感變化描述（如代謝變快、體態改善、氣色變好）等。請盡可能寬鬆地判讀，只要片段本身缺乏具體舉證依據、帶有誇大或暗示效果的語氣，就應列為 gray_areas，即使同一句話裡也包含被規則引擎抓到的明確違規詞（兩者可以並存，不互斥，請針對句子中不同片段分別標註）。除非文案完全平鋪直敘、毫無任何主觀效果宣稱，否則 gray_areas 通常不應為空陣列。
+2. gray_areas：判讀「灰色地帶」。這些不是固定禁用詞，而是需要靠語意與舉證可能性判斷的踩線說法，例如「1瓶抵12瓶」這類無法舉證的誇大數字、「業界唯一」這類排他宣稱、「7天有感」這類時效宣稱，以及暗示預防、改善、治療疾病或改變身體結構的說法（例如暗示瘦身、改善血糖、長出頭髮）。同一句話裡也可以同時有規則引擎抓到的違規詞，請針對不同片段分別標註。
 3. suggestions / compliant_alternatives：提供修改方向與合規替代詞句。
+
+【不要標為 gray_areas 的內容】
+- 法規明列通常可以使用的說法，以及加上一般強調語的同義說法。{cat_name}的例子：{allowed_examples}。
+- 一般使用經驗與感受：使用多久、在什麼時候用、口味、香味、質地、好不好用、喜不喜歡。
+- 客觀事實：容量、成分含量、價格、包裝、產地、使用方式。
+- 購買行為：回購、推薦給朋友、家人也喜歡吃。
+只有當片段宣稱或暗示生理、療效、身體結構的改變，而且超出上面的允許範圍時，才列為 gray_areas。
+如果你的判斷理由是「雖然是允許的說法，但仍需注意……」，代表它不是灰色地帶，請不要列出。
+沒有踩線的片段時，gray_areas 就是空陣列 []，這是正常結果，不需要為了找出問題而硬標。
 
 【極重要規則】gray_areas 裡的 "phrase" 欄位，一定要是直接從上面【待審文案】中逐字複製出來的一小段真實文字，長度通常 2 到 15 個字。絕對禁止把下面 JSON 範例格式裡的說明文字（例如「從文案中擷取的原始片段」這幾個字）當作答案抄進去，那只是欄位說明，不是範例答案。如果你在文案裡找不到任何值得標記的片段，就把 gray_areas 設為空陣列 []，不要硬湊。
 
-舉例一：如果【待審文案】是「本產品三天有感，讓你代謝變快，體態更輕盈」，正確的 gray_areas 應該長這樣：
+舉例一：如果【待審文案】是「本產品三天有感，喝完腰圍小一圈」，正確的 gray_areas 應該長這樣：
 [
   {{"phrase": "三天有感", "label": "時效宣稱", "reason": "缺乏具體實驗數據佐證，屬於誇大時效宣稱", "law_ref": "食安法第28條第1項"}},
-  {{"phrase": "代謝變快", "label": "體感變化描述", "reason": "暗示生理機能改變，屬於誇大不實描述", "law_ref": "食安法第28條第1項"}}
+  {{"phrase": "喝完腰圍小一圈", "label": "暗示改變身體外觀", "reason": "暗示瘦身，涉及改變身體外觀的功能", "law_ref": "食安法第28條第1項"}}
 ]
+
+舉例三：如果【待審文案】是「每天早上一杯，精神旺盛，味道是淡淡的茶香，已經回購第二罐」，正確的 gray_areas 是 []：精神旺盛是食品通常可使用的說法，其他是口味和購買經驗。
 
 舉例二：如果【待審文案】是「1瓶抵12瓶效果，業界唯一獨家配方，用過都說有感」，正確的 gray_areas 應該長這樣：
 [
@@ -541,6 +554,10 @@ def call_llm(text, violations, category, verify_alternatives=True):
         # 這裡驗證 phrase 是否真的是原文的一部分，不是的話直接捨棄，
         # 避免在畫面上出現「從文案中擷取的原始片段」這種假資料。
         if not phrase or phrase not in text:
+            continue
+        # 法規明列可以使用的說法：模型常常承認「雖然允許但仍需注意」還是標出來，由程式直接排除。
+        # 命中禁用詞的不放行
+        if not detect_violations(phrase, category) and is_allowed_phrase(phrase, category):
             continue
         gray_areas.append({
             "phrase": phrase,
