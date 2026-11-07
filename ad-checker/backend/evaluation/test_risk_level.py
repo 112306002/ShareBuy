@@ -27,6 +27,9 @@ class RiskLevelTests(unittest.TestCase):
     def test_gray_area_is_low_however_many(self):
         self.assertEqual(main.get_risk_level([], [GRAY] * 6), 'low')
 
+    def test_medical_gray_area_is_high(self):
+        self.assertEqual(main.get_risk_level([], [{**GRAY, 'medical': True}]), 'high')
+
     def test_worst_finding_wins(self):
         self.assertEqual(main.get_risk_level([DANGER, WARNING], [GRAY], ['x']), 'high')
         self.assertEqual(main.get_risk_level([WARNING], [GRAY]), 'medium')
@@ -65,6 +68,11 @@ class AnalyzeEndpointTests(unittest.TestCase):
         self.assertEqual(data['risk_level'], 'none')
         self.assertEqual(data['semantic_count'], 0)
 
+    def test_medical_claim_in_food_is_high(self):
+        data = self._analyze('喝了血糖都正常了', gray_areas=[{**GRAY, 'phrase': '血糖都正常了', 'medical': True}])
+        self.assertEqual(data['risk_level'], 'high')
+        self.assertTrue(data['gray_areas'][0]['medical'])
+
     def test_gray_only_is_low(self):
         data = self._analyze('三天有感喔', gray_areas=[GRAY])
         self.assertEqual(data['risk_level'], 'low')
@@ -73,6 +81,13 @@ class AnalyzeEndpointTests(unittest.TestCase):
         data = self._analyze('這款食品可以治療感冒', llm_error=RuntimeError('503'))
         self.assertEqual(data['risk_level'], 'high')
         self.assertIsNone(data['ai_analysis'])
+
+    def test_ai_failure_with_no_rule_findings_is_unverified_not_safe(self):
+        data = self._analyze('喝了之後整個人都不一樣了', llm_error=RuntimeError('503'))
+        self.assertEqual(data['risk_level'], 'unverified')
+
+    def test_ai_failure_still_shows_rule_findings(self):
+        self.assertEqual(self._analyze('這款食品可以治療感冒', llm_error=RuntimeError('503'))['risk_level'], 'high')
 
     def test_score_is_kept_for_old_clients(self):
         self.assertIn('score', self._analyze('味道很好'))

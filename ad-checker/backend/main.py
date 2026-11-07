@@ -198,6 +198,7 @@ class GrayArea(BaseModel):
     reason: str
     law_ref: str = ""
     severity: str = "gray"
+    medical: bool = False
 
 
 class AIAnalysis(BaseModel):
@@ -229,12 +230,18 @@ def calc_score(violations, gray_areas):
     return max(0, 100 - danger * 18 - warning * 8 - gray * 5)
 
 
+# 不得宣稱醫療效能的產品類別（醫療效能的罰鍰是 60 萬元起，比一般誇大重很多）
+MEDICAL_CLAIM_BANNED_CATEGORIES = {"food", "cosmetic", "other"}
+
+
 def get_risk_level(violations, gray_areas, semantic_risks=()):
     """
     風險等級看「最嚴重的發現」，不看分數：廣告違規不是累積到一定數量才算，一句就可能被罰。
-    LLM 判定的語意風險先算中度，不直接算高風險，等評測確認誤報率再調整。
+    LLM 標出涉及醫療效能的片段算高風險；其他語意風險先算中度，避免誤報直接變成高風險。
     """
     if any(v["severity"] == "danger" for v in violations):
+        return "high"
+    if any(g.get("medical") for g in gray_areas):
         return "high"
     if violations or semantic_risks:
         return "medium"
@@ -336,6 +343,8 @@ def build_compliance_prompt(text, violations, category, retrieved_cases=None):
 - 購買行為：回購、推薦給朋友、家人也喜歡吃。
 只有當片段宣稱或暗示生理、療效、身體結構的改變，而且超出上面的允許範圍時，才列為 gray_areas。
 如果你的判斷理由是「雖然是允許的說法，但仍需注意……」，代表它不是灰色地帶，請不要列出。
+
+【medical 欄位】片段宣稱或暗示能預防、減輕、改善或治療疾病、症狀、檢查數值時填 true，例如改善血糖、三高、肝指數、過敏、掉髮、痘痘、失眠；只是一般感受或外觀描述時填 false。
 沒有踩線的片段時，gray_areas 就是空陣列 []，這是正常結果，不需要為了找出問題而硬標。
 
 【極重要規則】gray_areas 裡的 "phrase" 欄位，一定要是直接從上面【待審文案】中逐字複製出來的一小段真實文字，長度通常 2 到 15 個字。絕對禁止把下面 JSON 範例格式裡的說明文字（例如「從文案中擷取的原始片段」這幾個字）當作答案抄進去，那只是欄位說明，不是範例答案。如果你在文案裡找不到任何值得標記的片段，就把 gray_areas 設為空陣列 []，不要硬湊。
@@ -364,7 +373,8 @@ def build_compliance_prompt(text, violations, category, retrieved_cases=None):
       "phrase": "（從【待審文案】逐字複製的真實片段）",
       "label": "風險類型（如：誇大數字宣稱／排他宣稱／時效宣稱／暗示療效／見證宣稱）",
       "reason": "為何屬於灰色地帶、有何開罰風險",
-      "law_ref": "相關法規條文"
+      "law_ref": "相關法規條文",
+      "medical": false
     }}
   ],
   "suggestions": ["具體修改建議1", "修改建議2", "修改建議3"],
@@ -565,6 +575,8 @@ def call_llm(text, violations, category, verify_alternatives=True):
             "reason": ga.get("reason", ""),
             "law_ref": ga.get("law_ref", ""),
             "severity": "gray",
+            # 食品、化粧品不得宣稱醫療效能，涉及的話直接算高風險；藥品、醫療器材經核准可以宣稱
+            "medical": category in MEDICAL_CLAIM_BANNED_CATEGORIES and ga.get("medical") is True,
         })
 
     ai_dict = {
@@ -629,6 +641,9 @@ def analyze(req: AnalyzeRequest, x_aicheck_token: Optional[str] = Header(default
     score = calc_score(violations, gray_areas)
     semantic_risks = [risk for risk in (ai_result.semantic_risks if ai_result else []) if risk.strip()]
     risk_level = get_risk_level(violations, gray_areas, semantic_risks)
+    # AI 沒完成時只剩關鍵字比對，抓不到見證、暗示這類違規，不能顯示成「沒有風險」
+    if risk_level == "none" and ai_result is None:
+        risk_level = "unverified"
     segments = build_highlighted_segments(req.text, violations, gray_areas)
 
     return AnalyzeResponse(

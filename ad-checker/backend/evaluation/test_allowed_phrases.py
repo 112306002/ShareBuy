@@ -67,3 +67,26 @@ class FilterTests(unittest.TestCase):
         word = next(group for group in main.detect_violations.__globals__['PROHIBITED_GROUPS'] if group['key'] == 'food_medical_efficacy')['words'][0]
         phrase = f'幫助消化{word}'
         self.assertEqual(self._gray(f'它可以{phrase}', 'food', [phrase]), [phrase])
+
+
+class MedicalFlagTests(FilterTests):
+    def _medical(self, category, flag):
+        raw = json.dumps({'gray_areas': [{'phrase': '血糖都正常了', 'reason': 'r', 'medical': flag}], 'semantic_risks': []}, ensure_ascii=False)
+        with patch.object(main, 'GEMINI_API_KEY', 'fake'), patch.object(main, 'NGROK_ENDPOINT', ''), \
+                patch.object(main, 'retrieve_similar_cases', return_value=[]), \
+                patch.object(main, 'call_gemini', return_value=raw):
+            _, gray_areas = main.call_llm('喝了血糖都正常了', [], category, verify_alternatives=False)
+        return gray_areas[0]['medical']
+
+    def test_medical_flag_kept_for_food_and_cosmetic(self):
+        self.assertTrue(self._medical('food', True))
+        self.assertTrue(self._medical('cosmetic', True))
+
+    def test_drug_and_device_can_claim_efficacy(self):
+        self.assertFalse(self._medical('drug', True))
+        self.assertFalse(self._medical('medical_device', True))
+
+    def test_only_explicit_true_counts(self):
+        self.assertFalse(self._medical('food', 'true'))
+        self.assertFalse(self._medical('food', False))
+
