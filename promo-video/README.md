@@ -9,6 +9,7 @@
 | `index.html` | 動畫本體（SVG + JavaScript）。用瀏覽器直接打開會循環播放 |
 | `timemap.py` | 影片節奏：把輸出時間對應到動畫時間軸（目前為 v2，31 秒） |
 | `render.py` | 把動畫一格一格截圖並輸出成 MP4 |
+| `sfx.py` | 用程式合成暫用音效（馬林巴琴、鉛筆聲、叮），輸出 `audio.wav`，需 numpy |
 
 字標圖片沿用 `frontend/src/assets/ShareBuy.png`，配色沿用 `frontend/src/index.css` 的主題色。
 
@@ -30,6 +31,10 @@
 python3 render.py 0 31 animation.mp4
 ```
 
-三個參數依序是開始秒數、結束秒數、輸出檔名。此指令只輸出畫面，聲音另外在剪輯軟體加上。
+三個參數依序是開始秒數、結束秒數、輸出檔名。此指令只輸出畫面。聲音用 `python3 sfx.py` 產生 `audio.wav`，再合併：
+
+```bash
+ffmpeg -i animation.mp4 -i audio.wav -map 0:v -map 1:a -c:v copy -c:a aac -shortest final.mp4
+```
 
 輸出的影片檔不要推上 git（檔案大），放在雲端硬碟分享即可。
