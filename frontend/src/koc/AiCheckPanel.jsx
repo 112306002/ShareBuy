@@ -8,6 +8,7 @@ import { getErrorMessage } from '../errorMessage';
 const ANALYZE_TIMEOUT_MS = 4 * 60 * 1000;
 
 const RISK_STYLES = {
+  unverified: { label: 'AI 檢測未完成，無法判斷', hint: '只做了關鍵字比對，請稍後再檢測一次', className: 'text-muted' },
   none: { label: '未偵測到明顯風險', hint: '不代表文案一定合法', className: 'text-ink' },
   low: { label: '需要留意', hint: '依舉證情況可能有風險', className: 'text-gold' },
   medium: { label: '中度風險', hint: '有誇大、不當用語或語意違規疑慮', className: 'text-brand' },
@@ -106,6 +107,7 @@ function AiCheckResult({ result }) {
           <div className="font-bold text-[#8A6D1F] mb-1.5">灰色地帶（{result.gray_areas.length}）</div>
           {result.gray_areas.map((g, i) => (
             <div key={i} className="text-xs bg-[#FDF6E3] text-[#6B5A2C] px-2.5 py-1.5 rounded-lg mb-1.5">
+              {g.medical && <span className="inline-block mr-1.5 rounded bg-[#D93025] px-1.5 py-0.5 text-[10px] font-bold text-white">涉及醫療效能</span>}
               <span className="font-bold text-[#8A6D1F]">「{g.phrase}」</span> — {g.reason}
             </div>
           ))}

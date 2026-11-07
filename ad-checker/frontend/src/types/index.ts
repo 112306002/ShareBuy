@@ -15,6 +15,7 @@ export interface GrayArea {
   reason: string
   law_ref?: string
   severity: string
+  medical?: boolean
 }
 
 export interface AIAnalysis {
@@ -32,7 +33,7 @@ export interface HighlightSegment {
 
 export interface AnalyzeResponse {
   score: number
-  risk_level: 'high' | 'medium' | 'low' | 'none'
+  risk_level: 'high' | 'medium' | 'low' | 'none' | 'unverified'
   semantic_count: number
   category: Category
   violations: Violation[]
