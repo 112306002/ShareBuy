@@ -700,6 +700,10 @@ class CouponNew(models.Model):
         db_column='click_count'
     )
 
+    # 最後一次被停用（不再是 active）的時間。平台強制終止任務時，終止前下的訂單
+    # 仍要給分潤，要靠這個時間判斷訂單是終止前還是終止後下的（見 calculate_order_commission）
+    deactivated_at = models.DateTimeField(null=True, blank=True, db_column='deactivated_at')
+
     class Meta:
         db_table = 'Coupon'
 

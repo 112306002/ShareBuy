@@ -242,7 +242,9 @@ def _sync_expired_promoting_missions():
        申請任務用的訂單正在退貨中的任務先跳過，等退貨有結果再判斷
        （見 _missions_with_active_koc_return）：退款完成會改成「KOC 退貨終止」
        不記違規；退貨被拒絕或取消，下次呼叫時才照常算逾期。
-    2. 把所屬 Campaign.end_date 已過期、狀態仍是 'active' 的優惠碼，
+    （推廣中的任務和優惠碼都要等推廣期結束，也就是 end_date + promo_days 之後才結案／過期；
+     end_date 只是申請截止日。）
+    2. 把所屬 Campaign 推廣期已結束、狀態仍是 'active' 的優惠碼，
        改成 'expired'。這一步跟任務目前的 stage 無關（不論任務是
        promoting 還是早已 completed，只要活動過期、優惠碼還 active
        就會被抓到），避免補不到「任務在這次修正上線前就已經轉成
@@ -271,10 +273,19 @@ def _sync_expired_promoting_missions():
 
     today = timezone.localdate()
 
-    updated_missions = KOCMissionNew.objects.filter(
-        stage='promoting',
-        application__campaign__end_date__date__lt=today
-    ).update(stage='completed')
+    def promo_ended(campaign):
+        # end_date 是申請截止日，推廣期要再加 promo_days 才結束
+        return today > (campaign.end_date + timedelta(days=campaign.promo_days or 0)).date()
+
+    # end_date__lt=today 只是粗篩，SQL 做不到「加上每筆活動各自的 promo_days」，要逐筆再判斷
+    finished_mission_ids = [
+        mission.kocmission_id
+        for mission in KOCMissionNew.objects.filter(
+            stage='promoting', application__campaign__end_date__date__lt=today,
+        ).select_related('application__campaign')
+        if promo_ended(mission.application.campaign)
+    ]
+    updated_missions = KOCMissionNew.objects.filter(kocmission_id__in=finished_mission_ids).update(stage='completed')
 
     # 這批要逐筆處理（不能像上面用 bulk update），因為每筆任務屬於不同 KOC，
     # 違規次數要分別累加到各自的 KOC 帳號上。
@@ -289,10 +300,7 @@ def _sync_expired_promoting_missions():
     )
     stuck_missions = [
         mission for mission in stuck_mission_candidates
-        if today > (
-            mission.application.campaign.end_date
-            + timedelta(days=mission.application.campaign.promo_days or 0)
-        ).date()
+        if promo_ended(mission.application.campaign)
     ]
 
     returning_mission_ids = _missions_with_active_koc_return(stuck_missions)
@@ -333,10 +341,14 @@ def _sync_expired_promoting_missions():
 
     updated_stuck_missions = len(stuck_missions)
 
-    updated_coupons = CouponNew.objects.filter(
-        status='active',
-        kocmission__application__campaign__end_date__date__lt=today
-    ).update(status='expired')
+    expired_coupon_ids = [
+        coupon.coupon_id
+        for coupon in CouponNew.objects.filter(
+            status='active', kocmission__application__campaign__end_date__date__lt=today,
+        ).select_related('kocmission__application__campaign')
+        if promo_ended(coupon.kocmission.application.campaign)
+    ]
+    updated_coupons = CouponNew.objects.filter(coupon_id__in=expired_coupon_ids).update(status='expired')
 
     updated_campaigns = Campaigns.objects.filter(
         status__in=['active', CAMPAIGN_PENDING_DISCOUNT],

@@ -102,7 +102,7 @@ def anonymize_account(user):
             setattr(koc, field, '')
         koc.address = None
         koc.save()
-        CouponNew.objects.filter(kocmission__koc=koc).update(status='disabled')
+        CouponNew.objects.filter(kocmission__koc=koc).update(status='disabled', deactivated_at=now)
         Application.objects.filter(koc=koc, status='pending').update(status='cancelled')
 
     AccountDeletionLog.objects.create(
