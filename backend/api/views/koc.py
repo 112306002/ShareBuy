@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 
 from django.conf import settings
 from api.account_security import email_changed, email_in_use, require_password, start_email_change
+from api.coupon_usage import UNPAID_PAYMENT_STATUSES
 from api.bank_accounts import (
     bank_info_changed, mask_bank_account, notify_bank_change,
     validate_bank_account_input, validate_bank_code_input,
@@ -1890,12 +1891,16 @@ def get_analytics_detail(request):
         # 最近 30 天
         start_date = now - timezone.timedelta(days=29)
 
+    # 排除取消訂單跟還沒付款成功的訂單（含付款失敗、放棄結帳留下的 pending），
+    # 不然每次重新結帳都會多算一筆，跟 has_used_coupon() 的排除條件一致。
     orders_by_date = (
         Order.objects
         .filter(
             promotion_code=coupon.promotion_code,
             created_at__gte=start_date
         )
+        .exclude(order_status='cancelled')
+        .exclude(payment_status__in=UNPAID_PAYMENT_STATUSES)
         .annotate(date=TruncDate('created_at'))
         .values('date')
         .annotate(count=Count('order_id'))
