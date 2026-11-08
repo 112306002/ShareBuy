@@ -1,0 +1,458 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<!--
+  ShareBuy 宣傳影片 第二段：分鏡 9–18（接在 index.html 的鏡 8 之後，約 89 秒）
+  情境：某天隨手買了一樣東西 → 用了覺得好用 → 看到 KOC 計畫、申請 → 通過成為 KOC
+        → 剛好它在找人推薦（網站只列出買過的商品）→ 申請 → 優惠碼
+        → 分享 → 上傳連結 → 朋友用碼下單（朋友也喜歡，推薦繞成一圈）→ 分潤 → 團隊與發表資訊
+  時間軸就是輸出秒數（不經 timemap）。開頭畫面和 index.html 最後一格相同，剪輯時直接接上。
+  UI 鏡頭手機框內是白色螢幕，錄屏放在上層對齊即可：
+    螢幕區域 x=284 y=314 寬 512 高 1092（1080×1920 座標），圓角 46
+  用瀏覽器打開會循環播放；網址加 ?guide 會在螢幕區顯示對位標示。
+-->
+<style>
+  html,body{margin:0;padding:0;background:#F4F3F9;overflow:hidden}
+  svg{display:block}
+  text{font-family:"Noto Serif CJK TC","Noto Serif CJK SC",serif}
+</style></head>
+<body>
+<svg id="svg" width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <defs>
+    <pattern id="grid" width="54" height="54" patternUnits="userSpaceOnUse">
+      <path d="M54 0H0V54" fill="none" stroke="#E4E2EC" stroke-width="2"/>
+    </pattern>
+    <filter id="ink" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence id="turb" type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="3"/>
+      <feDisplacementMap in="SourceGraphic" scale="3.2" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+  <rect width="1080" height="1920" fill="#F4F3F9"/>
+  <rect width="1080" height="1920" fill="url(#grid)"/>
+
+  <!-- UI 錄屏區（白色螢幕） -->
+  <rect id="screen" x="284" y="314" width="512" height="1092" rx="46" fill="#FFFFFF" opacity="0"/>
+  <g id="guide" opacity="0" font-size="34" fill="#948DC4" text-anchor="middle">
+    <rect x="284" y="314" width="512" height="1092" rx="46" fill="none" stroke="#948DC4" stroke-width="3" stroke-dasharray="14 10"/>
+    <text x="540" y="840">UI 錄屏區</text>
+    <text x="540" y="890" font-size="28">x 284 · y 314 · 512 × 1092</text>
+  </g>
+
+  <g id="inkLayer" filter="url(#ink)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path id="main" stroke="#6E64AF" stroke-width="7" pathLength="1"/>
+    <path id="alt" stroke="#6E64AF" stroke-width="7" pathLength="1"/>
+    <path id="link" stroke="#6E64AF" stroke-width="7" pathLength="1"/>
+    <path id="loop" stroke="#6E64AF" stroke-width="7" pathLength="1"/>
+    <path id="flapL" stroke="#6E64AF" stroke-width="7"/>
+    <path id="flapR" stroke="#6E64AF" stroke-width="7"/>
+    <path id="heartPop" stroke="#6E64AF" stroke-width="7" vector-effect="non-scaling-stroke"/>
+    <g id="bubble"></g>
+    <g id="bell"></g>
+    <path id="miniHeart" stroke="#6E64AF" stroke-width="7" vector-effect="non-scaling-stroke"/>
+    <g id="cardDetail"></g>
+    <g id="laptopDetail"></g>
+    <g id="marks"></g>
+    <path id="bracketL" stroke="#A8803A" stroke-width="7" pathLength="1"/>
+    <path id="bracketR" stroke="#A8803A" stroke-width="7" pathLength="1"/>
+    <g id="people"></g>
+  </g>
+
+  <!-- 貼文卡片角落的優惠碼（金色＝錢） -->
+  <g id="cardTag" opacity="0">
+    <rect x="-80" y="-25" width="160" height="50" rx="25" fill="#F5EAD0" stroke="#A8803A" stroke-width="3"/>
+    <text id="cardTagText" x="0" y="9" text-anchor="middle" font-size="25" font-weight="700" fill="#7A5A1E" letter-spacing="1" style="font-family:'Noto Sans CJK TC',sans-serif"></text>
+  </g>
+
+  <!-- 飛到第二支手機的小貼文卡 -->
+  <g id="mini" opacity="0">
+    <rect x="-50" y="-66" width="100" height="132" rx="12" fill="#FFFFFF" stroke="#6E64AF" stroke-width="5"/>
+    <rect x="-38" y="-54" width="76" height="58" rx="6" fill="#ECEAF6"/>
+    <path d="M-38 0 L-16 -24 L0 -10 L10 -18 L38 4" fill="none" stroke="#DCD7F0" stroke-width="4" stroke-linejoin="round"/>
+    <rect x="-38" y="14" width="56" height="9" rx="4.5" fill="#DCD7F0"/>
+    <rect x="-38" y="32" width="50" height="22" rx="11" fill="#F5EAD0" stroke="#A8803A" stroke-width="2"/>
+  </g>
+
+  <text id="team" x="540" y="1420" text-anchor="middle" font-size="68" font-weight="700" fill="#504785" stroke="#504785" stroke-width="1.6" letter-spacing="6"></text>
+
+  <!-- 結尾：字標＋標語＋發表資訊 -->
+  <g id="brand" opacity="0">
+    <image href="../frontend/src/assets/ShareBuy.png" x="92" y="470" width="896" height="216.5"/>
+    <text id="tag" x="540" y="790" text-anchor="middle" font-size="56" font-weight="600" fill="#1F1D2B" letter-spacing="1">Discover. Share. <tspan fill="#A8803A" font-style="italic">Earn.</tspan></text>
+  </g>
+  <text id="info1" x="540" y="975" text-anchor="middle" font-size="58" font-weight="700" fill="#1F1D2B" stroke="#1F1D2B" stroke-width="1.6" letter-spacing="3"></text>
+  <text id="info2" x="540" y="1070" text-anchor="middle" font-size="50" font-weight="600" fill="#504785" stroke="#504785" stroke-width="1.6" letter-spacing="4"></text>
+  <text id="info3" x="540" y="1175" text-anchor="middle" font-size="46" font-weight="600" fill="#504785" stroke="#504785" stroke-width="1.4" letter-spacing="2"></text>
+
+  <circle id="ripple" r="18" fill="none" stroke="#A8803A" stroke-width="4" opacity="0"/>
+  <circle id="dot" r="15" fill="#A8803A" opacity="0"/>
+
+  <text id="sub" x="540" y="1520" text-anchor="middle" font-size="54" font-weight="600" fill="#504785" letter-spacing="3"></text>
+
+  <path id="sampler" d="" fill="none" stroke="none"/>
+</svg>
+<script>
+// ================= 要改的地方 =================
+// 各鏡頭的開始秒數（改長短就改這裡，後面的時間都用它們推算；sound.py 開頭的同名常數要一起改）
+const T9=0, T10=9, T10A=13.2, T10B=20.6, T11=24.2, T13=37.8, T14=43.8, T15=48.8, T16=53.8, TB=60.8, T17=64.3, T18=73.1;
+const DURATION=T18+16;      // 約 89.1 秒
+
+// 發表會資訊（日期、地點確定後填這裡）
+const EVENT={title:'政大資管 2026 專題發表會', team:'第 3A 組', when:'12/__（_）__:__　｜　地點 ____'};
+const COUPON='SHARE88';   // 貼文卡片上的示範優惠碼
+
+// 字幕：[開始秒, 結束秒, 文字]；*字* 會變成金色斜體
+const SUBS=[[-1,0.4,'Discover｜發現你喜歡的品牌'],
+  [1.0,8.6,'某天，隨手買了一樣東西'],                    // 鏡 9  UI：隨手買
+  [T10+0.4,T10A+0.3,'用了一陣子，發現意外地好用'],         // 鏡 10 包裹打開、愛心越來越大 → 飄回手機
+  [T10A+0.6,T10A+7.0,'想讓更多人知道它有多好'],  // 鏡 10a UI：KOC 介紹頁 → 立即免費申請 → 填表送出
+  [T10B+0.2,T11-0.2,'於是，你成為了 ShareBuy 的 KOC'],          // 鏡 10b UI：KOC 主畫面（紫線圈身分別 KOC）＋框外鈴鐺
+  [T11+0.4,T11+8.0,'接案列表裡，就有你買過的它'],                // 鏡 11 UI：接案申請（列表裡就是剛買的那個）
+  [T11+8.4,T13-0.2,'申請後拿到你的專屬優惠碼'],                  // 鏡 12 UI：優惠碼
+  [T13+0.6,T14-0.2,'Share｜用你的方式分享到社群'],          // 鏡 13 貼文卡片
+  [T14+0.6,T15-0.2,'貼上連結，開始推廣'],                  // 鏡 14 UI：上傳連結
+  [T15+0.6,T16-0.2,'一則推薦，傳到朋友手上'],              // 鏡 15 飛到朋友手機
+  [T16+0.6,TB-0.2,'朋友用你的優惠碼下單'],                 // 鏡 16 UI：朋友結帳
+  [TB+0.4,T17-0.1,'每一則推薦，都來自真的用過的人'],       // 加分：朋友也喜歡，繞成一圈
+  [T17+0.3,T18-0.2,'*Earn*｜真心推薦，也被回饋'],          // 鏡 17 UI：成效分析 → 我的收益
+  [T18+0.6,T18+6.3,'我們四個人，做了一個讓推薦變真實的平台']]; // 鏡 18 團隊
+
+// UI 錄屏時段：[開始, 結束]，前後各 0.3 秒從白色淡入／淡出
+const SCREENS=[[1.0,9.0],[T10A+0.2,T13],[T14+0.9,T15],[T16+1.0,TB],[T17+2.6,T18]];  // 10a→10b→11→12 是同一段連續錄屏
+
+// 點擊圈：t=點下去的秒數，y=點擊位置的高度（對齊錄屏裡的按鈕），side=畫在框的左(L)或右(R)
+const CLICKS=[
+  // 鏡 9（對準錄屏 9-1、9-2，見 compose.py --map）：點商品 → 選紅色 → 選一入 → 立即訂購 → 選 iPASS → 前往付款
+  {t:2.05,y:1005,side:'L'},{t:2.86,y:1005,side:'L'},{t:3.32,y:1093,side:'L'},{t:4.20,y:1175,side:'R'},{t:5.37,y:850,side:'L'},{t:6.95,y:954,side:'R'},
+  // 鏡 10a（對準錄屏 10a、10b，見 compose.py --map）：看看怎麼開始 → 立即免費申請 → 確認送出申請
+  {t:T10A+1.02,y:863,side:'L'},{t:T10A+4.11,y:1018,side:'R'},{t:T10A+6.15,y:1051,side:'L'},
+  // 鏡 10b 沒有點擊：KOC 主畫面截圖，紫線圈「身分別 KOC」畫在截圖裡（koc_badge.py）
+  // 鏡 11–12（對準錄屏 11、12）：申請案件 → 勾兩個同意 → 確認並申請任務 → 上傳作品連結 → 複製推廣連結
+  {t:T11+2.60,y:1126,side:'R'},{t:T11+4.84,y:1039,side:'L'},{t:T11+5.34,y:1104,side:'L'},{t:T11+6.29,y:1177,side:'R'},
+  {t:T11+8.21,y:1128,side:'R'},{t:T11+9.24,y:791,side:'R'},
+  {t:T14+2.4,y:1200,side:'R'},                                                        // 鏡 14：上傳作品連結
+  {t:T16+2.0,y:1300,side:'R'},{t:T16+3.8,y:960,side:'L'},{t:T16+5.4,y:1320,side:'R'}, // 鏡 16：結帳 → 輸入優惠碼 → 付款
+  {t:T17+5.4,y:1340,side:'L'},                                                        // 鏡 17：成效分析 → 切到我的收益
+];
+// 金色括號（錢：付款、優惠碼、成交、分潤）：a~b 秒，y0~y1 為要框住的高度
+const HIGHLIGHTS=[
+  {a:7.4,b:8.6,y0:775,y1:1195},                // 鏡 9：付款成功
+  // 鏡 12 的專屬優惠碼改用螢幕裡的金色手繪圈（compose.py 的 rings）
+  {a:T16+5.9,b:T16+6.8,y0:520,y1:800},         // 鏡 16：付款完成
+  {a:T17+6.2,b:T17+8.4,y0:480,y1:720},         // 鏡 17：我的收益（分潤數字）
+];
+// ============================================
+
+const NS='http://www.w3.org/2000/svg';
+const $=id=>document.getElementById(id);
+const N=700;
+const PURPLE='#6E64AF', GOLD='#A8803A';
+
+// ---------- 與 index.html 相同的工具 ----------
+function rng(seed){let s=seed>>>0;return()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296;}}
+function sample(d){
+  const p=$('sampler'); p.setAttribute('d',d);
+  const L=p.getTotalLength(), out=[];
+  for(let i=0;i<N;i++){const q=p.getPointAtLength(L*i/(N-1));out.push([q.x,q.y]);}
+  return out;
+}
+function toD(pts){let s='M'+pts[0][0].toFixed(1)+' '+pts[0][1].toFixed(1);for(let i=1;i<pts.length;i++)s+='L'+pts[i][0].toFixed(1)+' '+pts[i][1].toFixed(1);return s;}
+const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+const prog=(t,a,b)=>clamp((t-a)/(b-a));
+const ease=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const easeOut=x=>1-Math.pow(1-x,3);
+const easeBack=x=>{const c=1.9;return 1+(c+1)*Math.pow(x-1,3)+c*Math.pow(x-1,2);};
+const lerp=(a,b,x)=>a+(b-a)*x;
+const bounce=x=>{const n=7.5625,d=2.75;if(x<1/d)return n*x*x;if(x<2/d)return n*(x-=1.5/d)*x+.75;if(x<2.5/d)return n*(x-=2.25/d)*x+.9375;return n*(x-=2.625/d)*x+.984375;};
+const tangle=(()=>{const r=rng(11);const k=[];for(let i=0;i<24;i++)k.push([r()*2-1,r()*2-1]);
+  return i=>{const u=i/(N-1)*23,j=Math.floor(u),f=u-j,a=k[j],b=k[Math.min(j+1,23)],s=f*f*(3-2*f);return[lerp(a[0],b[0],s),lerp(a[1],b[1],s)];};})();
+function morph(A,B,x,amp=90){   // 揉紙式變形
+  const e=ease(x), w=Math.sin(Math.PI*x)*amp;
+  return A.map((a,i)=>{const n=tangle(i);const sw=Math.sin(i/N*Math.PI*6+x*4)*w*0.35;
+    return[lerp(a[0],B[i][0],e)+n[0]*w+sw, lerp(a[1],B[i][1],e)+n[1]*w-sw];});
+}
+function slide(A,B,x){const e=ease(x);return A.map((a,i)=>[lerp(a[0],B[i][0],e),lerp(a[1],B[i][1],e)]);} // 平順縮放／移動
+function setLine(el,pts,drawP=1,op=1){
+  if(!pts||op<=0.001||drawP<=0){el.setAttribute('opacity',0);return;}
+  el.setAttribute('d',toD(pts));el.setAttribute('opacity',op);
+  el.setAttribute('stroke-dasharray','1 1');el.setAttribute('stroke-dashoffset',(1-drawP).toFixed(4));
+}
+function setDraw(el,p,op=1,fromEnd=false){   // 固定路徑的畫線進度
+  if(p<=0||op<=0.001){el.setAttribute('opacity',0);return;}
+  el.setAttribute('opacity',op);el.setAttribute('stroke-dasharray','1 1');el.setAttribute('stroke-dashoffset',((fromEnd?-1:1)*(1-p)).toFixed(4));
+}
+function strokes(parent,list){
+  return list.map(([d,color,w])=>{const p=document.createElementNS(NS,'path');p.setAttribute('d',d);p.setAttribute('stroke',color);
+    p.setAttribute('stroke-width',w);p.setAttribute('pathLength','1');$(parent).appendChild(p);return p;});
+}
+function textDraw(el,p,L=1600){  // 文字：先描邊、再填色
+  if(p<=0){el.setAttribute('opacity',0);return;}
+  el.setAttribute('opacity',1);el.setAttribute('stroke-dasharray',`${L} ${L}`);
+  el.setAttribute('stroke-dashoffset',(L*(1-easeOut(prog(p,0,0.8)))).toFixed(1));
+  el.setAttribute('fill-opacity',prog(p,0.5,1).toFixed(3));
+}
+
+// ---------- 圖形 ----------
+// 圓角長方形，從底部中央（bottom）或頂部中央（top）起筆；index.html 的 PHONE = phone(540,820,380,720,50)
+function phone(cx,cy,w,h,r,start='bottom'){
+  const x0=cx-w/2,x1=cx+w/2,y0=cy-h/2,y1=cy+h/2;
+  if(start==='bottom') return `M${cx} ${y1} H${x0+r} Q${x0} ${y1} ${x0} ${y1-r} V${y0+r} Q${x0} ${y0} ${x0+r} ${y0} H${x1-r} Q${x1} ${y0} ${x1} ${y0+r} V${y1-r} Q${x1} ${y1} ${x1-r} ${y1} H${cx}`;
+  return `M${cx} ${y0} H${x1-r} Q${x1} ${y0} ${x1} ${y0+r} V${y1-r} Q${x1} ${y1} ${x1-r} ${y1} H${x0+r} Q${x0} ${y1} ${x0} ${y1-r} V${y0+r} Q${x0} ${y0} ${x0+r} ${y0} H${cx}`;
+}
+const heartD=(cx,cy,k)=>{let d='';for(let i=0;i<=120;i++){const t=i/120*Math.PI*2;const x=cx+k*16*Math.pow(Math.sin(t),3);
+  const y=cy-k*(13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t));d+=(i?'L':'M')+x.toFixed(1)+' '+y.toFixed(1);}return d;};
+const circleD=(cx,cy,r)=>`M${cx-r} ${cy} A${r} ${r} 0 1 0 ${cx+r} ${cy} A${r} ${r} 0 1 0 ${cx-r} ${cy}`;
+const beat=(t,c)=>Math.exp(-Math.pow((t-c)/0.07,2));   // 心跳一下
+const BUB=[870,250];   // 通知泡泡的位置（手機框右上角外面）
+
+const SHAPES={
+  SMALL: phone(540,820,380,720,50),              // index.html 結尾的手機
+  BIG:   phone(540,860,540,1120,60),             // UI 鏡頭用的大手機（螢幕 x284 y314 512×1092）
+  BIG_T: phone(540,860,540,1120,60,'top'),
+  BOX:   'M540 1040 H370 V780 H710 V1040 H540',  // 包裹（盒蓋另外畫）
+  CARD:  phone(540,860,500,780,36),              // 貼文卡片外框
+  P1:    phone(290,830,300,570,40),              // 左：自己的手機
+  P2:    phone(790,830,300,570,40,'top'),        // 右：朋友的手機（從頂部接著連線畫）
+  LINK:  'M440 690 C 540 440 700 420 790 545',   // 兩支手機之間的線（上弧）
+  LOOP:  'M790 1115 C 700 1300 380 1300 290 1115', // 加分：下弧，和上弧繞成一圈
+  LAPTOP:'M540 1000 H300 V700 Q300 680 320 680 H760 Q780 680 780 700 V1000 H540 H840 L900 1060 H180 L240 1000 H540',
+};
+const S={};for(const [k,d] of Object.entries(SHAPES)) S[k]=sample(d);
+$('link').setAttribute('d',SHAPES.LINK);$('loop').setAttribute('d',SHAPES.LOOP);
+const linkEl=$('link'), LINK_LEN=linkEl.getTotalLength();
+const linkAt=u=>{const q=linkEl.getPointAtLength(LINK_LEN*clamp(u));return[q.x,q.y];};
+
+// 鏡 10：包裹的愛心；鏡 10b：通知泡泡＋小鈴鐺；加分段：朋友手機裡的小愛心
+$('heartPop').setAttribute('d',heartD(0,0,4));
+const [bx,by]=BUB;
+const bubble=strokes('bubble',[[circleD(bx,by,48),PURPLE,6],[`M${bx-34} ${by+34} L${bx-52} ${by+58}`,PURPLE,6]]);
+const bell=strokes('bell',[[`M${bx-18} ${by+12} Q${bx-18} ${by-20} ${bx} ${by-24} Q${bx+18} ${by-20} ${bx+18} ${by+12} L${bx+24} ${by+18} H${bx-24} Z`,PURPLE,5],
+  [`M${bx} ${by-24} V${by-29}`,PURPLE,5],[`M${bx-6} ${by+24} Q${bx} ${by+31} ${bx+6} ${by+24}`,PURPLE,5]]);
+$('miniHeart').setAttribute('d',heartD(0,0,2.6));
+
+// 貼文卡片細節（鏡 13）
+const card=strokes('cardDetail',[
+  [circleD(348,530,26),PURPLE,6],['M392 518 H520',PURPLE,6],['M392 546 H470',PURPLE,6],
+  ['M318 590 H762 V1010 H318 Z',PURPLE,6],['M318 962 L440 832 L540 932 L600 880 L762 1000',PURPLE,6],
+  [circleD(420,690,30),PURPLE,6],['M318 1170 H700',PURPLE,6],['M318 1210 H600',PURPLE,6],
+]);
+const [cHeart,cBubble]=strokes('cardDetail',[
+  [heartD(348,1090,1.5),PURPLE,6],
+  ['M410 1072 H452 Q466 1072 466 1086 V1098 Q466 1112 452 1112 H432 L414 1126 L418 1112 H410 Q396 1112 396 1098 V1086 Q396 1072 410 1072 Z',PURPLE,6],
+]);
+$('cardTagText').textContent=COUPON;
+// 筆電螢幕裡的程式碼線（鏡 18）
+const lap=strokes('laptopDetail',[['M350 760 L330 790 L350 820',PURPLE,6],['M380 790 H560',PURPLE,6],['M400 850 H640',PURPLE,6],['M400 910 H580',PURPLE,6],['M380 960 H480',PURPLE,6]]);
+
+// 點擊圈
+const FX={R:810,L:270};
+CLICKS.forEach(c=>{
+  const s=c.side==='L'?-1:1, x=FX[c.side];
+  const [tick,ring]=strokes('marks',[[`M${x+s*14} ${c.y} H${x+s*36}`,PURPLE,6],[circleD(x+s*58,c.y,18),PURPLE,6]]);
+  const rip=document.createElementNS(NS,'circle');rip.setAttribute('cx',x+s*58);rip.setAttribute('cy',c.y);
+  rip.setAttribute('stroke',PURPLE);rip.setAttribute('stroke-width',4);$('marks').appendChild(rip);
+  Object.assign(c,{tick,ring,rip});
+});
+
+// 圓頭小人（同 index.html）
+const PERSON='M-62 170 Q-72 70 -40 14 A42 42 0 1 1 40 14 Q72 70 62 170 Z';
+const people=[];
+for(let i=0;i<4;i++){
+  const g=document.createElementNS(NS,'g');
+  const p=document.createElementNS(NS,'path');p.setAttribute('d',PERSON);p.setAttribute('stroke',PURPLE);p.setAttribute('stroke-width','7');p.setAttribute('pathLength','1');p.setAttribute('vector-effect','non-scaling-stroke');
+  const f=document.createElementNS(NS,'path');f.setAttribute('d','M-15 -10 L-15 -9 M15 -10 L15 -9 M-17 8 Q0 22 17 8');f.setAttribute('stroke',PURPLE);f.setAttribute('stroke-width','7');f.setAttribute('vector-effect','non-scaling-stroke');
+  g.appendChild(p);g.appendChild(f);$('people').appendChild(g);people.push({g,p,f});
+}
+const TEAM_X=[255,445,635,825], TEAM_Y=1160, TEAM_AT=[45.3,45.7,46.1,46.5];
+
+$('team').textContent=EVENT.team;
+$('info1').textContent=EVENT.title;$('info2').textContent=EVENT.team;$('info3').textContent=EVENT.when;
+
+// ---------- 時間軸 ----------
+const screenOn=t=>{for(const [a,b] of SCREENS) if(t>=a&&t<b) return prog(t,a,a+0.3)*(1-prog(t,b-0.3,b)); return 0;};
+
+function mainState(t){  // [點, 畫線進度, 透明度]
+  if(t<1.0)     return [slide(S.SMALL,S.BIG,prog(t,0.2,1.0)),1,1];
+  if(t<T10)     return [S.BIG,1,1];
+  if(t<T10+3.2) return [morph(S.BIG,S.BOX,prog(t,T10,T10+0.9)),1,1];          // 手機 → 包裹
+  if(t<T13)     return [morph(S.BOX,S.BIG,prog(t,T10+3.2,T10+4.1)),1,1];      // 包裹 → 手機
+  if(t<T14)     return [morph(S.BIG,S.CARD,prog(t,T13,T13+0.9)),1,1];
+  if(t<T15)     return [morph(S.CARD,S.BIG,prog(t,T14,T14+0.9)),1,1];
+  if(t<T16)     return [slide(S.BIG,S.P1,prog(t,T15,T15+0.8)),1,1];
+  if(t<TB)      return [S.P1,1,1-prog(t,T16,T16+0.5)];
+  if(t<T17+1.8) return [S.P1,easeOut(prog(t,TB+0.2,TB+1.0)),1];
+  if(t<T18)     return [slide(S.P1,S.BIG,prog(t,T17+1.8,T17+2.6)),1,1];
+  return [morph(S.BIG,S.LAPTOP,prog(t,T18,T18+1)),1,1];
+}
+function altState(t){
+  if(t<T15+1.5||t>=T17+2.1) return [null];
+  if(t<T16+0.2) return [S.P2,easeOut(prog(t,T15+1.5,T15+2.5)),1];
+  if(t<TB)      return [slide(S.P2,S.BIG_T,prog(t,T16+0.2,T16+1.0)),1,1];
+  if(t<T17+1.6) return [slide(S.BIG_T,S.P2,prog(t,TB,TB+0.7)),1,1];
+  return [S.P2,1,1-prog(t,T17+1.6,T17+2.1)];
+}
+function setSub(t){
+  const sub=$('sub');
+  for(const [a,b,txt] of SUBS){ if(t>=a&&t<b){
+    const fi=easeOut(prog(t,a,a+0.4)),fo=1-prog(t,b-0.3,b);
+    if(sub.dataset.txt!==txt){
+      sub.dataset.txt=txt;sub.textContent='';
+      txt.split(/(\*[^*]+\*)/).filter(Boolean).forEach(seg=>{const ts=document.createElementNS(NS,'tspan');
+        if(seg.startsWith('*')){ts.textContent=seg.slice(1,-1);ts.setAttribute('fill',GOLD);ts.setAttribute('font-style','italic');}else ts.textContent=seg;
+        sub.appendChild(ts);});
+      const len=[...txt.replace(/\*/g,'')].reduce((n,c)=>n+(c.charCodeAt(0)<128?0.55:1),0);  // 英數字算半格 sub.setAttribute('font-size',Math.min(54,Math.floor(980/len)-3));
+    }
+    sub.setAttribute('opacity',fi*fo);sub.setAttribute('transform',`translate(0 ${(1-fi)*14})`);return;}}
+  sub.setAttribute('opacity',0);
+}
+function ripple(cx,cy,r,r0,r1,a=0.9){const el=$('ripple');if(r<=0||r>=1)return;el.setAttribute('cx',cx);el.setAttribute('cy',cy);el.setAttribute('r',lerp(r0,r1,easeOut(r)));el.setAttribute('opacity',(1-r)*a);}
+
+window.render=function(t){
+  $('turb').setAttribute('seed',1+Math.floor((t+39)*8)%5);   // 接續 index.html 的抖動節奏
+  const u=t-T18+44;   // 鏡 18 內部時間（沿用舊版 44–62 秒的數字）
+
+  // 鏡 18 收尾：所有圖形往字標收
+  const conv=ease(prog(u,50.4,51.4));
+  const convT=u>=50.4?`translate(540 600) scale(${lerp(1,0.08,conv)}) translate(-540 -600)`:'';
+  const convOp=1-conv;
+
+  // 主線、朋友的手機
+  const [mp,md,mo]=mainState(t);
+  setLine($('main'),mp,md,u>=51.4?0:mo*convOp);$('main').setAttribute('transform',convT);
+  const [ap,ad,ao]=altState(t); setLine($('alt'),ap,ad,ao);
+
+  // 兩支手機之間的線（上弧）
+  let lp=0, lfromEnd=false;
+  if(t>=T15+0.8&&t<T16) lp=easeOut(prog(t,T15+0.8,T15+1.5));
+  else if(t>=T16&&t<T16+0.5) lp=1-prog(t,T16,T16+0.5);
+  else if(t>=TB+0.6&&t<T17+1.6) lp=easeOut(prog(t,TB+0.6,TB+1.1));
+  else if(t>=T17+1.6&&t<T17+2.1){lp=1-prog(t,T17+1.6,T17+2.1);lfromEnd=true;}
+  setDraw(linkEl,lp,1,lfromEnd);
+  // 加分：下弧把兩支手機繞成一圈
+  let op_=0; if(t>=TB+1.9&&t<T17+1.6) op_=easeOut(prog(t,TB+1.9,TB+2.7)); else if(t>=T17+1.6&&t<T17+2.1) op_=1-prog(t,T17+1.6,T17+2.1);
+  setDraw($('loop'),op_);
+  // 朋友手機裡冒出小愛心（他也喜歡），跳兩下
+  const mfade=1-prog(t,T17+1.6,T17+2.1), mOn=t>=TB&&t<T17+2.1;
+  const mh=$('miniHeart'), ms=lerp(0.4,1,easeBack(prog(t,TB+0.9,TB+1.3)))*(1+0.18*(beat(t,TB+1.5)+beat(t,TB+1.8)));
+  mh.setAttribute('opacity',mOn?prog(t,TB+0.9,TB+1.1)*mfade:0);
+  mh.setAttribute('transform',`translate(790 830) scale(${ms})`);
+
+  // 螢幕
+  const so=screenOn(t);
+  $('screen').setAttribute('opacity',so);
+  if(location.search.includes('guide')) $('guide').setAttribute('opacity',so);
+
+  // 鏡 10：包裹打開、冒出愛心 → 愛心越來越大、跳兩下 → 飄回手機
+  const boxOn=t>=T10+0.9&&t<T10+3.5, bfade=1-prog(t,T10+3.2,T10+3.5);
+  if(boxOn){
+    const op=easeBack(prog(t,T10+1.2,T10+1.7)), th=op*140*Math.PI/180, L=170;
+    $('flapL').setAttribute('d',`M370 780 L${370+L*Math.cos(th)} ${780-L*Math.sin(th)}`);
+    $('flapR').setAttribute('d',`M710 780 L${710-L*Math.cos(th)} ${780-L*Math.sin(th)}`);
+    ['flapL','flapR'].forEach(id=>$(id).setAttribute('opacity',prog(t,T10+0.9,T10+1.0)*bfade));
+  } else ['flapL','flapR'].forEach(id=>$(id).setAttribute('opacity',0));
+  const hp=prog(t,T10+1.5,T10+2.3), fly2=ease(prog(t,T10+3.3,T10+4.1));
+  if(hp>0&&t<T10+4.1){
+    const grow=1+0.5*easeOut(prog(t,T10+2.3,T10+3.2)), b2=1+0.14*(beat(t,T10+2.6)+beat(t,T10+3.0));
+    const s0=lerp(0.3,1,easeBack(prog(hp,0,0.7)))*grow*b2;
+    const x=540, y=lerp(lerp(900,620,easeOut(hp)),860,fly2);
+    $('heartPop').setAttribute('opacity',prog(hp,0,0.2)*(1-prog(t,T10+3.8,T10+4.1)));
+    $('heartPop').setAttribute('transform',`translate(${x} ${y}) scale(${lerp(s0,0.2,fly2)})`);
+  } else $('heartPop').setAttribute('opacity',0);
+  // 鏡 10b：審核通過，框外右上角冒出通知泡泡＋小鈴鐺「叮」
+  const nOn=t>=T10B&&t<T11+0.3, nfade=1-prog(t,T11,T11+0.3);
+  bubble.forEach((el,i)=>setDraw(el,nOn?easeOut(prog(t,T10B+0.1+i*0.25,T10B+0.5+i*0.1)):0,nfade));
+  bell.forEach((el,i)=>setDraw(el,nOn?easeOut(prog(t,T10B+0.3+i*0.08,T10B+0.6+i*0.08)):0,nfade));
+  const wig=prog(t,T10B+0.6,T10B+1.2);
+  $('bell').setAttribute('transform',`rotate(${18*Math.sin(wig*Math.PI*5)*(1-wig)} ${BUB[0]} ${BUB[1]-26})`);
+
+  // 鏡 13：貼文卡片
+  const cfade=1-prog(t,T14-0.3,T14);
+  const cOn=t>=T13&&t<T14;
+  card.forEach((el,i)=>setDraw(el,cOn?easeOut(prog(t,T13+1.0+i*0.16,T13+1.5+i*0.16)):0,cfade));
+  setDraw(cHeart,cOn?easeOut(prog(t,T13+2.3,T13+2.7)):0,cfade);
+  cHeart.setAttribute('transform',`translate(348 1090) scale(${1+0.25*Math.sin(Math.PI*prog(t,T13+2.7,T13+3.0))}) translate(-348 -1090)`);
+  setDraw(cBubble,cOn?easeOut(prog(t,T13+2.5,T13+2.9)):0,cfade);
+  const tg=easeOut(prog(t,T13+2.9,T13+3.25));
+  $('cardTag').setAttribute('opacity',cOn?tg*cfade:0);
+  $('cardTag').setAttribute('transform',`translate(676 640) rotate(-4) scale(${lerp(0.6,1,tg)*(1+0.08*Math.sin(Math.PI*prog(t,T13+3.1,T13+3.4)))})`);
+
+  // 鏡 15：小貼文卡沿線飛過去
+  const fly=prog(t,T15+2.7,T15+4.0), pop=prog(t,T15+4.0,T15+4.3);
+  if(t>=T15+2.6&&t<T15+4.3){
+    const [x,y]=linkAt(ease(fly));
+    $('mini').setAttribute('opacity',prog(t,T15+2.6,T15+2.8)*(1-pop));
+    $('mini').setAttribute('transform',`translate(${x} ${y}) rotate(${-8+16*fly}) scale(${0.9*(1-pop*0.7)})`);
+  } else $('mini').setAttribute('opacity',0);
+
+  // 點擊圈
+  CLICKS.forEach(c=>{
+    const dp=easeOut(prog(t,c.t-0.5,c.t-0.15)), fo=1-prog(t,c.t+0.6,c.t+0.9);
+    setDraw(c.tick,t<c.t+0.9?dp:0,fo);setDraw(c.ring,t<c.t+0.9?dp:0,fo);
+    const r=prog(t,c.t,c.t+0.45);
+    c.rip.setAttribute('r',lerp(18,44,easeOut(r)));c.rip.setAttribute('opacity',(r>0&&r<1)?(1-r)*0.8:0);
+  });
+
+  // 金色括號
+  let hl=null;for(const h of HIGHLIGHTS) if(t>=h.a&&t<h.b) hl=h;
+  if(hl){
+    const p=easeOut(prog(t,hl.a,hl.a+0.5)), fo=1-prog(t,hl.b-0.3,hl.b);
+    $('bracketL').setAttribute('d',`M262 ${hl.y0} H244 V${hl.y1} H262`);
+    $('bracketR').setAttribute('d',`M818 ${hl.y0} H836 V${hl.y1} H818`);
+    setDraw($('bracketL'),p,fo);setDraw($('bracketR'),p,fo);
+  } else {setDraw($('bracketL'),0);setDraw($('bracketR'),0);}
+
+  // 鏡 18：筆電＋四個人＋第 3A 組
+  lap.forEach((el,i)=>setDraw(el,(u>=44&&u<51.4)?easeOut(prog(u,45.0+i*0.15,45.4+i*0.15)):0,convOp));
+  $('laptopDetail').setAttribute('transform',convT);
+  people.forEach((P,i)=>{
+    const dp=prog(u,TEAM_AT[i],TEAM_AT[i]+1.0);
+    if(dp<=0||u>=51.4){P.g.setAttribute('opacity',0);return;}
+    P.g.setAttribute('opacity',convOp);
+    P.g.setAttribute('transform',`translate(${TEAM_X[i]} ${TEAM_Y}) scale(0.72)`);
+    P.p.setAttribute('stroke-dasharray','1 1');P.p.setAttribute('stroke-dashoffset',1-easeOut(dp));
+    P.f.setAttribute('opacity',prog(u,TEAM_AT[i]+0.8,TEAM_AT[i]+1.05));
+  });
+  $('people').setAttribute('transform',convT);
+  textDraw($('team'),u<51.4?prog(u,47.6,49.6):0);
+  $('team').setAttribute('transform',convT);if(u>=50.4)$('team').setAttribute('opacity',convOp);
+
+  // 字標＋資訊
+  const bin=ease(prog(u,51.0,51.9));
+  $('brand').setAttribute('opacity',bin);
+  $('brand').setAttribute('transform',`translate(540 600) scale(${lerp(0.7,1,bin)}) translate(-540 -600)`);
+  const tagIn=easeOut(prog(u,51.6,52.2));
+  $('tag').setAttribute('opacity',tagIn);$('tag').setAttribute('transform',`translate(0 ${(1-tagIn)*18})`);
+  textDraw($('info1'),prog(u,52.4,54.2));
+  textDraw($('info2'),prog(u,53.2,54.8));
+  textDraw($('info3'),prog(u,54.0,55.8),2400);
+
+  // 金點：開頭停在手機底部 → 鏡 17 沿線回到自己的手機 → 結尾落下
+  const dot=$('dot');
+  $('ripple').setAttribute('opacity',0);
+  if(t<0.5){dot.setAttribute('opacity',1-prog(t,0.15,0.5));dot.setAttribute('cx',540);dot.setAttribute('cy',lerp(1180,1420,ease(prog(t,0.2,1.0))));}
+  else if(t>=T17&&t<T17+2.1){
+    const tr=ease(prog(t,T17+0.2,T17+1.2)), dr=ease(prog(t,T17+1.2,T17+1.6));
+    let [x,y]=linkAt(1-tr); x=lerp(x,290,dr); y=lerp(y,830,dr);
+    dot.setAttribute('opacity',prog(t,T17,T17+0.2)*(1-prog(t,T17+1.6,T17+1.8)));dot.setAttribute('cx',x);dot.setAttribute('cy',y);
+    ripple(290,830,prog(t,T17+1.55,T17+2.05),16,70);
+  }
+  else if(u>=56.0){
+    const f=prog(u,56.0,57.2);
+    dot.setAttribute('opacity',1);dot.setAttribute('cx',540);dot.setAttribute('cy',lerp(-40,1300,bounce(f)));
+    ripple(540,1300,prog(u,56.45,57.0),16,60,0.8);
+  }
+  else dot.setAttribute('opacity',0);
+
+  setSub(t);
+};
+window.ready=true;
+render(0);
+
+// ---------- 播放模式：直接打開會循環播放；輸出時網址帶 ?render ----------
+if(!location.search.includes('render')){
+  const svg=$('svg');
+  const fit=()=>{const k=Math.min(innerWidth/1080,innerHeight/1920);svg.style.width=1080*k+'px';svg.style.height=1920*k+'px';svg.style.margin='0 auto';};
+  addEventListener('resize',fit);fit();
+  const t0=performance.now();
+  (function loop(now){render(((now-t0)/1000)%DURATION);requestAnimationFrame(loop);})(t0);
+}
+</script>
+</body></html>

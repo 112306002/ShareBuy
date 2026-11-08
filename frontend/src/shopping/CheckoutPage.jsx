@@ -425,10 +425,13 @@ export default function CheckoutPage({
     }
 
     if (rule.discount_type === "percentage") {
-      return Math.max(
-        0,
-        baseSubtotal *
-          (1 - rule.discount_value / 100)
+      // 後端只接受整數金額（綠界 TotalAmount 限制），折扣後要跟後端一樣取整到元，避免預覽跟實際建單金額不一致
+      return Math.round(
+        Math.max(
+          0,
+          baseSubtotal *
+            (1 - rule.discount_value / 100)
+        )
       );
     }
 
@@ -438,10 +441,10 @@ export default function CheckoutPage({
         .filter((other) => other.productId === item.productId)
         .reduce((sum, other) => sum + other.price * other.qty, 0);
 
-    return (
+    return Math.round(
       baseSubtotal -
-      (baseSubtotal / productSubtotal) *
-        Math.min(rule.discount_value, productSubtotal)
+        (baseSubtotal / productSubtotal) *
+          Math.min(rule.discount_value, productSubtotal)
     );
   };
 

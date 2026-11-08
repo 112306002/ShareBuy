@@ -476,6 +476,15 @@ def apply_mission(request):
                 "status": "pending"
             }, status=403)
 
+        # 前端雖然會在審核通過前擋住「申請接案」的入口，但這支 API 本身也要擋，
+        # 不能只靠前端 UI 隔絕——不然知道自己 koc_id 的人可以直接打 API 跳過審核。
+        if koc_profile.approval_status != 'approved':
+            return Response({
+                "success": False,
+                "err": "您的 KOC 身份審核尚未通過，無法申請接案",
+                "application_id": "",
+                "status": "pending"
+            }, status=403)
 
         order_items = OrderItem.objects.filter(order_id=order_id).select_related('product')
         if not order_items.exists():
