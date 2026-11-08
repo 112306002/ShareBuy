@@ -2,6 +2,7 @@ from django.urls import path
 
 from . import views
 from .views.account_deletion import account_delete, account_deletion_check
+from .views.email_change import user_confirm_email_change, vendor_confirm_email_change
 from .views.auth import (
     user_signup, user_login, get_login_history, change_password,
     forgot_password, reset_password, verify_email, resend_verification_code,
@@ -224,6 +225,8 @@ urlpatterns = [
 
     # auth
     path('user/account/deletionCheck', account_deletion_check, name='user-account-deletion-check'),
+    path('user/email/confirm', user_confirm_email_change, name='user-email-confirm'),
+    path('vendor/email/confirm', vendor_confirm_email_change, name='vendor-email-confirm'),
     path('user/account/delete', account_delete, name='user-account-delete'),
     path('user/signUp', user_signup, name='user-signup'),
     path('user/login', user_login, name='user-login'),

@@ -3,7 +3,8 @@ import logging
 import random, string, re, uuid
 import secrets
 from django.contrib.auth.hashers import make_password, check_password
-from api.bank_accounts import bank_info_changed, deny_bank_change, mask_bank_account, notify_bank_change
+from api.account_security import email_changed, email_in_use, require_password, start_email_change
+from api.bank_accounts import bank_info_changed, mask_bank_account, notify_bank_change
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -630,32 +631,54 @@ def vendor_profile_update(request):
             "err": serializer_error_message(serializer.errors)
         }, status=status.HTTP_400_BAD_REQUEST)
 
-    bank_changed = False
-    if bank_info_changed(
+    previous_email = vendor.email
+    email_was_changed = email_changed(previous_email, request.data.get("email"))
+    bank_changed = bank_info_changed(
         {
             "bank_code": vendor.bank_code,
             "bank_account": vendor.bank_account,
             "bank_account_name": vendor.bank_account_name,
         },
         request.data,
-    ):
-        denied = deny_bank_change(f"vendor:{vendor.vendor_id}", vendor.password, request.data.get("current_password"))
+    )
+    if bank_changed or email_was_changed:
+        action = "變更 Email" if email_was_changed and not bank_changed else "變更銀行帳戶"
+        denied = require_password(
+            f"vendor:{vendor.vendor_id}", vendor.password, request.data.get("current_password"), action,
+        )
         if denied:
             return denied
-        bank_changed = True
 
-    previous_email = vendor.email
-    serializer.save()
+    # Email 不在這裡直接變更：驗證碼寄到新信箱，輸入後才生效（見 api/account_security.py）
+    email_pending = None
+    if email_was_changed:
+        if email_in_use(vendor, request.data.get("email")):
+            return Response({
+                "success": False,
+                "err": "此 Email 已被使用"
+            }, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            email_pending = start_email_change(
+                vendor, vendor.contact_name or vendor.company_name, request.data.get("email"),
+            )
+        except Exception:
+            logger.exception("變更 Email 驗證碼寄送失敗（vendor_id=%s）", vendor.vendor_id)
+            return Response({
+                "success": False,
+                "err": "驗證碼寄送失敗，請稍後再試；這次的修改都沒有儲存"
+            }, status=status.HTTP_502_BAD_GATEWAY)
+
+    serializer.save(email=previous_email) if email_was_changed else serializer.save()
 
     if bank_changed:
         notify_bank_change(
             vendor.contact_name or vendor.company_name, [previous_email, vendor.email],
             vendor.bank_code, vendor.bank_account,
         )
-
     return Response({
         "success": True,
         "err": "",
+        "email_pending": email_pending,
         "vendor_id": vendor.vendor_id
     }, status=status.HTTP_200_OK)
 

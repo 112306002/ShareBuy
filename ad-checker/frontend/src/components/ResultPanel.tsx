@@ -4,6 +4,7 @@ const RISK_CONFIG = {
   high:   { label: '高風險：可能涉及法規禁止內容，建議修改', emoji: '✕', bg: '#FCEBEB', border: '#F09595', textColor: '#A32D2D', barColor: '#E24B4A' },
   medium: { label: '中度風險：有誇大、不當用語或語意違規疑慮', emoji: '⚠', bg: '#FAEEDA', border: '#FAC775', textColor: '#854F0B', barColor: '#BA7517' },
   low:    { label: '需要留意：依舉證情況可能有風險', emoji: '！', bg: '#EAF3DE', border: '#C0DD97', textColor: '#3B6D11', barColor: '#639922' },
+  unverified: { label: 'AI 檢測未完成，無法判斷：只做了關鍵字比對，請稍後再檢測一次', emoji: '?', bg: '#F1EFE8', border: '#D3D1C7', textColor: '#5F5E5A', barColor: '#888780' },
   none:   { label: '未偵測到明顯風險（不代表合法）', emoji: '✓', bg: '#E1F5EE', border: '#9FE1CB', textColor: '#0F6E56', barColor: '#1D9E75' },
 }
 
@@ -128,6 +129,9 @@ export default function ResultPanel({ data }: Props) {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
                     <Badge severity="gray" />
                     <span style={{ fontSize: 13, fontWeight: 500, color: '#2D1F8C' }}>{ga.label}</span>
+                    {ga.medical && (
+                      <span style={{ fontSize: 11, fontWeight: 500, color: '#fff', background: '#E24B4A', borderRadius: 4, padding: '1px 6px' }}>涉及醫療效能</span>
+                    )}
                   </div>
                   {ga.phrase && (
                     <div style={{ fontSize: 13, color: '#2D1F8C', marginBottom: 4 }}>

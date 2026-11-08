@@ -21,6 +21,8 @@ class User(models.Model):
     # 預設 True 是為了不影響這個欄位加進來之前就已經存在的帳號；
     # 新註冊的帳號會在 user_signup 裡明確設成 False，寄出驗證碼後才會被翻成 True
     is_verified = models.BooleanField(default=True, db_column='is_verified')
+    # 登入 token 帶著這個版本號，加 1 就讓所有舊 token 失效（例如 Email 變更後，見 api/auth_tokens.py）
+    token_version = models.PositiveIntegerField(default=0, db_column='token_version')
     # 使用者刪除帳號的時間（去識別化，見 api/account_deletion.py），null 代表帳號正常
     deleted_at = models.DateTimeField(null=True, blank=True, db_column='deleted_at')
 
@@ -46,6 +48,28 @@ class User(models.Model):
 
     def __str__(self):
         return f"[{self.role}] {self.name}"
+
+
+class EmailChangeRequest(models.Model):
+    """
+    變更 Email 的申請：驗證碼寄到新信箱，輸入正確後才真的變更（見 api/account_security.py），
+    避免打錯字後忘記密碼的驗證碼寄到別人的信箱。user 和 vendor 只會有一個。
+    """
+    request_id = models.AutoField(primary_key=True)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='email_change_requests')
+    vendor = models.ForeignKey('Vendor', on_delete=models.CASCADE, null=True, blank=True, related_name='email_change_requests')
+    new_email = models.EmailField(max_length=255)
+    code = models.CharField(max_length=64)  # 只存雜湊，見 api/verification_codes.py
+    failed_attempts = models.PositiveSmallIntegerField(default=0)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'Email_Change_Request'
+
+    def __str__(self):
+        return f"EmailChangeRequest {self.request_id}"
 
 
 class AccountDeletionLog(models.Model):
@@ -1123,6 +1147,8 @@ class Vendor(models.Model):
     # 跟 status（審核中/已通過/已拒絕，代表平台審核廠商資格）是兩件事：
     # is_verified 只代表「這個信箱真的存在、廠商收得到信」，審核通過與否是另一條流程。
     is_verified = models.BooleanField(default=True, db_column='is_verified')
+    # 登入 token 帶著這個版本號，加 1 就讓所有舊 token 失效（見 api/auth_tokens.py）
+    token_version = models.PositiveIntegerField(default=0, db_column='token_version')
     # 上次更新密碼的時間（後台「登入與安全性」顯示用）；從沒改過密碼為空
     password_updated_at = models.DateTimeField(null=True, blank=True, db_column='password_updated_at')
 

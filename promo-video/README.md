@@ -10,6 +10,7 @@
 | `part2.html` | 第二段（分鏡 9–18，約 89 秒），接在第一段最後一格之後。用瀏覽器直接打開會循環播放 |
 | `timemap.py` | 第一段的節奏：把輸出時間對應到動畫時間軸（目前為 v2，31 秒） |
 | `render.py` | 把動畫一格一格截圖並輸出成 MP4 |
+| `sfx.py` | 第一段的音效（程式合成：馬林巴琴、鉛筆聲、叮），輸出 `audio.wav`，需 numpy |
 | `compose.py` | 把 `ui/` 裡的錄屏剪輯、加速後貼進手機螢幕，輸出有聲成品 `part2_final.mp4` |
 | `koc_badge.py` | 鏡 10b：把 KOC 主畫面截圖加上紫線圈，輸出 `ui/10b-koc.mp4`（compose 前先跑） |
 | `sound.py` | 第二段的配樂與音效（程式合成，60 BPM、C 大調馬林巴琴，接續第一段的節拍） |
@@ -81,6 +82,13 @@ python3 render.py 0 89.1 part2.mp4 part2.html    # 第二段
 ```
 
 參數依序是開始秒數、結束秒數、輸出檔名，以及要輸出的頁面（省略時為 `index.html`）。此指令只輸出畫面。兩段直接首尾相接即為完整約 120 秒動畫。
+
+第一段的聲音（只需要 numpy）：
+
+```bash
+python3 sfx.py     # 產生 audio.wav
+ffmpeg -i animation.mp4 -i audio.wav -map 0:v -map 1:a -c:v copy -c:a aac -shortest final.mp4
+```
 
 第二段的聲音（只需要 numpy）：
 

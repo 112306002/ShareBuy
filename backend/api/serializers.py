@@ -97,6 +97,7 @@ class SaveDraftSerializer(serializers.Serializer):
     content_url = serializers.CharField(required=False, allow_blank=True, allow_null=True)
 
 class KOCApplySerializer(serializers.Serializer):
+    current_password = serializers.CharField(required=False, allow_blank=True, write_only=True, trim_whitespace=False)
     user_id = serializers.CharField(required=True)
     name = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     email = serializers.EmailField(required=False, allow_null=True)

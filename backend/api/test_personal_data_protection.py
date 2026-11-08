@@ -118,10 +118,12 @@ class BankChangeNotificationTests(TestCase):
         self.assertEqual(mail.outbox[0].to, ['v@test.com'])
         self.assertNotIn(NEW_ACCOUNT, mail.outbox[0].body)
 
-    def test_old_email_is_also_notified_when_email_changes_together(self):
+    def test_bank_notice_goes_to_current_email_when_email_changes_together(self):
+        # 新 Email 要驗證後才生效，銀行變更通知寄到目前（舊）的信箱，盜用者改 Email 也收不走
         response = self._update_koc(email='attacker@test.com', bank_account=NEW_ACCOUNT, current_password=PASSWORD)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(mail.outbox[0].to, ['koc@test.com', 'attacker@test.com'])
+        bank_notice = next(message for message in mail.outbox if '銀行' in message.subject)
+        self.assertEqual(bank_notice.to, ['koc@test.com'])
 
     def test_no_notice_when_bank_unchanged_or_password_wrong(self):
         self._update_koc(display_name='新暱稱')
