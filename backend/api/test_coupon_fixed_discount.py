@@ -60,10 +60,10 @@ class FixedDiscountPerOrderTest(TestCase):
         Order.objects.filter(pk=order.pk).update(order_status='cancelled')
         order, items = self._order([self._line(option) for option in self.options])
         self.assertEqual(order.total_amount, Decimal('2900') + order.shipping_fee)
-        # 100 攤到三行除不盡，加總還是剛好 100
+        # 100 攤到三行除不盡，加總還是剛好 100；金額取整到元（綠界 TotalAmount 僅接受整數）
         self.assertEqual(sum(item.subtotal for item in items), Decimal('2900'))
         self.assertEqual(sorted(item.subtotal for item in items),
-                         [Decimal('966.66'), Decimal('966.67'), Decimal('966.67')])
+                         [Decimal('966'), Decimal('967'), Decimal('967')])
 
     def test_split_is_proportional_and_other_products_untouched(self):
         order, items = self._order([

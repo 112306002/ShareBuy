@@ -59,7 +59,7 @@ def _apply_fixed_discount(lines, discount_value):
             share = remaining
         else:
             share = (line['base_subtotal'] * min(discount_value, total) / total).quantize(
-                Decimal('0.01'), rounding=ROUND_HALF_UP
+                Decimal('1'), rounding=ROUND_HALF_UP
             )
         line['final_subtotal'] = line['base_subtotal'] - share
         remaining -= share
@@ -1432,7 +1432,7 @@ def create_order(request):
                 discounted,
                 Decimal('0')
             ).quantize(
-                Decimal('0.01'),
+                Decimal('1'),
                 rounding=ROUND_HALF_UP
             )
 
@@ -1446,7 +1446,7 @@ def create_order(request):
         ),
         Decimal('0')
     ).quantize(
-        Decimal('0.01'),
+        Decimal('1'),
         rounding=ROUND_HALF_UP
     )
 
