@@ -2,7 +2,7 @@ import { API_BASE_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react'
 import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, ArrowRight, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, Search, EyeOff, Eye } from 'lucide-react'
 import { formatCurrency, cn } from './lib/utils'
-import { getVendorProducts, getVendorBundles, createVendorBundle, getVendorCampaigns, createVendorCampaign, updateVendorCampaign, deleteVendorCampaign, requestVendorCampaignEnd, getVendorCampaignTerms, getVendorApplications, reviewVendorApplication} from '../api/vendor'
+import { getVendorProducts, getVendorBundles, createVendorBundle, getVendorCampaigns, createVendorCampaign, updateVendorCampaign, deleteVendorCampaign, requestVendorCampaignEnd, getVendorCampaignTerms, getCodePrefixSuggestions, getVendorApplications, reviewVendorApplication} from '../api/vendor'
 import { useToast } from './components/ui/Toast'
 import KocHistoryPanel from './KocHistoryPanel'
 import { useConfirm } from './components/ui/ConfirmDialog'
@@ -145,6 +145,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     recruitEndDate: '',
     recruitLimit: '',
     promoDays: '7',
+    codePrefix: '',
 
     prodId: '',
     prodName: '',
@@ -271,6 +272,23 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       .catch(() => { if (!cancelled) setCampaignTerms(null) })
     return () => { cancelled = true }
   }, [open, isEditingPublished])
+
+  // 活動縮寫推薦：名稱停止輸入 400ms 後才查，避免每打一個字就打一次 API
+  const [prefixSuggestions, setPrefixSuggestions] = useState([])
+  const prefixSource = `${form.name || ''} ${form.prodName || ''}`.trim()
+  useEffect(() => {
+    if (!open || !prefixSource) {
+      setPrefixSuggestions([])
+      return
+    }
+    let cancelled = false
+    const timer = setTimeout(() => {
+      getCodePrefixSuggestions(localStorage.getItem('vendor_id'), prefixSource)
+        .then(res => { if (!cancelled) setPrefixSuggestions(res.data.suggestions || []) })
+        .catch(() => { if (!cancelled) setPrefixSuggestions([]) })
+    }, 400)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [open, prefixSource])
 
   const listPrice = Number(form.prodPrice) || 0
 
@@ -581,6 +599,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       promo_copy_files: form.promoCopyFiles || [],
       reward_type: 'commission',
       promo_days: numberOrNull(form.promoDays),
+      code_prefix: form.codePrefix || '',
       start_date: form.startDate || null,
       end_date: form.recruitEndDate || null,
       recruit_limit: null,
@@ -631,6 +650,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
 
       promo_days: Number(form.promoDays),
+      code_prefix: form.codePrefix || '',
       start_date: form.startDate,
       end_date: form.recruitEndDate,
       // 活動不再設定招募人數上限（欄位已從表單拿掉），新活動一律不限制
@@ -699,6 +719,37 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
         
         {step === 0 && <>
           <Input label="任務名稱 *" value={form.name} onChange={set('name')} placeholder="例：夏季防曬大作戰" />
+
+          <div className="flex flex-col gap-1.5">
+            <Input
+              label="活動縮寫（選填，2–6 個英文字母）"
+              value={form.codePrefix}
+              onChange={e => setForm(f => ({ ...f, codePrefix: e.target.value.replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 6) }))}
+              placeholder="例：TEA"
+            />
+            {prefixSuggestions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 ml-1">
+                <span className="text-[10px] text-muted">推薦：</span>
+                {prefixSuggestions.map(prefix => (
+                  <button
+                    key={prefix}
+                    type="button"
+                    onClick={() => setForm(f => ({ ...f, codePrefix: prefix }))}
+                    className={cn(
+                      'px-2 py-0.5 rounded-md border text-[11px] font-bold transition-colors',
+                      form.codePrefix === prefix ? 'bg-brand text-white border-brand' : 'bg-white text-brand border-edge hover:border-brand'
+                    )}
+                  >
+                    {prefix}
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="text-[10px] text-muted ml-1">
+              KOC 的專屬優惠碼會長這樣：<span className="font-bold text-ink">SB-{form.codePrefix || '縮寫'}-AMY-3X</span>
+              （AMY 是 KOC 的推廣代號），讓消費者一看就知道是哪個商品。修改只影響之後核准的 KOC。
+            </p>
+          </div>
           
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Input 
@@ -1506,6 +1557,7 @@ export default function Campaigns() {
       approvedCount: campaign.approved_count || 0,
 
       promoDays: String(campaign.promo_days || 7),
+      codePrefix: campaign.code_prefix || '',
       discountType:
         product.discount_type || 'percentage',
 

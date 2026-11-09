@@ -22,6 +22,7 @@ from .koc import (
     get_analytics_detail,
     koc_link_redirect,
     koc_link_resolve,
+    update_koc_promo_handle,
     save_draft,
     koc_apply,
     submit_tax_form_file,

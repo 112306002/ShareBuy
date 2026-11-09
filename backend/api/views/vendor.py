@@ -1,6 +1,6 @@
 import functools
 import logging
-import random, string, re, uuid
+import re, uuid
 import secrets
 from django.contrib.auth.hashers import make_password, check_password
 from api.account_security import email_changed, email_in_use, require_password, start_email_change
@@ -17,6 +17,7 @@ from api.product_options import has_varied_option_prices, item_display_name, ite
 from django.db.models import Sum, Count, Min
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from api.error_messages import internal_error_message, serializer_error_message
+from api.promo_codes import build_promotion_code, clean_prefix, suggest_prefixes
 from api.r2_storage import upload_image_to_r2
 from api.product_description_files import DescriptionFileError, DescriptionFilesField, upload_description_file
 
@@ -64,6 +65,7 @@ from .platform import (
 )
 
 from api.vendor_serializers import (
+    CodePrefixField,
     VendorRegisterSerializer,
     VendorLoginSerializer,
     VendorProfileUpdateSerializer,
@@ -1773,6 +1775,7 @@ class VendorCampaignDraftSerializer(serializers.Serializer):
     discount_type = serializers.ChoiceField(choices=["percentage", "fixed"], required=False, allow_null=True)
     discount_value = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False, allow_null=True)
     promo_days = serializers.IntegerField(min_value=1, max_value=30, required=False, allow_null=True)
+    code_prefix = CodePrefixField()
     start_date = serializers.DateField(required=False, allow_null=True)
     end_date = serializers.DateField(required=False, allow_null=True)
     product_id = serializers.IntegerField(required=False, allow_null=True)
@@ -1922,6 +1925,7 @@ def _save_campaign_draft(request, campaign=None, platform=False):
                 campaign.promo_copy_files = data["promo_copy_files"]
             campaign.reward_type = data.get("reward_type") or "commission"
             campaign.promo_days = data.get("promo_days") or 7
+            campaign.code_prefix = data.get("code_prefix") or ""
             campaign.start_date = start_datetime
             campaign.end_date = end_datetime
             campaign.status = "draft"
@@ -2152,6 +2156,7 @@ def _vendor_campaign_create_impl(request, platform=False):
                     "commission"
                 ),
                 promo_days=data["promo_days"],
+                code_prefix=data.get("code_prefix") or "",
                 start_date=start_datetime,
                 end_date=end_datetime,
                 status=data["status"],
@@ -2500,6 +2505,9 @@ def _vendor_campaign_update_impl(request, platform=False):
                 "commission"
             )
             campaign.promo_days = data["promo_days"]
+            # 舊前端沒帶這欄時保留原值；已發出去的優惠碼不受影響，只影響之後核准的 KOC
+            if "code_prefix" in data:
+                campaign.code_prefix = data["code_prefix"] or ""
             campaign.start_date = start_datetime
             campaign.end_date = end_datetime
             campaign.status = data["status"]
@@ -2983,6 +2991,7 @@ def _vendor_campaign_getlist_impl(request):
             "promo_copy_files": campaign.promo_copy_files or [],
             "reward_type": campaign.reward_type,
             "promo_days": campaign.promo_days,
+            "code_prefix": campaign.code_prefix,
             "start_date": (
                 campaign.start_date.date().isoformat()
                 if campaign.start_date
@@ -3022,6 +3031,26 @@ def _vendor_campaign_getlist_impl(request):
 @hide_platform_finance
 def vendor_campaign_getlist(request):
     return _vendor_campaign_getlist_impl(request)
+
+
+# 活動縮寫推薦：廠商輸入活動/商品名稱後給 3 個建議（不用 AI，見 promo_codes.suggest_prefixes），
+# 廠商之前用過的縮寫也會列進來
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def vendor_campaign_code_prefix_suggest(request):
+    vendor_id = request.GET.get("vendor_id")
+    name = (request.GET.get("name") or "").strip()[:255]
+    previous = (
+        Campaigns.objects
+        .filter(vendor_id=vendor_id)
+        .exclude(code_prefix="")
+        .order_by("-start_date")
+        .values_list("code_prefix", flat=True)[:5]
+    )
+    return Response({
+        "success": True,
+        "suggestions": suggest_prefixes(name, previous=list(previous)),
+    })
 
 
 
@@ -3355,15 +3384,14 @@ def vendor_koc_history(request):
     return _vendor_koc_history_impl(request)
 
 
-# 產生優惠碼
-def generate_promotion_code(koc_id):
+# 產生優惠碼：SB-<活動縮寫>-<KOC 推廣代號>-<隨機碼>，格式見 api/promo_codes.py
+def generate_promotion_code(koc, campaign):
+    prefix = (campaign.code_prefix or '') if campaign else ''
+    handle = (koc.promo_handle or '') if koc else ''
     while True:
-        random_part = ''.join(
-            random.choices(string.digits, k=3)
-        )
-        code = f"{koc_id}-{random_part}"
-
-        if not CouponNew.objects.filter(promotion_code=code).exists():
+        code = build_promotion_code(prefix, handle)
+        # 不分大小寫比對：消費者輸入的碼也是不分大小寫找
+        if not CouponNew.objects.filter(promotion_code__iexact=code).exists():
             return code
 
 
@@ -3433,7 +3461,7 @@ def _approve_application_records(application):
             )
 
         promotion_code = generate_promotion_code(
-            application.koc_id
+            application.koc, application.campaign
         )
 
         coupon = CouponNew.objects.create(

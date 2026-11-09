@@ -152,6 +152,7 @@ urlpatterns = [
     # koc
     path('koc/profile/getProfile', views.get_koc_profile, name='koc-get-profile'),
     path('koc/profile/updateProfile', views.update_koc_profile, name='koc-update-profile'),
+    path('koc/profile/promoHandle', views.update_koc_promo_handle, name='koc-update-promo-handle'),
     path('koc/application/getAvailableList', views.get_available_campaign_list, name='get_available_campaign_list'),
     path('koc/application/getAppliedList', views.get_applied_campaign_list, name='koc-get-applied-campaign-list'),
     path('koc/application/applyMission', views.apply_mission, name='apply_mission'),
@@ -328,6 +329,7 @@ urlpatterns = [
     path('vendor/campaign/delist', vendor.vendor_campaign_delist, name='vendor-campaign-delist'),
     path('vendor/campaign/endRequest', vendor_campaign_end_request, name='vendor-campaign-end-request'),
     path('vendor/campaign/terms', vendor_campaign_terms, name='vendor-campaign-terms'),
+    path('vendor/campaign/codePrefixSuggest', vendor.vendor_campaign_code_prefix_suggest, name='vendor-campaign-code-prefix-suggest'),
     path('vendor/campaign/relist', vendor.vendor_campaign_relist, name='vendor-campaign-relist'),
 
     # Vendor KOC 報名審核 API

@@ -159,6 +159,9 @@ class KOC(models.Model):
     # 上次打開「已結案」分頁的時間：首頁的已結案徽章數字只算這之後才結案的任務，
     # 不是歷史結案總數（看過就不會一直留著舊的數字）。null 代表從沒看過，全部都算新的。
     completed_tasks_seen_at = models.DateTimeField(null=True, blank=True, db_column='completed_tasks_seen_at')
+    # 推廣代號：組進專屬優惠碼 SB-<活動縮寫>-<代號>-<隨機碼>（見 api/promo_codes.py），
+    # 一律存大寫。沒設的話優惠碼這段用隨機 3 碼。
+    promo_handle = models.CharField(max_length=10, unique=True, null=True, blank=True, db_column='promo_handle')
 
     class Meta:
         db_table = 'Koc'
@@ -194,6 +197,8 @@ class Campaigns(models.Model):
     budget = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     reward_type = models.CharField(max_length=100)
     promo_days = models.IntegerField(default=7, db_column='promo_days')
+    # 活動縮寫（2–6 個英文字母，存大寫），組進 KOC 專屬優惠碼，例如 SB-TEA-AMY-3X；空字串代表不用
+    code_prefix = models.CharField(max_length=6, blank=True, default='', db_column='code_prefix')
     start_date = models.DateTimeField()
     end_date = models.DateTimeField()
     status = models.CharField(max_length=50, default='active')
