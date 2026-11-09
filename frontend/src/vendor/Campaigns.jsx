@@ -2,7 +2,7 @@ import { API_BASE_URL } from '../config';
 import React, { useState, useEffect, useRef } from 'react'
 import { Plus, Calendar, Check, ChevronRight, ChevronLeft, Upload, Package, X, ArrowRight, Clock, Save, Trash2, Loader2, Timer, Edit3, Lock, LayoutGrid, List, AlertCircle, ChevronDown, Search, EyeOff, Eye } from 'lucide-react'
 import { formatCurrency, cn } from './lib/utils'
-import { getVendorProducts, getVendorBundles, createVendorBundle, getVendorCampaigns, createVendorCampaign, updateVendorCampaign, deleteVendorCampaign, delistVendorCampaign, relistVendorCampaign, getVendorApplications, reviewVendorApplication} from '../api/vendor'
+import { getVendorProducts, getVendorBundles, createVendorBundle, getVendorCampaigns, createVendorCampaign, updateVendorCampaign, deleteVendorCampaign, requestVendorCampaignEnd, getVendorCampaignTerms, getVendorApplications, reviewVendorApplication} from '../api/vendor'
 import { useToast } from './components/ui/Toast'
 import KocHistoryPanel from './KocHistoryPanel'
 import { useConfirm } from './components/ui/ConfirmDialog'
@@ -128,6 +128,9 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
   const [step, setStep] = useState(0)
   const [prodMode, setProdMode] = useState('existing')
   const [isSaving, setIsSaving] = useState(false)
+  // 送出活動前要同意《活動合作條款》（已上線活動的編輯不用）
+  const [campaignTerms, setCampaignTerms] = useState(null)
+  const [termsAgreed, setTermsAgreed] = useState(false)
   
   // 加入 startDate，作為排程發佈日期
   const defaultForm = {
@@ -258,6 +261,16 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
   const isEditingPublished =
     Boolean(initialData) && initialData.status !== 'draft'
+
+  useEffect(() => {
+    if (!open || isEditingPublished) return undefined
+    let cancelled = false
+    setTermsAgreed(false)
+    getVendorCampaignTerms(localStorage.getItem('vendor_id'))
+      .then(res => { if (!cancelled) setCampaignTerms(res.data) })
+      .catch(() => { if (!cancelled) setCampaignTerms(null) })
+    return () => { cancelled = true }
+  }, [open, isEditingPublished])
 
   const listPrice = Number(form.prodPrice) || 0
 
@@ -511,10 +524,10 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
       const productId = await ensureBundleProductId()
       if (productId === null) return
-      const payload = buildPayload(
-        isEditingPublished ? form.status : 'active',
-        productId
-      )
+      const payload = {
+        ...buildPayload(isEditingPublished ? form.status : 'active', productId),
+        ...(termsAgreed && campaignTerms ? { campaign_terms_version: campaignTerms.version } : {}),
+      }
 
       let response
 
@@ -1130,6 +1143,23 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
         {step === 3 && (
           <div className="space-y-4">
+            {!isEditingPublished && campaignTerms && (
+              <div className="bg-white border border-edge rounded-2xl p-4 sm:p-5 space-y-3">
+                <div className="text-sm font-black text-ink">{campaignTerms.title}</div>
+                <ol className="list-decimal pl-5 space-y-1.5 text-xs text-muted leading-relaxed">
+                  {campaignTerms.items.map((item, index) => <li key={index}>{item}</li>)}
+                </ol>
+                <label className="flex items-start gap-2.5 bg-mist border border-edge rounded-xl p-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={termsAgreed}
+                    onChange={event => setTermsAgreed(event.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-brand shrink-0"
+                  />
+                  <span className="text-xs font-bold text-ink">我已閱讀並同意活動合作條款（條款版本 {campaignTerms.version}）</span>
+                </label>
+              </div>
+            )}
             {!isEditingPublished && (
               <p className="bg-mist border border-edge rounded-xl px-4 py-3 text-xs font-bold text-muted">
                 優惠碼折扣由平台設定。送出後活動會先顯示「待平台設定折扣」，平台設定好才會上線、開放 KOC 申請。
@@ -1205,7 +1235,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
             : <Button 
                 variant="brand" 
                 onClick={finish} 
-                disabled={isSaving || !form.name} 
+                disabled={isSaving || !form.name || (!isEditingPublished && !termsAgreed)} 
                 className="gap-2 px-8 w-full sm:w-auto"
               >
                 {isEditingPublished
@@ -1289,58 +1319,29 @@ export default function Campaigns() {
     }
   }
 
-  const [delistingId, setDelistingId] = useState(null)
+  // 廠商不能自己下架：填理由申請提前結束，平台核准後才生效
+  const [endTarget, setEndTarget] = useState(null)
+  const [endReason, setEndReason] = useState('')
+  const [endSubmitting, setEndSubmitting] = useState(false)
 
-  const handleToggleDelist = async campaign => {
-    const isDelisted = campaign.status === 'delisted'
-
-    const confirmed = await confirm({
-      title: isDelisted ? `重新上架「${campaign.name || '未命名任務'}」？` : `下架「${campaign.name || '未命名任務'}」？`,
-      description: isDelisted
-        ? '如果活動還沒真的過期，下架時移到已結案的 KOC 任務會復原回原本階段。'
-        : '下架後消費者看不到這個活動，還沒結案的 KOC 任務（上傳作品、推廣中）會一併移到已結案，不會算 KOC 違規。',
-      confirmText: isDelisted ? '重新上架' : '下架',
-      danger: !isDelisted,
-    })
-
-    if (!confirmed) return
-
-    setDelistingId(campaign.id)
+  const handleRequestEnd = async () => {
+    setEndSubmitting(true)
     try {
-      const action = isDelisted ? relistVendorCampaign : delistVendorCampaign
-      const res = await action({
+      const res = await requestVendorCampaignEnd({
         vendor_id: vendorId,
-        campaign_id: campaign.id,
+        campaign_id: endTarget.id,
+        reason: endReason.trim(),
       })
-
-      setItems(previous =>
-        previous.map(item =>
-          item.id === campaign.id ? { ...item, status: res.data.status } : item
-        )
-      )
-      setSelectedTask(previous =>
-        previous && previous.id === campaign.id ? { ...previous, status: res.data.status } : previous
-      )
-
-      if (isDelisted) {
-        toast.success(
-          res.data.skipped_mission_count > 0
-            ? `已重新上架，但活動已過期，${res.data.skipped_mission_count} 個任務維持已結案`
-            : `已重新上架${res.data.restored_mission_count > 0 ? `，${res.data.restored_mission_count} 個任務已復原階段` : ''}`
-        )
-      } else {
-        toast.success(
-          res.data.moved_mission_count > 0
-            ? `已下架，${res.data.moved_mission_count} 個任務已移到已結案`
-            : '已下架'
-        )
-      }
+      const endRequest = res.data.end_request
+      setItems(previous => previous.map(item => (item.id === endTarget.id ? { ...item, endRequest } : item)))
+      setSelectedTask(previous => (previous && previous.id === endTarget.id ? { ...previous, endRequest } : previous))
+      toast.success('已送出提前結束申請，平台審核後會通知您')
+      setEndTarget(null)
+      setEndReason('')
     } catch (error) {
-      toast.error(
-        getErrorMessage(error, isDelisted ? '重新上架失敗' : '下架失敗')
-      )
+      toast.error(getErrorMessage(error, '送出申請失敗'))
     } finally {
-      setDelistingId(null)
+      setEndSubmitting(false)
     }
   }
 
@@ -1492,6 +1493,7 @@ export default function Campaigns() {
     return {
       id: campaign.campaign_id,
       name: campaign.name,
+      endRequest: campaign.end_request || null,
       description: campaign.description || '',
       promoCopy: campaign.promo_copy || '',
       promoCopyFromDescription: Boolean(campaign.promo_copy_from_description),
@@ -1925,22 +1927,23 @@ export default function Campaigns() {
           <div className="px-4 sm:px-8 py-4 sm:py-5 border-t border-edge bg-mist flex flex-wrap justify-between items-center gap-3 shrink-0">
             <Button variant="outline" onClick={() => setSelectedTask(null)} className="px-6">關閉</Button>
             <div className="flex flex-wrap gap-2">
-              {['active', 'pending_discount', 'delisted'].includes(selectedTask.status) && (
-                <Button
-                  variant="outline"
-                  className="gap-2 px-6"
-                  disabled={delistingId === selectedTask.id}
-                  onClick={() => handleToggleDelist(selectedTask)}
-                >
-                  {delistingId === selectedTask.id ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : selectedTask.status === 'delisted' ? (
-                    <Eye size={14} />
-                  ) : (
-                    <EyeOff size={14} />
-                  )}
-                  {selectedTask.status === 'delisted' ? '重新上架' : '下架'}
-                </Button>
+              {['active', 'pending_discount'].includes(selectedTask.status) && (
+                selectedTask.endRequest?.status === 'pending' ? (
+                  <Button variant="outline" className="gap-2 px-6" disabled>
+                    <Clock size={14} />提前結束申請確認中
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    className="gap-2 px-6"
+                    onClick={() => { setEndTarget(selectedTask); setEndReason('') }}
+                  >
+                    <EyeOff size={14} />申請提前結束
+                  </Button>
+                )
+              )}
+              {selectedTask.status === 'delisted' && (
+                <span className="self-center text-xs font-bold text-muted">活動已提前結束，如需重新上架請聯絡客服</span>
               )}
               <Button
                 variant="brand"
@@ -1958,6 +1961,37 @@ export default function Campaigns() {
           </div>
         </Modal>
       )}
+
+      <Modal open={!!endTarget} onClose={() => !endSubmitting && setEndTarget(null)} title="申請提前結束活動">
+        <div className="p-5 sm:p-6 space-y-4 text-sm">
+          <p className="text-xs text-muted leading-relaxed">
+            送出後由平台審核，核准後活動才會結束：KOC 的優惠碼與推廣連結會立即失效，任務移到已結案；
+            結束前成立的訂單仍須照常出貨，KOC 分潤也照常計算。
+          </p>
+          {endTarget?.endRequest?.status === 'rejected' && endTarget.endRequest.review_note && (
+            <p className="text-xs font-bold text-[#D93025]">上次申請未通過：{endTarget.endRequest.review_note}</p>
+          )}
+          <textarea
+            value={endReason}
+            onChange={event => setEndReason(event.target.value)}
+            rows={4}
+            maxLength={500}
+            placeholder="請說明提前結束的原因（至少 10 個字），例如商品停產、無法繼續供貨"
+            className="w-full bg-mist border border-edge rounded-xl px-4 py-3 text-sm text-ink outline-none focus:border-brand"
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" className="px-6" onClick={() => setEndTarget(null)} disabled={endSubmitting}>取消</Button>
+            <Button
+              variant="brand"
+              className="px-6"
+              onClick={handleRequestEnd}
+              disabled={endSubmitting || endReason.trim().length < 10}
+            >
+              {endSubmitting ? '送出中...' : '送出申請'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* KOC 參與名單 Modal */}
       {showKocList && (

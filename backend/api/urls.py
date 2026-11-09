@@ -3,6 +3,9 @@ from django.urls import path
 from . import views
 from .views.account_deletion import account_delete, account_deletion_check
 from .views.email_change import user_confirm_email_change, vendor_confirm_email_change
+from .views.campaign_end import (
+    admin_campaign_end_list, admin_campaign_end_review, vendor_campaign_end_request, vendor_campaign_terms,
+)
 from .views.auth import (
     user_signup, user_login, get_login_history, change_password,
     forgot_password, reset_password, verify_email, resend_verification_code,
@@ -322,6 +325,8 @@ urlpatterns = [
     path('vendor/campaign/getlist', vendor.vendor_campaign_getlist, name='vendor-campaign-getlist'),
     path('vendor/campaign/delete', vendor.vendor_campaign_delete, name='vendor-campaign-delete'),
     path('vendor/campaign/delist', vendor.vendor_campaign_delist, name='vendor-campaign-delist'),
+    path('vendor/campaign/endRequest', vendor_campaign_end_request, name='vendor-campaign-end-request'),
+    path('vendor/campaign/terms', vendor_campaign_terms, name='vendor-campaign-terms'),
     path('vendor/campaign/relist', vendor.vendor_campaign_relist, name='vendor-campaign-relist'),
 
     # Vendor KOC 報名審核 API
@@ -467,6 +472,8 @@ urlpatterns = [
     path('platform/campaign/update', admin_campaign_update, name='admin-campaign-update'),
     path('platform/campaign/delete', admin_campaign_delete, name='admin-campaign-delete'),
     path('platform/campaign/delist', admin_campaign_delist, name='admin-campaign-delist'),
+    path('platform/campaign/endRequests', admin_campaign_end_list, name='admin-campaign-end-list'),
+    path('platform/campaign/endRequests/review', admin_campaign_end_review, name='admin-campaign-end-review'),
     path('platform/campaign/relist', admin_campaign_relist, name='admin-campaign-relist'),
 
 

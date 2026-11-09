@@ -9,6 +9,7 @@ from django.test import RequestFactory, TestCase
 from api.models import KOC, Application, Campaigns, KOCMissionNew, Product, User, Vendor
 from api.test_auth_helpers import AuthClient
 from api.views.vendor import vendor_campaign_create
+from api.views.constants import VENDOR_CAMPAIGN_TERMS_VERSION
 
 FILES = [{'url': 'https://files.sharebuy.test/product-descriptions/abc.pdf', 'name': '型錄.pdf', 'kind': 'pdf', 'size': 10}]
 
@@ -29,7 +30,7 @@ class PromoCopyFromDescriptionTest(TestCase):
             'vendor_id': 'V00001', 'name': '防曬推廣', 'budget': '1000',
             'discount_type': 'percentage', 'discount_value': '10', 'promo_days': 7,
             'start_date': str(start), 'end_date': str(start + timedelta(days=30)), 'status': 'active',
-            'product_id': self.product.product_id, **extra,
+            'product_id': self.product.product_id, 'campaign_terms_version': VENDOR_CAMPAIGN_TERMS_VERSION, **extra,
         }, content_type='application/json'))
         self.assertIn(res.status_code, (200, 201), res.data)
         return Campaigns.objects.get()
@@ -68,5 +69,6 @@ class PromoCopyFromDescriptionTest(TestCase):
             'start_date': str(start), 'end_date': str(start + timedelta(days=30)), 'status': 'active',
             'product_id': self.product.product_id,
             'promo_copy_files': [{'url': 'https://evil.test/x.jpg', 'name': 'x.jpg', 'kind': 'image', 'size': 1}],
+            'campaign_terms_version': VENDOR_CAMPAIGN_TERMS_VERSION,
         }, content_type='application/json'))
         self.assertEqual(res.status_code, 400)

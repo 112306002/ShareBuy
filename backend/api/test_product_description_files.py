@@ -15,6 +15,7 @@ from api.models import KOC, Application, CampaignProduct, Campaigns, KOCMissionN
 from api.views.consumer import get_product_detail
 from api.test_auth_helpers import AuthClient
 from api.views.vendor import vendor_campaign_create, vendor_upload_description_file
+from api.views.constants import VENDOR_CAMPAIGN_TERMS_VERSION
 
 R2_ENV = {'R2_BUCKET_NAME': 'sharebuy', 'R2_PUBLIC_URL': 'https://files.sharebuy.test'}
 PDF_URL = 'https://files.sharebuy.test/product-descriptions/abc.pdf'
@@ -46,6 +47,7 @@ class ProductDescriptionFilesTest(TestCase):
             'start_date': str(start), 'end_date': str(start + timedelta(days=30)), 'status': 'active',
             'product_id': self.product.product_id, 'product_description': '清爽不黏膩',
             'product_description_files': files,
+            'campaign_terms_version': VENDOR_CAMPAIGN_TERMS_VERSION,
         }, content_type='application/json'))
 
     def test_upload_accepts_images_and_pdf(self):

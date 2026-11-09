@@ -12,6 +12,7 @@ from django.test import TestCase
 from api.models import KOC, Admins, CampaignProduct, Campaigns, Order, OrderItem, Product, User, Vendor
 from api.test_auth_helpers import AuthClient
 from api.views.constants import sync_expired_promoting_missions
+from api.views.constants import VENDOR_CAMPAIGN_TERMS_VERSION
 
 
 class VendorCampaignDiscountTest(TestCase):
@@ -32,6 +33,7 @@ class VendorCampaignDiscountTest(TestCase):
             'vendor_id': 'V00001', 'name': '活動', 'promo_days': 7, 'status': 'active',
             'start_date': str(start), 'end_date': str(start + timedelta(days=30)),
             'product_id': self.product.product_id,
+            'campaign_terms_version': VENDOR_CAMPAIGN_TERMS_VERSION,
         }
         payload.update(overrides)
         return payload

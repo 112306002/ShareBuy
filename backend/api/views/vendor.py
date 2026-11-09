@@ -48,6 +48,7 @@ from api.emails import (
     send_vendor_password_reset_email,
 )
 from api.notifications import create_notification
+from api.views.campaign_end import latest_end_requests, serialize_end_request
 from api.verification_codes import hash_code
 from api.erp_api import item_cost_amount, item_unit_cost
 from payments.services import get_order_payment_status, is_payment_effectively_failed, pick_relevant_payment, mark_payment_refund_pending
@@ -2186,7 +2187,40 @@ def _vendor_campaign_create_impl(request, platform=False):
 @permission_classes([AllowAny])
 @hide_platform_finance
 def vendor_campaign_create(request):
-    return _vendor_campaign_create_impl(request)
+    return _with_vendor_campaign_terms(request, _vendor_campaign_create_impl)
+
+
+def _with_vendor_campaign_terms(request, impl):
+    """
+    廠商送出活動（不是存草稿）時，必須同意目前版本的《活動合作條款》，並記錄同意的版本與時間。
+    已經同意過目前版本的活動，之後編輯不用再同意一次；條款上線前就已經上線的活動，編輯時也不擋
+    （只有新送出、草稿或待平台設定折扣的活動送出時才要同意）。
+    """
+    from api.views.constants import VENDOR_CAMPAIGN_TERMS_VERSION
+
+    campaign_id = request.data.get("campaign_id")
+    existing = (
+        Campaigns.objects.filter(campaign_id=campaign_id).only("status", "vendor_terms_version").first()
+        if campaign_id and _is_valid_uuid(campaign_id) else None
+    )
+    submitting = request.data.get("status") != "draft" and (
+        existing is None or existing.status in ("draft", CAMPAIGN_PENDING_DISCOUNT)
+    )
+    already_agreed = bool(existing) and existing.vendor_terms_version == VENDOR_CAMPAIGN_TERMS_VERSION
+    if submitting and not already_agreed and request.data.get("campaign_terms_version") != VENDOR_CAMPAIGN_TERMS_VERSION:
+        return Response({
+            "success": False,
+            "err": "請先閱讀並同意最新版的活動合作條款",
+            "need_campaign_terms": True,
+            "campaign_terms_version": VENDOR_CAMPAIGN_TERMS_VERSION,
+        }, status=status.HTTP_409_CONFLICT)
+
+    response = impl(request)
+    if submitting and not already_agreed and response.status_code < 300 and response.data.get("campaign_id"):
+        Campaigns.objects.filter(campaign_id=response.data["campaign_id"]).update(
+            vendor_terms_version=VENDOR_CAMPAIGN_TERMS_VERSION, vendor_terms_agreed_at=timezone.now(),
+        )
+    return response
 
 
 def _vendor_campaign_update_impl(request, platform=False):
@@ -2527,7 +2561,7 @@ def _vendor_campaign_update_impl(request, platform=False):
 @permission_classes([AllowAny])
 @hide_platform_finance
 def vendor_campaign_update(request):
-    return _vendor_campaign_update_impl(request)
+    return _with_vendor_campaign_terms(request, _vendor_campaign_update_impl)
 
 
 # ==============================================================================
@@ -2547,12 +2581,33 @@ def _delist_campaign_missions(campaign):
     ).exclude(stage='completed')
 
     count = 0
+    ended = []
     for mission in missions:
         mission.stage_before_delist = mission.stage
         mission.stage = 'completed'
         mission.end_reason = 'campaign_delisted'
         mission.save(update_fields=['stage_before_delist', 'stage', 'end_reason'])
         count += 1
+        ended.append(mission)
+
+    # 提前結束後優惠碼立刻失效；結束前下的訂單仍照常給分潤（見 calculate_order_commission）
+    CouponNew.objects.filter(
+        kocmission__application__campaign=campaign, status='active',
+    ).update(status='inactive', deactivated_at=timezone.now())
+
+    for mission in ended:
+        if mission.koc and mission.koc.user:
+            create_notification(
+                user=mission.koc.user,
+                category='koc',
+                title='活動已提前結束',
+                body=(
+                    f'案件「{campaign.name}」已提前結束，優惠碼與推廣連結即日起失效；'
+                    '結束前成立的訂單仍會照常計算分潤。這個任務已移到已結案，不會記錄違規。'
+                ),
+                reference_type='koc_home',
+                reference_id=str(mission.kocmission_id),
+            )
 
     return count
 
@@ -2580,14 +2635,30 @@ def _relist_campaign_missions(campaign):
     )
 
     restored = 0
+    promoting_ids = []
     for mission in missions:
+        if mission.stage_before_delist == 'promoting':
+            promoting_ids.append(mission.kocmission_id)
         mission.stage = mission.stage_before_delist
         mission.stage_before_delist = None
         mission.end_reason = None
         mission.save(update_fields=['stage', 'stage_before_delist', 'end_reason'])
         restored += 1
 
+    # 下架前在推廣中的任務，優惠碼跟著恢復（其他階段本來就還沒啟用優惠碼）
+    CouponNew.objects.filter(kocmission_id__in=promoting_ids, status='inactive').update(status='active')
+
     return restored, 0
+
+
+def end_campaign_early(campaign):
+    """
+    提前結束（下架）活動：任務移到已結案、優惠碼停用、通知 KOC。回傳移到已結案的任務數。
+    平台直接下架、核准廠商的提前結束申請都走這裡；呼叫端要在 transaction 裡呼叫。
+    """
+    campaign.status = "delisted"
+    campaign.save(update_fields=["status"])
+    return _delist_campaign_missions(campaign)
 
 
 def _get_campaign_for_delist(request, platform):
@@ -2630,9 +2701,7 @@ def _delist_campaign_impl(request, platform=False):
         }, status=status.HTTP_400_BAD_REQUEST)
 
     with transaction.atomic():
-        campaign.status = "delisted"
-        campaign.save(update_fields=["status"])
-        moved_count = _delist_campaign_missions(campaign)
+        moved_count = end_campaign_early(campaign)
 
     return Response({
         "success": True,
@@ -2672,13 +2741,21 @@ def _relist_campaign_impl(request, platform=False):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_campaign_delist(request):
-    return _delist_campaign_impl(request, platform=False)
+    """廠商不能自己下架：要提前結束請走 vendor/campaign/endRequest 送平台審核"""
+    return Response({
+        "success": False,
+        "err": "廠商不能直接下架活動，請填寫理由申請提前結束，由平台審核",
+    }, status=status.HTTP_403_FORBIDDEN)
 
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_campaign_relist(request):
-    return _relist_campaign_impl(request, platform=False)
+    """重新上架只能由平台操作：廠商不能自己結束活動，也不能自己恢復"""
+    return Response({
+        "success": False,
+        "err": "活動重新上架要由平台處理，請聯絡客服",
+    }, status=status.HTTP_403_FORBIDDEN)
 
 
 # ==============================================================================
@@ -2821,6 +2898,7 @@ def _vendor_campaign_getlist_impl(request):
 
     campaigns = list(campaigns)
     campaign_ids = [campaign.campaign_id for campaign in campaigns]
+    end_requests = latest_end_requests(campaign_ids)
 
     # 下面三樣都一次撈出所有活動的份再分組，不要每個活動各查好幾次資料庫
     campaign_products_by_campaign = {}
@@ -2924,6 +3002,7 @@ def _vendor_campaign_getlist_impl(request):
             "products": products,
             "recruit_limit": campaign.recruit_limit,
             "review_mode": campaign.review_mode,
+            "end_request": serialize_end_request(end_requests.get(campaign.campaign_id)),
             "approved_count": approved_count_by_campaign.get(
                 campaign.campaign_id, 0
             ),
