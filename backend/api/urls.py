@@ -3,6 +3,9 @@ from django.urls import path
 from . import views
 from .views.account_deletion import account_delete, account_deletion_check
 from .views.email_change import user_confirm_email_change, vendor_confirm_email_change
+from .views.campaign_end import (
+    admin_campaign_end_list, admin_campaign_end_review, vendor_campaign_end_request, vendor_campaign_terms,
+)
 from .views.auth import (
     user_signup, user_login, get_login_history, change_password,
     forgot_password, reset_password, verify_email, resend_verification_code,
@@ -139,10 +142,11 @@ from .views import notifications as notification_views
 from .views import vendor_reports
 
 urlpatterns = [
-    # KOC 帶貨戰報短連結：故意用短路徑、公開不需驗證，因為這是要貼到社群
-    # 貼文裡的對外連結。api.urls 同時掛在 config/urls.py 的 '/api/' 跟根路徑
-    # ''，所以這條路由會同時在 /r/<code>/ 跟 /api/r/<code>/ 生效，
-    # 對外分享一律用短的 /r/<code>/。
+    # KOC 推廣連結：對外分享的是前端網址 /r/<code>，前端落地後打 link/<code>
+    # 記點擊、拿商品頁路徑。訪客點的連結，故意不放在 koc/ 底下（koc/ 要登入）。
+    path('link/<str:promotion_code>', views.koc_link_resolve, name='koc-link-resolve'),
+    # 舊版分享出去的後端短連結，已貼在社群的還要能用。api.urls 同時掛在
+    # config/urls.py 的 '/api/' 跟根路徑 ''，所以 /r/<code>/ 跟 /api/r/<code>/ 都會生效。
     path('r/<str:promotion_code>/', views.koc_link_redirect, name='koc-link-redirect'),
 
     # koc
@@ -322,6 +326,8 @@ urlpatterns = [
     path('vendor/campaign/getlist', vendor.vendor_campaign_getlist, name='vendor-campaign-getlist'),
     path('vendor/campaign/delete', vendor.vendor_campaign_delete, name='vendor-campaign-delete'),
     path('vendor/campaign/delist', vendor.vendor_campaign_delist, name='vendor-campaign-delist'),
+    path('vendor/campaign/endRequest', vendor_campaign_end_request, name='vendor-campaign-end-request'),
+    path('vendor/campaign/terms', vendor_campaign_terms, name='vendor-campaign-terms'),
     path('vendor/campaign/relist', vendor.vendor_campaign_relist, name='vendor-campaign-relist'),
 
     # Vendor KOC 報名審核 API
@@ -467,6 +473,8 @@ urlpatterns = [
     path('platform/campaign/update', admin_campaign_update, name='admin-campaign-update'),
     path('platform/campaign/delete', admin_campaign_delete, name='admin-campaign-delete'),
     path('platform/campaign/delist', admin_campaign_delist, name='admin-campaign-delist'),
+    path('platform/campaign/endRequests', admin_campaign_end_list, name='admin-campaign-end-list'),
+    path('platform/campaign/endRequests/review', admin_campaign_end_review, name='admin-campaign-end-review'),
     path('platform/campaign/relist', admin_campaign_relist, name='admin-campaign-relist'),
 
 

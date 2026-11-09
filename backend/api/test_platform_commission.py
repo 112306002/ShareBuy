@@ -12,6 +12,7 @@ from django.test import TestCase, RequestFactory
 from api.koc_commission import get_commission_plan, platform_commission_setting, progressive_amount
 from api.models import Campaigns, Product, Vendor
 from api.views.vendor import vendor_campaign_create, vendor_campaign_getlist, vendor_campaign_update
+from api.views.constants import VENDOR_CAMPAIGN_TERMS_VERSION
 
 
 class PlatformCommissionTest(TestCase):
@@ -60,6 +61,7 @@ class PlatformCommissionTest(TestCase):
             # 舊前端或惡意請求帶的自訂分潤要被忽略
             'commission_mode': 'progressive', 'commission_tiers': [[5, '15'], [None, '15']],
             'koc_commission_rate': '15',
+            'campaign_terms_version': VENDOR_CAMPAIGN_TERMS_VERSION,
         }, content_type='application/json'))
         self.assertIn(res.status_code, (200, 201), res.data)
 

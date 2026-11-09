@@ -143,6 +143,15 @@ export const createAdminBundle = (data) => {
 // 活動管理（admin 代操任一廠商的活動／KOC 報名審核）
 // ======================================================
 
+// 廠商申請提前結束活動：平台審核，核准就下架
+export const getCampaignEndRequests = (adminId, status = 'pending') => {
+  return api.get('/platform/campaign/endRequests', { params: { Admin_id: adminId, status } })
+}
+
+export const reviewCampaignEndRequest = (data) => {
+  return api.post('/platform/campaign/endRequests/review', data)
+}
+
 export const getAdminPendingDiscountCampaigns = (adminId) => {
   return api.get('/platform/campaign/pending-discount', { params: { Admin_id: adminId } })
 }

@@ -535,10 +535,10 @@ def _placed_within_promo_period(order, coupon):
 
 
 def _placed_before_platform_close(order, coupon):
-    """平台強制終止任務前下的訂單：消費者是正常用碼購買，仍要給分潤"""
+    """平台強制終止任務、活動提前結束前下的訂單：消費者是正常用碼購買，仍要給分潤"""
     mission = coupon.kocmission
     return bool(
-        mission and mission.end_reason == 'admin_closed'
+        mission and mission.end_reason in ('admin_closed', 'campaign_delisted')
         and coupon.deactivated_at and order.created_at <= coupon.deactivated_at
     )
 

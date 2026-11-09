@@ -239,6 +239,9 @@ class Campaigns(models.Model):
     # 廠商自訂的級距：[[件數上限, 分潤率%], ...]，最後一層的上限是 null（沒有上限）。
     # fixed 只有一層 [[null, 分潤率]]；platform_tier 不使用這個欄位（留空）。
     commission_tiers = models.JSONField(default=list, blank=True, db_column='commission_tiers')
+    # 廠商送出活動時同意的《活動合作條款》版本與時間（見 constants.VENDOR_CAMPAIGN_TERMS）
+    vendor_terms_version = models.CharField(max_length=20, blank=True, default='', db_column='vendor_terms_version')
+    vendor_terms_agreed_at = models.DateTimeField(null=True, blank=True, db_column='vendor_terms_agreed_at')
 
     class Meta:
         db_table = 'Campaigns'
@@ -3259,6 +3262,43 @@ class VendorApiKey(models.Model):
 
     def __str__(self):
         return f"{self.vendor_id} {self.prefix}…"
+
+
+class CampaignEndRequest(models.Model):
+    """
+    廠商申請提前結束活動。廠商不能自己下架（會直接影響 KOC 的收入），要填理由送平台審核；
+    核准後活動下架，優惠碼停用，提前結束前下的訂單照常給分潤（見 api/views/campaign_end.py）。
+    同一個活動同時間只能有一筆 pending 申請。
+    """
+    STATUS_CHOICES = [
+        ('pending', '待確認'),
+        ('approved', '已核准'),
+        ('rejected', '已退回'),
+    ]
+
+    request_id = models.AutoField(primary_key=True)
+    campaign = models.ForeignKey(
+        'Campaigns', on_delete=models.CASCADE, related_name='end_requests', db_column='campaign_id'
+    )
+    vendor = models.ForeignKey(
+        Vendor, on_delete=models.CASCADE, related_name='campaign_end_requests', db_column='vendor_id'
+    )
+    reason = models.TextField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', db_index=True)
+    review_note = models.TextField(blank=True, default='')
+    reviewed_by = models.ForeignKey(
+        Admins, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='campaign_end_reviews', db_column='reviewed_by'
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'Campaign_End_Request'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"CampaignEndRequest {self.request_id} ({self.status}) campaign={self.campaign_id}"
 
 
 class CouponDisableRequest(models.Model):
