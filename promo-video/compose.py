@@ -20,6 +20,7 @@ FADE = 0.3
 # segments = (檔案, 從第幾秒, 到第幾秒, 速度倍率, 底部裁掉的像素＝瀏覽器工具列[, 最後一格停留秒數])
 # marks = (說明, 檔案, 原始錄屏裡的秒數) → --map 會換算成 part2 的秒數
 # rings = 畫在螢幕裡的手繪圈：t＝開始畫的 part2 秒數，cx/cy/rx/ry＝螢幕座標（480×1060，左上角＝螢幕左上角）
+#         選填 n（形狀：2＝橢圓，4＝圓角方框）、tilt（傾斜角度）、grow（收筆時半徑多放大多少）、until（圈消失的 part2 秒數，預設到鏡頭結束）
 SHOTS = {
     '09': {
         'at': 1.3,
@@ -41,8 +42,10 @@ SHOTS = {
         'at': 13.4,
         'segments': [
             ('ui/10a.mov', 0.30, 1.20, 1.0, 110),   # 商城的 KOC 橫幅 → 看看怎麼開始
-            ('ui/10a.mov', 1.30, 2.00, 1.0, 110),   # KOC 介紹頁開頭
-            ('ui/10a.mov', 2.00, 13.25, 8.0, 110),  # 介紹頁快速捲過（KOC 是什麼、四個步驟、好處、FAQ）
+            ('ui/10a.mov', 1.30, 2.60, 1.0, 110),   # KOC 介紹頁開頭：想透過分享好物，獲得額外回饋嗎？
+            ('ui/10a.mov', 2.60, 6.50, 2.0, 110),   # KOC 是什麼？（和網紅的差別）
+            ('ui/10a.mov', 6.50, 10.50, 1.3, 110),  # 四個步驟：免費申請 → 等待開通 → 挑商品領優惠碼 → 分享獲得回饋
+            ('ui/10a.mov', 10.50, 13.25, 2.0, 110), # 加入有什麼好處、常見問題
             ('ui/10a.mov', 13.25, 14.25, 1.0, 110), # 底部「立即免費申請」
             ('ui/10a.mov', 14.30, 15.20, 1.0, 110), # 申請表（帶入 email）
             ('ui/10b.mov', 0.20, 2.90, 1.2, 110),   # 填好的表單 → 確認送出申請 → 申請已送出
@@ -54,13 +57,13 @@ SHOTS = {
     },
     # 鏡 10b：KOC 主畫面截圖＋紫線圈「身分別 KOC」（由 koc_badge.py 從 ui/10b-koc.jpg 產生）
     '10b': {
-        'at': 20.6,
+        'at': 26.3,
         'segments': [('ui/10b-koc.mp4', 0.0, 3.6, 1.0, 0)],
         'marks': [],
     },
     # 鏡 11–12：接案申請（剛買的旅行枕）→ 同意條款 → 申請成功 → 上傳作品 → 任務詳情的專屬優惠碼（金線圈起來）
     '11': {
-        'at': 24.2,
+        'at': 29.9,
         'segments': [
             ('ui/11.mov', 0.60, 3.25, 1.0, 110),    # 我的接案：接案申請列表裡就是剛買的旅行枕 → 申請案件
             ('ui/11.mov', 3.30, 8.70, 3.5, 110),    # 申請分享任務：條款快速捲過
@@ -74,7 +77,66 @@ SHOTS = {
             ('上傳作品連結', 'ui/12.mov', 0.97), ('優惠碼出現', 'ui/12.mov', 2.95), ('複製推廣連結', 'ui/12.mov', 3.95),
         ],
         # 優惠碼 KOC00022-348（12.mov 裡 x122–366、y716）
-        'rings': [{'t': 32.64, 'cx': 127, 'cy': 461, 'rx': 76, 'ry': 26, 'color': '#A8803A'}],
+        'rings': [{'t': 38.34, 'cx': 127, 'cy': 461, 'rx': 76, 'ry': 26, 'color': '#A8803A'}],
+    },
+    # 鏡 13a：AI 文案審核：文案撰寫區 → 貼上文案 → AI 文案檢測 → 風險句子＋修改建議 → 儲存草稿
+    '13a': {
+        'at': 43.5,
+        'segments': [
+            ('ui/13a-1.mov', 2.60, 3.48, 1.0, 110),        # 任務頁：文案撰寫區·AI 文案檢測
+            ('ui/13a-1.mov', 6.40, 7.40, 1.0, 110),        # 貼上文案
+            ('ui/13a-1.mov', 8.60, 11.15, 1.5, 300),       # 收鍵盤 → AI 文案檢測（裁掉 Safari 工具列）
+            ('ui/13a-2.mov', 0.00, 3.00, 1.5, 110, 1.8),   # 檢測結果：高風險·4 處要確認，停在兩句涉及醫療效能的句子
+            ('ui/13a-2.mov', 3.00, 12.50, 3.0, 110),       # 快速捲過 AI 判定、整體評估
+            ('ui/13a-2.mov', 12.50, 12.90, 1.0, 110, 1.6), # 停在修改建議、可以改用的說法
+            ('ui/13a-2.mov', 12.90, 14.15, 1.0, 110),      # 儲存草稿 → 草稿已成功儲存
+        ],
+        'marks': [
+            ('文案撰寫區', 'ui/13a-1.mov', 3.45), ('貼上', 'ui/13a-1.mov', 6.95), ('AI 文案檢測', 'ui/13a-1.mov', 10.95),
+            ('檢測結果', 'ui/13a-2.mov', 0.00), ('快速捲動', 'ui/13a-2.mov', 3.00), ('可以改用的說法', 'ui/13a-2.mov', 12.50),
+            ('儲存草稿', 'ui/13a-2.mov', 12.95), ('儲存成功', 'ui/13a-2.mov', 13.50),
+        ],
+        # 紫線：兩句涉及醫療效能的句子（13a-2 第 3 秒 x120–780、y510–800）；可以改用的說法（第 12.8 秒 x90–800、y626–824）
+        'rings': [
+            {'t': 49.1, 'until': 50.88, 'cx': 244, 'cy': 428, 'rx': 205, 'ry': 98, 'n': 4, 'tilt': 0, 'grow': 0.03},
+            {'t': 54.5, 'until': 56.05, 'cx': 241, 'cy': 465, 'rx': 215, 'ry': 70, 'n': 6, 'tilt': 0, 'grow': 0.03},
+        ],
+    },
+    # 鏡 14：同一個任務頁的上傳區 → 貼上 IG 連結 → 確認上傳作品連結 → 回到我的接案「推廣中」
+    '14': {
+        'at': 64.2,
+        'segments': [
+            ('ui/14.mov', 1.90, 3.70, 1.0, 110),    # 輸入框 → 貼上連結
+            ('ui/14.mov', 4.30, 5.40, 1.0, 110),    # 收鍵盤 → 確認上傳作品連結
+            ('ui/14.mov', 8.60, 9.80, 1.0, 110),    # 推廣中：旅行好夥伴促銷、目前累積分潤
+        ],
+        'marks': [('貼上', 'ui/14.mov', 3.40), ('確認上傳作品連結', 'ui/14.mov', 4.68), ('推廣中', 'ui/14.mov', 8.60)],
+    },
+    # 鏡 16：朋友帳號（消費者）→ 立即訂購 → 結帳頁貼上優惠碼 → 套用 → 折抵 NT$20、總額 NT$309
+    '16': {
+        'at': 74.3,
+        'segments': [
+            ('ui/16.mov', 0.00, 1.45, 1.0, 110),    # 商品頁（藍色、一入）→ 立即訂購
+            ('ui/16.mov', 1.50, 2.60, 1.5, 110),    # 結帳頁付款詳情 → 點輸入優惠碼
+            ('ui/16.mov', 2.60, 4.30, 1.5, 110),    # 鍵盤 → 貼上 KOC00022-348
+            ('ui/16.mov', 4.30, 5.50, 1.5, 110),    # 套用
+            ('ui/16.mov', 5.50, 6.15, 1.0, 110),    # 套用成功
+            ('ui/16.mov', 7.75, 9.00, 1.0, 110),    # 收鍵盤後的付款詳情：優惠碼折抵 −NT$20、總付款金額 NT$309
+        ],
+        'marks': [('立即訂購', 'ui/16.mov', 1.35), ('點輸入框', 'ui/16.mov', 2.60), ('貼上', 'ui/16.mov', 4.05),
+                  ('套用', 'ui/16.mov', 5.40), ('套用成功', 'ui/16.mov', 5.75), ('付款詳情', 'ui/16.mov', 7.75)],
+    },
+    # 鏡 17：任務詳情往下捲：目前累積分潤 NT$5 → 本月累進式分潤 → 推廣效益分析（有效訂單 1、累積分潤 NT$5）
+    '17': {
+        'at': 86.4,
+        'segments': [
+            ('ui/17.mov', 0.00, 1.20, 1.0, 110),        # 任務詳情上方：優惠碼、目前累積分潤 NT$5
+            ('ui/17.mov', 1.20, 7.60, 3.0, 110),        # 快速捲過本月累進式分潤
+            ('ui/17.mov', 7.60, 8.49, 1.0, 110, 1.98),  # 推廣效益分析，最後一格停住
+        ],
+        'marks': [('推廣效益分析', 'ui/17.mov', 7.60)],
+        # 有效訂單數 1、累積分潤 NT$5 兩張卡（17.mov 最後一格 x130–757、y1340–1495）
+        'rings': [{'t': 90.6, 'cx': 240, 'cy': 843, 'rx': 222, 'ry': 47, 'n': 4, 'tilt': 0, 'grow': 0.03, 'color': '#A8803A'}],
     },
 }
 
@@ -85,10 +147,12 @@ def render_ring(name, i, ring, end):
     import math
     from playwright.sync_api import sync_playwright
     cx, cy, rx, ry = ring['cx'] * 2, ring['cy'] * 2, ring['rx'] * 2, ring['ry'] * 2
-    pts, a0, a1, tilt = [], -0.55, 2 * math.pi + 0.35, math.radians(-4)
-    for k in range(81):
-        a = a0 + (a1 - a0) * k / 80; g = 1 + 0.08 * k / 80
-        x, y = rx * g * math.cos(a), ry * g * math.sin(a)
+    n, grow = ring.get('n', 2), ring.get('grow', 0.08)
+    pts, a0, a1, tilt = [], -0.55, 2 * math.pi + 0.35, math.radians(ring.get('tilt', -4))
+    sp = lambda v: math.copysign(abs(v) ** (2 / n), v)
+    for k in range(121):
+        a = a0 + (a1 - a0) * k / 120; g = 1 + grow * k / 120
+        x, y = rx * g * sp(math.cos(a)), ry * g * sp(math.sin(a))
         pts.append((cx + x * math.cos(tilt) - y * math.sin(tilt), cy + x * math.sin(tilt) + y * math.cos(tilt)))
     d = 'M' + ' L'.join(f'{x:.1f} {y:.1f}' for x, y in pts)
     html = (f'<html><body style="margin:0;background:transparent"><svg width="{W*2}" height="{H*2}" xmlns="http://www.w3.org/2000/svg">'
@@ -104,9 +168,11 @@ def render_ring(name, i, ring, end):
     with sync_playwright() as p:
         br = p.chromium.launch(); pg = br.new_page(viewport={'width': W * 2, 'height': H * 2})
         pg.goto('file://' + os.path.abspath(page))
-        for f in range(round((end - ring['t']) * 30)):
+        end = ring.get('until', end); nf = round((end - ring['t']) * 30)
+        for f in range(nf):
             pr = min(f / 30 / RING_DRAW, 1); pr = 1 - (1 - pr) ** 3
-            pg.evaluate(f"document.getElementById('r').setAttribute('stroke-dashoffset', {1 - pr:.4f})")
+            op = min(1, (nf - f) / 6) if 'until' in ring else 1      # 提早消失的圈最後 0.2 秒淡出
+            pg.evaluate(f"const r=document.getElementById('r');r.setAttribute('stroke-dashoffset', {1 - pr:.4f});r.setAttribute('opacity', {op:.3f})")
             ff.stdin.write(pg.screenshot(type='png', omit_background=True))
         br.close()
     ff.stdin.close(); ff.wait()
