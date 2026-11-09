@@ -52,12 +52,15 @@ class ExpiredCouponBase(TestCase):
         return order
 
     def _end_campaign(self):
-        Campaigns.objects.filter(pk=self.campaign.pk).update(end_date=timezone.now() - timedelta(days=2))
+        # 推廣期（promo_days）也結束，優惠碼才會過期；已經建立的訂單是在推廣期內下的
+        Campaigns.objects.filter(pk=self.campaign.pk).update(end_date=timezone.now() - timedelta(days=2), promo_days=0)
+        Order.objects.filter(promotion_code=CODE).update(created_at=timezone.now() - timedelta(days=3))
         sync_expired_promoting_missions()
         self.coupon.refresh_from_db()
         self.assertEqual(self.coupon.status, 'expired')
 
     def _complete(self, order):
+        order.refresh_from_db()
         order.order_status = 'completed'
         order.completed_at = timezone.now()
         order.save(update_fields=['order_status', 'completed_at'])
