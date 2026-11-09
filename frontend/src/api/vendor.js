@@ -155,6 +155,11 @@ export const getVendorCampaignTerms = (vendorId) => {
   return api.get('/vendor/campaign/terms', { params: { vendor_id: vendorId } })
 }
 
+// 活動縮寫推薦（組進 KOC 優惠碼 SB-縮寫-代號-隨機碼），依活動/商品名稱給建議
+export const getCodePrefixSuggestions = (vendorId, name) => {
+  return api.get('/vendor/campaign/codePrefixSuggest', { params: { vendor_id: vendorId, name } })
+}
+
 // ======================================================
 // KOC 報名
 // ======================================================

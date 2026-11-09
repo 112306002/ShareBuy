@@ -12,7 +12,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.http import HttpResponseRedirect
 from django.utils import timezone
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import TruncDate, TruncWeek, TruncMonth
 from rest_framework import serializers
@@ -33,6 +33,7 @@ from ..serializers import (
     SaveDraftSerializer,  
     KOCApplySerializer,
 )
+from api.promo_codes import clean_handle
 from api.koc_commission import campaign_commission_summary, earnings_rate_breakdown, format_commission_rate, get_mission_tier_progress
 from api.error_messages import internal_error_message, serializer_error_message
 from api.models import User, Order, OrderItem, Campaigns, CampaignProduct, Product, Application, KOC, KOCMissionNew, Submissions, CouponNew, KocLinkClickDaily, KocWallet, Earnings, ChatRoom, Message, Payouts, RemunerationForm, RemunerationFormFile, MissionApplyTermsConsent
@@ -131,7 +132,34 @@ def get_koc_profile(request):
         "fb_account": koc.fb_account if koc else None,
         "fb_url": koc.fb_url if koc else None,
         "threads_account": koc.threads_account if koc else None,
+        "promo_handle": (koc.promo_handle or '') if koc else '',
     }, status=http_status.HTTP_200_OK)
+
+
+# 設定推廣代號（組進之後核准任務的專屬優惠碼，例如 SB-TEA-AMY-3X）。
+# 已經發出去的優惠碼不會跟著改，避免 KOC 貼文裡的碼失效。空字串代表取消代號。
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def update_koc_promo_handle(request):
+    handle, error = clean_handle(request.data.get('promo_handle'))
+    if error:
+        return Response({"success": False, "err": error}, status=http_status.HTTP_400_BAD_REQUEST)
+
+    koc = KOC.objects.filter(user_id=request.data.get('user_id')).first()
+    if koc is None:
+        return Response({"success": False, "err": "此使用者尚未成為 KOC"}, status=http_status.HTTP_404_NOT_FOUND)
+
+    if handle and KOC.objects.filter(promo_handle=handle).exclude(pk=koc.pk).exists():
+        return Response({"success": False, "err": "這個代號已經有人使用，請換一個"}, status=http_status.HTTP_400_BAD_REQUEST)
+
+    koc.promo_handle = handle or None
+    try:
+        koc.save(update_fields=['promo_handle'])
+    except IntegrityError:
+        # 兩個人同時搶同一個代號
+        return Response({"success": False, "err": "這個代號已經有人使用，請換一個"}, status=http_status.HTTP_400_BAD_REQUEST)
+    return Response({"success": True, "promo_handle": koc.promo_handle or ''})
+
 
 # 修改KOC資料 
 @api_view(['POST'])
@@ -1966,7 +1994,7 @@ def get_analytics_detail(request):
 def _resolve_koc_link_path(request, promotion_code):
     coupon = CouponNew.objects.select_related(
         'kocmission__application__campaign'
-    ).filter(promotion_code=promotion_code).first()
+    ).filter(promotion_code__iexact=promotion_code.strip()).first()
 
     if not coupon:
         return '/shop'
