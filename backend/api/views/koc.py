@@ -1958,21 +1958,18 @@ def get_analytics_detail(request):
     }, status=http_status.HTTP_200_OK)
 
 
-# 戰報短連結：KOC 分享這支連結取代純文字優惠碼，點擊會先在這裡被記錄
-# （終身累積寫進 coupon.click_count，近期走勢圖用的每日拆分寫進
-# KocLinkClickDaily），再 302 導去代表商品頁並帶上 koc_id。查無優惠碼、
-# 或活動查無商品時一律導去 /shop，不能讓這種公開分享的連結顯示 404/500。
-@api_view(['GET'])
-@permission_classes([AllowAny])
-def koc_link_redirect(request, promotion_code):
-    fallback_url = f"{settings.FRONTEND_BASE_URL}/shop"
-
+# 戰報短連結：KOC 分享的是前端網址 /r/<優惠碼>（見 frontend RedirectKocLink），
+# 前端落地後呼叫 koc_link_resolve 記錄點擊、拿到要去的商品頁路徑再換頁。
+# 點擊會記在 coupon.click_count（終身累積）和 KocLinkClickDaily（近期走勢圖用的
+# 每日拆分）。查無優惠碼、或活動查無商品時一律導去 /shop，不能讓這種公開分享的
+# 連結顯示 404/500。回傳的是前端路徑（不含網域）。
+def _resolve_koc_link_path(request, promotion_code):
     coupon = CouponNew.objects.select_related(
         'kocmission__application__campaign'
     ).filter(promotion_code=promotion_code).first()
 
     if not coupon:
-        return HttpResponseRedirect(fallback_url)
+        return '/shop'
 
     campaign = coupon.kocmission.application.campaign
     campaign_product = CampaignProduct.objects.filter(
@@ -1980,7 +1977,7 @@ def koc_link_redirect(request, promotion_code):
     ).select_related('product').first()
 
     if not campaign_product:
-        return HttpResponseRedirect(fallback_url)
+        return '/shop'
 
     # 社群平台幫忙產生預覽圖的機器人請求：一樣正常導轉，但不計入點擊數，
     # 避免 KOC 一貼出連結就被灌水一次點擊，拉低 EPC。
@@ -2009,11 +2006,23 @@ def koc_link_redirect(request, promotion_code):
         'utm_campaign': campaign.campaign_id,
         'utm_content': coupon.promotion_code,
     })
-    target_url = (
-        f"{settings.FRONTEND_BASE_URL}/product/{campaign_product.product_id}"
-        f"?{query}"
-    )
-    return HttpResponseRedirect(target_url)
+    return f"/product/{campaign_product.product_id}?{query}"
+
+
+# 前端 /r/<優惠碼> 落地頁呼叫：記錄點擊並回傳要換去的前端路徑
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def koc_link_resolve(request, promotion_code):
+    return Response({'path': _resolve_koc_link_path(request, promotion_code)})
+
+
+# 舊版分享出去的後端網址（<後端>/r/<優惠碼>/）：已經貼在社群上的連結還要能用，
+# 一樣記點擊後 302 導去前端
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def koc_link_redirect(request, promotion_code):
+    path = _resolve_koc_link_path(request, promotion_code)
+    return HttpResponseRedirect(f"{settings.FRONTEND_BASE_URL}{path}")
 
 
 # 一般使用者申請成為koc

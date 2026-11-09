@@ -142,10 +142,11 @@ from .views import notifications as notification_views
 from .views import vendor_reports
 
 urlpatterns = [
-    # KOC 帶貨戰報短連結：故意用短路徑、公開不需驗證，因為這是要貼到社群
-    # 貼文裡的對外連結。api.urls 同時掛在 config/urls.py 的 '/api/' 跟根路徑
-    # ''，所以這條路由會同時在 /r/<code>/ 跟 /api/r/<code>/ 生效，
-    # 對外分享一律用短的 /r/<code>/。
+    # KOC 推廣連結：對外分享的是前端網址 /r/<code>，前端落地後打 link/<code>
+    # 記點擊、拿商品頁路徑。訪客點的連結，故意不放在 koc/ 底下（koc/ 要登入）。
+    path('link/<str:promotion_code>', views.koc_link_resolve, name='koc-link-resolve'),
+    # 舊版分享出去的後端短連結，已貼在社群的還要能用。api.urls 同時掛在
+    # config/urls.py 的 '/api/' 跟根路徑 ''，所以 /r/<code>/ 跟 /api/r/<code>/ 都會生效。
     path('r/<str:promotion_code>/', views.koc_link_redirect, name='koc-link-redirect'),
 
     # koc
