@@ -636,9 +636,6 @@ STAGE_ALLOWED_SUBMISSION_TYPE = {
     'publishing': 'link',  # 待發佈階段，只能交連結
 }
 
-# 文案草稿只給 KOC 自己撰寫與 AI 檢測用，不會送給廠商；發文前後都可以修改
-STAGES_ALLOWING_TEXT_DRAFT = {'publishing', 'promoting'}
-
 EARNINGS_STATUS_CHOICES_MAP = {
     'pending': 'pending',
     'withdrawable': 'withdrawable',

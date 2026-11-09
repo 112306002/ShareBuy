@@ -312,6 +312,8 @@ function TaskDetailRoute({ onJumpHome }) {
 
   return (
     <TaskDetailPage
+      // 換到別的任務時重新掛載，文案草稿（sessionStorage）才會換成那個任務的
+      key={task.id}
       task={task}
       onBack={(targetStage) => {
         onJumpHome(targetStage);

@@ -31,7 +31,6 @@ from ..serializers import (
     RevenueHistoryItemSerializer,
     AnalyticsListItemSerializer,
     AnalyticsDetailSerializer,
-    SaveDraftSerializer,  
     KOCApplySerializer,
 )
 from api.promo_codes import clean_handle
@@ -46,7 +45,6 @@ from .constants import (
     SUBMISSION_TYPE_MAP,
     SUBMISSION_STATUS_CODE_MAP,
     STAGE_ALLOWED_SUBMISSION_TYPE,
-    STAGES_ALLOWING_TEXT_DRAFT,
     EARNINGS_STATUS_CHOICES_MAP,
     EARNINGS_STATUS_CODE_MAP,
     REMUNERATION_SERVICE_CONTENT,
@@ -708,13 +706,6 @@ def mission_submit(request):
             "success": False,
             "err": "請勿重複提交"
         }, status=http_status.HTTP_400_BAD_REQUEST)
-    # 正式提交前，刪除同類型的草稿(這段是新增的)
-    Submissions.objects.filter(
-        kocmission=mission,
-        submission_type=submission_type_db,
-        status='draft'
-    ).delete()
-
     submission = Submissions.objects.create(
         kocmission=mission,
         submission_type=submission_type_db,
@@ -745,75 +736,6 @@ def mission_submit(request):
         "submission_id": str(submission.submission_id),
         "status": SUBMISSION_STATUS_CODE_MAP[submission.status]
     }, status=http_status.HTTP_200_OK)
-
-# 儲存草稿
-@api_view(['POST'])
-@permission_classes([AllowAny])
-def save_draft(request):
-    serializer = SaveDraftSerializer(data=request.data)
-    if not serializer.is_valid():
-        return Response({
-            "success": False,
-            "err": serializer_error_message(serializer.errors)
-        }, status=http_status.HTTP_400_BAD_REQUEST)
-
-    data = serializer.validated_data
-
-    try:
-        mission = KOCMissionNew.objects.filter(_own_mission_q(request)).get(pk=data['KOCMission_id'])
-    except KOCMissionNew.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "找不到對應的 KOC 任務"
-        }, status=http_status.HTTP_404_NOT_FOUND)
-
-    submission_type_db = SUBMISSION_TYPE_MAP[data['submission_type']]
-
-    # 文案草稿是 KOC 自己的撰寫區（可搭配 AI 檢測），不會送給廠商，待發佈／推廣中都能存；
-    # 連結草稿仍照 mission_submit 的階段規則
-    if submission_type_db == 'text':
-        allowed_type = 'text' if mission.stage in STAGES_ALLOWING_TEXT_DRAFT else None
-    else:
-        allowed_type = STAGE_ALLOWED_SUBMISSION_TYPE.get(mission.stage)
-    if allowed_type is None:
-        return Response({
-            "success": False,
-            "err": "目前任務階段不允許儲存草稿"
-        }, status=http_status.HTTP_400_BAD_REQUEST)
-    if submission_type_db != allowed_type:
-        return Response({
-            "success": False,
-            "err": "提交類型與目前任務階段不符"
-        }, status=http_status.HTTP_400_BAD_REQUEST)
-
-    # 如果已經有草稿，直接更新；沒有就新建一筆
-    # 注意：這裡只針對 draft 狀態，不會動到 pending/approved 的資料
-    draft = Submissions.objects.filter(
-        kocmission=mission,
-        submission_type=submission_type_db,
-        status='draft'
-    ).first()
-
-    if draft:
-        # 更新既有草稿
-        draft.text_content = data.get('text_content')
-        draft.content_url = data.get('content_url')
-        draft.save()
-    else:
-        # 新建草稿
-        draft = Submissions.objects.create(
-            kocmission=mission,
-            submission_type=submission_type_db,
-            text_content=data.get('text_content'),
-            content_url=data.get('content_url'),
-            status='draft',
-        )
-
-    return Response({
-        "success": True,
-        "err": "",
-    }, status=http_status.HTTP_200_OK)
-
 
 # TODO: 目前系統尚未接上登入驗證機制，以下 GET API 暫時不檢查請求者身份是否與資料歸屬一致。
 # 等登入/Token 機制完成後，需要補上「只能查自己任務」的權限檢查。
@@ -933,13 +855,6 @@ def mission_get_detail(request):
         status__in=['pending', 'revising', 'approved']
     ).order_by('-submission_id').first()
 
-    # 另外查草稿(只查 text 類型的草稿，因為文字框只對應文案草稿)
-    draft = Submissions.objects.filter(
-        kocmission=mission,
-        submission_type='text',
-        status='draft'
-    ).first()
-
     # 查詢這個任務對應的優惠碼
     coupon = CouponNew.objects.filter(kocmission=mission).first()
 
@@ -963,7 +878,6 @@ def mission_get_detail(request):
         "text_content": latest_submission.text_content if latest_submission else None,
         "file_url": latest_submission.content_url if latest_submission else None,
         "vendor_feedback": latest_submission.vendor_feedback if latest_submission else None,
-        "draft_content": draft.text_content if draft else None,  # 新增這個
         "promotion_code": coupon.promotion_code if coupon else None,
         "coupon_status": coupon.status if coupon else None,
         # 這組優惠碼的折扣（平台設定），任務頁顯示給 KOC 推廣時參考

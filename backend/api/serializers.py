@@ -90,12 +90,6 @@ class AnalyticsDetailSerializer(serializers.Serializer):
     KOCMission_id = serializers.IntegerField(required=True)
     period = serializers.ChoiceField(choices=['week', 'month'], required=True)
 
-class SaveDraftSerializer(serializers.Serializer):
-    KOCMission_id = serializers.IntegerField(required=True)
-    submission_type = serializers.ChoiceField(choices=['0', '1'], required=True)
-    text_content = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    content_url = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-
 class KOCApplySerializer(serializers.Serializer):
     current_password = serializers.CharField(required=False, allow_blank=True, write_only=True, trim_whitespace=False)
     user_id = serializers.CharField(required=True)

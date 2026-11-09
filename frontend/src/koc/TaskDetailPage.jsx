@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Edit3, AlertCircle, Info, Calendar, Ticket, Loader2, X, Copy, Check, MessageCircle, Upload, ChevronDown, ChevronUp } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Edit3, AlertCircle, Info, Calendar, Ticket, X, Copy, Check, MessageCircle, Upload, ChevronDown, ChevronUp } from 'lucide-react';
 import api from '../api/index';
 import { buildPromoLink } from '../config';
 import { formatApiError } from '../errorMessage';
@@ -156,7 +156,17 @@ function PromoCopyBlock({ promoCopy, files = [] }) {
   );
 }
 
-// KOC 自用的文案撰寫區入口：存草稿、AI 檢測，不會送給廠商
+// 文案草稿只暫存在這個瀏覽器分頁（sessionStorage），關掉分頁或瀏覽器就清除，不會存進資料庫
+const copyDraftKey = (missionId) => `copy_draft_${missionId}`;
+const readCopyDraft = (missionId) => {
+  try {
+    return sessionStorage.getItem(copyDraftKey(missionId)) || '';
+  } catch {
+    return '';
+  }
+};
+
+// KOC 自用的文案撰寫區入口：撰寫、AI 檢測，不會送給廠商
 function CopyDraftCard({ draftContent, onOpen, compact = false }) {
   return (
     <div
@@ -169,7 +179,7 @@ function CopyDraftCard({ draftContent, onOpen, compact = false }) {
       <div className="min-w-0 flex-1">
         <div className="text-sm font-bold text-ink">文案撰寫區・AI 文案檢測</div>
         <div className="text-[11px] xl:text-xs text-muted truncate">
-          {draftContent ? `目前草稿：${draftContent}` : '撰寫貼文、存草稿，並用 AI 自行檢查有沒有違反廣告法規（不會送給廠商）'}
+          {draftContent ? `目前草稿：${draftContent}` : '撰寫貼文，並用 AI 自行檢查有沒有違反廣告法規（不會送給廠商）'}
         </div>
       </div>
     </div>
@@ -261,10 +271,9 @@ export default function TaskDetailPage({ task, onBack }) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [showModal, setShowModal] = useState(false);
-  const [copyText, setCopyText] = useState('');
+  const [copyText, setCopyText] = useState(() => (task ? readCopyDraft(task.id) : ''));
   const [linkText, setLinkText] = useState('');
   const [linkCopied, setLinkCopied] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // 控制自訂提示框 (Toast)
@@ -287,6 +296,17 @@ export default function TaskDetailPage({ task, onBack }) {
   const [chartPeriod, setChartPeriod] = useState('month');
   const [chartLoading, setChartLoading] = useState(true);
 
+  // 打字就暫存到這個分頁；清空的話一併移除
+  useEffect(() => {
+    if (!task) return;
+    try {
+      if (copyText) sessionStorage.setItem(copyDraftKey(task.id), copyText);
+      else sessionStorage.removeItem(copyDraftKey(task.id));
+    } catch {
+      // 無痕模式等情況可能無法寫入，草稿就只留在畫面上
+    }
+  }, [copyText, task]);
+
   useEffect(() => {
     if (!task) return;
     const fetchDetail = async () => {
@@ -298,7 +318,6 @@ export default function TaskDetailPage({ task, onBack }) {
         });
         if (res.data.success) {
           setDetail(res.data);
-          setCopyText(res.data.draft_content || '');
         } else {
           setLoadError(formatApiError(res.data.err) || '任務載入失敗');
         }
@@ -403,28 +422,6 @@ export default function TaskDetailPage({ task, onBack }) {
   const isDelisted = delistEndReason === 'campaign_delisted' || delistEndReason === 'product_delisted';
   const isProductDelisted = delistEndReason === 'product_delisted';
 
-  const handleSaveDraft = async () => {
-    setIsSaving(true);
-    try {
-      const res = await api.post('/koc/mission/saveDraft', {
-        KOCMission_id: task.id,
-        submission_type: '0',
-        text_content: copyText,
-      });
-      if (res.data.success) {
-        setDetail(prev => ({ ...prev, draft_content: copyText }));
-        showToast('草稿已成功儲存！', 'success');
-      } else {
-        showToast(formatApiError(res.data.err) || '儲存失敗', 'error');
-      }
-    } catch (err) {
-      console.error('儲存草稿失敗:', err);
-      showToast('草稿儲存失敗，請稍後再試。', 'error');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
   const handleSubmitLink = async () => {
     if (!linkText.trim()) {
       showToast('請輸入連結！', 'error');
@@ -503,6 +500,14 @@ export default function TaskDetailPage({ task, onBack }) {
                     </button>
                   )}
                 </div>
+                {/* 推廣代號在個人資訊設定，只影響之後核准的任務 */}
+                <button
+                  type="button"
+                  onClick={() => navigate('/profile')}
+                  className="mt-1 text-[10px] xl:text-[11px] font-bold text-muted hover:text-brand underline underline-offset-2"
+                >
+                  想讓優惠碼帶上你的名字？設定推廣代號
+                </button>
               </div>
               {discountText && (
                 <div>
@@ -555,7 +560,7 @@ export default function TaskDetailPage({ task, onBack }) {
               <PromoCopyBlock promoCopy={detail?.promo_copy} files={detail?.promo_copy_files || []} />
 
               <CopyDraftCard
-                draftContent={detail?.draft_content}
+                draftContent={copyText}
                 onOpen={() => setShowModal(true)}
               />
 
@@ -687,7 +692,7 @@ export default function TaskDetailPage({ task, onBack }) {
 
             <div className="flex-1 overflow-y-auto pr-1">
               <p className="text-[11px] xl:text-xs text-muted mb-3 leading-relaxed">
-                這裡的文案只供您自己撰寫、存草稿與 AI 檢測，不會送給廠商。
+                這裡的文案只供您自己撰寫與 AI 檢測，不會送給廠商。草稿只暫存在這個瀏覽器分頁，關閉分頁或瀏覽器後就會清除，請自行另存。
               </p>
 
               <textarea
@@ -729,17 +734,9 @@ export default function TaskDetailPage({ task, onBack }) {
             <div className="flex flex-col sm:flex-row gap-2.5 xl:gap-4 shrink-0 pt-2">
               <button
                 onClick={() => setShowModal(false)}
-                className="flex-1 bg-white border border-edge text-muted py-3 xl:py-3.5 rounded-xl font-bold hover:bg-mist transition-all text-xs xl:text-sm order-2 sm:order-1"
+                className="flex-1 bg-brand text-white py-3 xl:py-3.5 rounded-xl font-bold hover:bg-brand-dark transition-all shadow-lg text-xs xl:text-sm"
               >
                 關閉
-              </button>
-              <button
-                onClick={handleSaveDraft}
-                disabled={isSaving}
-                className="flex-[2] bg-brand text-white py-3 xl:py-3.5 rounded-xl font-bold hover:bg-brand-dark transition-all shadow-lg text-xs xl:text-sm tracking-widest flex items-center justify-center gap-2 disabled:opacity-50 order-1 sm:order-2"
-              >
-                {isSaving ? <Loader2 size={16} className="animate-spin" /> : null}
-                {isSaving ? '儲存中...' : '儲存草稿'}
               </button>
             </div>
           </div>

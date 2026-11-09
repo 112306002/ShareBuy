@@ -177,7 +177,6 @@ urlpatterns = [
     path('koc/analytics/getDetail', views.get_analytics_detail, name='koc-analytics-get-detail'),
     path('koc/insights/topProducts', views.koc_top_products, name='koc-insights-top-products'),
     path('koc/insights/recommendations', views.koc_recommended_products, name='koc-insights-recommendations'),
-    path('koc/mission/saveDraft', views.save_draft, name='koc-mission-save-draft'),
     path('koc/aiCheck/terms', views.ai_check_terms, name='koc-ai-check-terms'),
     path('koc/aiCheck/consent', views.ai_check_consent, name='koc-ai-check-consent'),
     path('koc/aiCheck/token', views.ai_check_token, name='koc-ai-check-token'),
