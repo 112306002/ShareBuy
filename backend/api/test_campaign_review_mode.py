@@ -38,7 +38,8 @@ class CampaignReviewModeTest(TestCase):
         user = User.objects.create(role='koc', name=f'KOC{index}', email=f'k{index}@t.test', password='x',
                                    phone=f'09{index}')
         koc = KOC.objects.create(user=user, approval_status='approved')
-        order = Order.objects.create(user=user, total_amount=Decimal('590'), shipping_fee=Decimal('0'))
+        order = Order.objects.create(user=user, total_amount=Decimal('590'), shipping_fee=Decimal('0'),
+                                     order_status='completed')
         OrderItem.objects.create(order=order, product=self.product, quantity=1, unit_price=590, subtotal=590)
         return koc, order
 
