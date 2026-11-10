@@ -3,8 +3,27 @@ from rest_framework import serializers
 
 from api.bank_accounts import validate_bank_account_input, validate_bank_code_input
 from api.product_description_files import DescriptionFilesField
+from api.promo_codes import clean_prefix
 from .models import Vendor, Product, Campaigns, CampaignProduct, Application, KOCMissionNew, Submissions
 from .views.constants import PRODUCT_CATEGORY_CODES
+
+
+class CodePrefixField(serializers.CharField):
+    """活動縮寫（組進 KOC 優惠碼），選填；驗證規則見 promo_codes.clean_prefix，存大寫。"""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault('required', False)
+        kwargs.setdefault('allow_blank', True)
+        kwargs.setdefault('allow_null', True)
+        kwargs.setdefault('max_length', 20)
+        super().__init__(**kwargs)
+
+    def to_internal_value(self, data):
+        prefix, error = clean_prefix(super().to_internal_value(data))
+        if error:
+            raise serializers.ValidationError(error)
+        return prefix
+
 
 class VendorRegisterSerializer(serializers.ModelSerializer):
     class Meta:
@@ -370,6 +389,7 @@ class VendorCampaignCreateSerializer(serializers.Serializer):
         min_value=1,
         max_value=30
     )
+    code_prefix = CodePrefixField()
 
     start_date = serializers.DateField()
     end_date = serializers.DateField()
@@ -516,6 +536,7 @@ class VendorCampaignUpdateSerializer(serializers.Serializer):
         min_value=1,
         max_value=30
     )
+    code_prefix = CodePrefixField()
 
     start_date = serializers.DateField()
     end_date = serializers.DateField()

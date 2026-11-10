@@ -159,7 +159,7 @@ export default function AdminConsumerDetail() {
           <div className="bg-mist rounded-xl sm:rounded-2xl p-4 sm:p-6 border border-edge flex flex-col justify-center items-center text-center">
             <CreditCard size={20} className="text-brand mb-1.5 sm:mb-2 sm:w-6 sm:h-6" />
             <span className="text-xs sm:text-sm font-bold text-muted">總消費金額</span>
-            <span className="text-xl sm:text-2xl font-black text-brand mt-1">NT$ {orders.reduce((sum, o) => sum + o.totalAmount, 0)?.toLocaleString() || 0}</span>
+            <span className="text-xl sm:text-2xl font-black text-brand mt-1 [overflow-wrap:anywhere]">NT$ {orders.reduce((sum, o) => sum + o.totalAmount, 0)?.toLocaleString() || 0}</span>
           </div>
           <div className="bg-mist rounded-xl sm:rounded-2xl p-4 sm:p-6 border border-edge flex flex-col justify-center items-center text-center sm:col-span-2 md:col-span-1">
             <User size={20} className="text-gold mb-1.5 sm:mb-2 sm:w-6 sm:h-6" />
@@ -179,13 +179,13 @@ export default function AdminConsumerDetail() {
             {orders && orders.length > 0 ? (
               orders.map((order, idx) => (
                 <div key={idx} className="bg-mist rounded-xl p-4 border border-edge">
-                  <div className="flex justify-between items-start mb-3 border-b border-edge/50 pb-3">
-                    <div>
+                  <div className="flex justify-between items-start gap-3 mb-3 border-b border-edge/50 pb-3">
+                    <div className="min-w-0">
                       <div className="text-[10px] font-bold text-muted mb-0.5">訂單編號</div>
-                      <div className="font-bold text-ink text-sm">{order.orderId}</div>
+                      <div className="font-bold text-ink text-sm break-all">{order.orderId}</div>
                       <div className="text-[10px] text-muted mt-0.5">{order.createdAt}</div>
                     </div>
-                    <div className="text-right">
+                    <div className="shrink-0 text-right">
                       <span className="text-xs font-black text-ink">NT$ {order.totalAmount.toLocaleString()}</span>
                       <div className="text-[10px] font-bold text-muted mt-1">
                         {order.orderStatus === 'completed' ? '已完成' : '進行中'}

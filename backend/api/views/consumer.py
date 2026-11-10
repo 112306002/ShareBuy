@@ -21,6 +21,7 @@ from payments.models import PaymentTransaction
 from payments.services import is_payment_effectively_failed, pick_relevant_payment, get_order_payment_status, mark_payment_refund_pending
 from api.auth_tokens import current_user_id
 from api.coupon_usage import COUPON_ALREADY_USED_ERROR, has_used_coupon
+from api.promo_codes import canonical_promotion_code
 from api.product_options import active_options, price_range, product_image_urls, quantity_unit_price, selling_price, serialize_options
 
 
@@ -881,7 +882,7 @@ def verify_coupon(request):
 
 
 def _verify_coupon(request):
-    promotion_code = request.data.get('Promotion_code')
+    promotion_code = canonical_promotion_code(request.data.get('Promotion_code'))
     user_id = request.data.get('User_id')
 
     if not promotion_code:
@@ -1009,7 +1010,7 @@ SHIPPING_FEE_CVS = Decimal('65')
 @permission_classes([AllowAny])
 def create_order(request):
     user_id = request.data.get('User_id', None)
-    promotion_code = request.data.get('Promotion_code', None)
+    promotion_code = canonical_promotion_code(request.data.get('Promotion_code')) or None
     items_data = request.data.get('items') or []
 
     # ============================

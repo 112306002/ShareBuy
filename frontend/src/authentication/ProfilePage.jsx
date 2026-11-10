@@ -29,6 +29,60 @@ function Field({ label, value, onChange, disabled, type = "text", placeholder })
   );
 }
 
+// KOC 推廣代號：組進之後核准任務的專屬優惠碼（SB-活動縮寫-代號-隨機碼），獨立儲存，
+// 不跟著上面的「編輯資料」走；已經發出去的優惠碼不會改
+function PromoHandleSection({ userId, initial, onSaved }) {
+  const [saved, setSaved] = useState(initial);
+  const [value, setValue] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const handle = value.trim().toUpperCase();
+
+  const save = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      const res = await api.post('/koc/profile/promoHandle', { user_id: userId, promo_handle: handle });
+      setSaved(res.data.promo_handle);
+      setValue(res.data.promo_handle);
+      onSaved(res.data.promo_handle ? "✓ 推廣代號已儲存" : "✓ 已取消推廣代號");
+    } catch (err) {
+      setError(formatApiError(err.response?.data?.err) || "儲存失敗，請稍後再試");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mb-8 md:mb-10">
+      <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
+        <div className="flex-1">
+          <Field
+            label="推廣代號（3–10 個英文或數字）"
+            value={value}
+            onChange={(v) => setValue(v.replace(/[^A-Za-z0-9]/g, "").slice(0, 10))}
+            placeholder="例如 AMY"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={save}
+          disabled={saving || handle === saved}
+          className="rounded-xl md:rounded-2xl bg-brand px-6 py-3 md:py-3.5 text-xs md:text-sm font-bold text-white hover:bg-brand-dark disabled:opacity-50"
+        >
+          {saving ? "儲存中..." : "儲存代號"}
+        </button>
+      </div>
+      {error && <p className="mt-2 text-xs font-bold text-[#D93025]">{error}</p>}
+      <p className="mt-2 text-[11px] md:text-xs text-muted leading-relaxed">
+        之後核准的任務，專屬優惠碼會長這樣：
+        <span className="font-bold text-ink"> SB-TEA-{handle || "隨機3碼"}-3X</span>
+        （TEA 是活動縮寫，最後 2 碼隨機）。沒設定的話這段用隨機碼；已經發出的優惠碼不會改變。
+      </p>
+    </div>
+  );
+}
+
 // 🟢 新增 isKOC prop，預設為 false (一般消費者)
 export default function ProfileInfo({ isKOC = false }) {
   const user_id = localStorage.getItem('userId'); // 每次渲染重新讀取，避免登入前就被凍結
@@ -58,6 +112,7 @@ export default function ProfileInfo({ isKOC = false }) {
   const [savedEmail, setSavedEmail] = useState("");
   const [emailPassword, setEmailPassword] = useState("");
   const [pendingEmail, setPendingEmail] = useState("");
+  const [promoHandle, setPromoHandle] = useState("");
   const emailChanged = Boolean(form.email.trim()) && form.email.trim().toLowerCase() !== savedEmail.trim().toLowerCase();
 
   const stopChangingBank = (bank = savedBank) => {
@@ -89,6 +144,7 @@ export default function ProfileInfo({ isKOC = false }) {
           });
           setSavedBank({ code: res.data.bank_number || '', masked: res.data.bank_account_masked || '' });
           setSavedEmail(res.data.email || '');
+          setPromoHandle(res.data.promo_handle || '');
         }
       } catch (err) {
         console.error('載入個人資料失敗', err);
@@ -285,6 +341,14 @@ export default function ProfileInfo({ isKOC = false }) {
 
         {isKOC && (
           <div className="animate-in fade-in slide-in-from-top-4 duration-500">
+            <div className="my-8 md:my-10 h-px w-full bg-edge" />
+
+            <h3 className="mb-6 md:mb-8 text-base md:text-lg font-bold text-ink flex items-center gap-2 md:gap-3">
+              <span className="w-1.5 h-5 md:h-6 bg-brand rounded-full inline-block"></span>
+              推廣代號
+            </h3>
+            <PromoHandleSection userId={user_id} initial={promoHandle} onSaved={showToast} />
+
             <div className="my-8 md:my-10 h-px w-full bg-edge" />
 
             <h3 className="mb-6 md:mb-8 text-base md:text-lg font-bold text-ink flex items-center gap-2 md:gap-3">

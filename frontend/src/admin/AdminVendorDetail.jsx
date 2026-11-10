@@ -234,22 +234,22 @@ export default function AdminVendorDetail() {
 
         {/* --- 基本資料 & 錢包狀態 --- */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8 md:gap-10 relative z-10 mb-8 sm:mb-10">
-          <div className="space-y-4 sm:space-y-6">
+          <div className="min-w-0 space-y-4 sm:space-y-6">
             <h3 className="font-display font-bold text-lg sm:text-xl text-ink flex items-center gap-2">
               <FileText size={18} className="text-muted sm:w-5 sm:h-5" />
               企業聯絡資訊
             </h3>
             <div className="bg-mist rounded-xl sm:rounded-2xl p-4 sm:p-6 border border-edge space-y-3 sm:space-y-4">
-              <div className="flex justify-between items-center">
-                <span className="text-xs sm:text-sm font-bold text-muted">主要聯絡人</span>
-                <span className="text-xs sm:text-sm font-bold text-ink">{vendor.contactName}</span>
+              <div className="flex justify-between items-center gap-3">
+                <span className="shrink-0 text-xs sm:text-sm font-bold text-muted">主要聯絡人</span>
+                <span className="min-w-0 truncate text-right text-xs sm:text-sm font-bold text-ink" title={vendor.contactName || undefined}>{vendor.contactName}</span>
               </div>
-              <div className="flex justify-between items-center">
-                <span className="text-xs sm:text-sm font-bold text-muted">電子信箱</span>
-                <span className="text-xs sm:text-sm font-bold text-ink truncate max-w-[150px] sm:max-w-xs text-right">{vendor.email}</span>
+              <div className="flex justify-between items-center gap-3">
+                <span className="shrink-0 text-xs sm:text-sm font-bold text-muted">電子信箱</span>
+                <span className="text-xs sm:text-sm font-bold text-ink truncate max-w-[150px] sm:max-w-xs text-right" title={vendor.email || undefined}>{vendor.email}</span>
               </div>
-              <div className="flex justify-between items-center">
-                <span className="text-xs sm:text-sm font-bold text-muted">統一編號</span>
+              <div className="flex justify-between items-center gap-3">
+                <span className="shrink-0 text-xs sm:text-sm font-bold text-muted">統一編號</span>
                 <span className="text-xs sm:text-sm font-bold text-ink">{vendor.taxId}</span>
               </div>
               <div className="flex justify-between items-center pt-3 sm:pt-4 border-t border-edge border-dashed">
@@ -259,18 +259,18 @@ export default function AdminVendorDetail() {
             </div>
           </div>
           
-          <div className="space-y-4 sm:space-y-6">
+          <div className="min-w-0 space-y-4 sm:space-y-6">
             <h3 className="font-display font-bold text-lg sm:text-xl text-ink flex items-center gap-2">
               <Wallet size={18} className="text-brand sm:w-5 sm:h-5" />
               錢包與財務狀態
             </h3>
             <div className="bg-mist rounded-xl sm:rounded-2xl p-4 sm:p-6 border border-edge space-y-3 sm:space-y-4">
-              <div className="flex justify-between items-center">
-                <span className="text-xs sm:text-sm font-bold text-muted">廠商錢包編號</span>
-                <span className="text-xs sm:text-sm font-bold text-ink truncate max-w-[120px] sm:max-w-none text-right">{vendor.walletId || '未建立'}</span>
+              <div className="flex justify-between items-center gap-3">
+                <span className="shrink-0 text-xs sm:text-sm font-bold text-muted">廠商錢包編號</span>
+                <span className="min-w-0 text-xs sm:text-sm font-bold text-ink truncate max-w-[120px] sm:max-w-none text-right" title={vendor.walletId || undefined}>{vendor.walletId || '未建立'}</span>
               </div>
-              <div className="flex justify-between items-center">
-                <span className="text-xs sm:text-sm font-bold text-muted">帳戶餘額</span>
+              <div className="flex justify-between items-center gap-3">
+                <span className="shrink-0 text-xs sm:text-sm font-bold text-muted">帳戶餘額</span>
                 <span className="text-base sm:text-lg font-black text-brand">NT$ {vendor.balance?.toLocaleString() || 0}</span>
               </div>
               <div className="flex justify-between items-center pt-3 sm:pt-4 border-t border-edge border-dashed">

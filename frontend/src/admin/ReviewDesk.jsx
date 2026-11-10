@@ -150,7 +150,7 @@ export default function ReviewDesk() {
             return (
               <div
                 key={section.key}
-                className={`flex flex-col rounded-2xl border p-4 transition-colors ${
+                className={`flex min-w-0 flex-col rounded-2xl border p-4 transition-colors ${
                   count > 0 ? 'border-brand/30 bg-brand-soft/40' : 'border-edge bg-mist'
                 }`}
               >

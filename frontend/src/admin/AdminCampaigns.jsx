@@ -6,7 +6,7 @@ import { formatCurrency, cn } from '../vendor/lib/utils'
 import {
   getAdminVendorList,
   getAdminProductList, getAdminBundleList, createAdminBundle,
-  getAdminCampaignList, getAdminPendingDiscountCampaigns, getProductDiscountSuggestion, createAdminCampaign, updateAdminCampaign, deleteAdminCampaign,
+  getAdminCampaignList, getAdminPendingDiscountCampaigns, getCampaignEndRequests, reviewCampaignEndRequest, getProductDiscountSuggestion, createAdminCampaign, updateAdminCampaign, deleteAdminCampaign,
   delistAdminCampaign, relistAdminCampaign,
 } from '../api/platform'
 import { useToast } from '../vendor/components/ui/Toast'
@@ -1725,11 +1725,48 @@ export default function AdminCampaigns() {
 
   async function loadPendingDiscounts() {
     try {
-      const response = await getAdminPendingDiscountCampaigns(adminId)
+      const [response, endResponse] = await Promise.all([
+        getAdminPendingDiscountCampaigns(adminId),
+        getCampaignEndRequests(adminId),
+      ])
       setPendingDiscounts(response.data.campaigns || [])
+      setEndRequests(endResponse.data.requests || [])
     } catch (error) {
       // 主要內容還能用，清單下次同步時再抓
-      console.error('待設定折扣清單載入失敗', error)
+      console.error('待處理清單載入失敗', error)
+    }
+  }
+
+  // 廠商申請提前結束：核准就下架活動、停用優惠碼並通知 KOC；退回要填理由
+  const [endRequests, setEndRequests] = useState([])
+  const [rejectNotes, setRejectNotes] = useState({})
+  const [reviewingEndId, setReviewingEndId] = useState(null)
+
+  async function handleReviewEnd(request, action) {
+    if (action === 'approve') {
+      const confirmed = await confirm({
+        title: `核准提前結束「${request.campaign_name}」？`,
+        description: '活動會下架，KOC 的優惠碼與推廣連結立即失效，任務移到已結案；結束前成立的訂單仍照常計算分潤。',
+        confirmText: '核准並結束活動',
+        danger: true,
+      })
+      if (!confirmed) return
+    }
+    setReviewingEndId(request.request_id)
+    try {
+      await reviewCampaignEndRequest({
+        Admin_id: adminId,
+        request_id: request.request_id,
+        action,
+        review_note: (rejectNotes[request.request_id] || '').trim(),
+      })
+      toast.success(action === 'approve' ? '已核准，活動已提前結束' : '已退回申請')
+      await loadPendingDiscounts()
+      loadCampaigns({ silent: true })
+    } catch (error) {
+      toast.error(error.response?.data?.err || '審核失敗，請稍後再試')
+    } finally {
+      setReviewingEndId(null)
     }
   }
 
@@ -1749,6 +1786,46 @@ export default function AdminCampaigns() {
       setWizardOpen(true)
     }
   }, [campaignToOpen, items])
+
+  const endRequestPanel = endRequests.length > 0 && (
+    <div className="bg-[#FFF0F0] border border-[#F09595] rounded-2xl p-4 sm:p-5">
+      <div className="text-sm font-bold text-ink mb-3">
+        提前結束申請（{endRequests.length}）
+        <span className="ml-2 text-[11px] font-bold text-muted">廠商不能自己下架，要由平台核准</span>
+      </div>
+      <div className="flex flex-col gap-3">
+        {endRequests.map(request => (
+          <div key={request.request_id} className="bg-white border border-edge rounded-xl p-3 space-y-2">
+            <div className="text-sm font-bold text-ink">{request.vendor_name}｜{request.campaign_name}</div>
+            <div className="text-xs text-muted whitespace-pre-wrap">廠商理由：{request.reason}</div>
+            <input
+              type="text"
+              value={rejectNotes[request.request_id] || ''}
+              onChange={event => setRejectNotes(previous => ({ ...previous, [request.request_id]: event.target.value }))}
+              placeholder="退回理由或備註（退回時必填，會通知廠商）"
+              className="w-full bg-mist border border-edge rounded-lg px-3 py-2 text-xs outline-none focus:border-brand"
+            />
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                variant="outline"
+                disabled={reviewingEndId === request.request_id || !(rejectNotes[request.request_id] || '').trim()}
+                onClick={() => handleReviewEnd(request, 'reject')}
+              >
+                退回
+              </Button>
+              <Button
+                variant="brand"
+                disabled={reviewingEndId === request.request_id}
+                onClick={() => handleReviewEnd(request, 'approve')}
+              >
+                核准並結束活動
+              </Button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
 
   const pendingDiscountPanel = pendingDiscounts.length > 0 && (
     <div className="bg-mist border border-edge rounded-2xl p-4 sm:p-5">
@@ -1816,6 +1893,7 @@ export default function AdminCampaigns() {
           </div>
           <VendorPicker vendors={vendors} loading={vendorsLoading} value={vendorId} onChange={handleVendorChange} />
         </div>
+        {endRequestPanel}
         {pendingDiscountPanel}
         <div className="py-20 text-center text-sm font-bold text-muted">請先在上方選擇要管理的廠商</div>
       </div>
@@ -1894,7 +1972,8 @@ export default function AdminCampaigns() {
         </div>
       </div>
 
-      {pendingDiscountPanel}
+      {endRequestPanel}
+        {pendingDiscountPanel}
 
       {items.length > 0 && searchText && shownItems.length === 0 && (
         <div className="py-10 text-center text-sm font-bold text-muted">
@@ -1973,11 +2052,11 @@ export default function AdminCampaigns() {
               </div>
 
               <div className="grid grid-cols-2 gap-2 sm:gap-4 text-center opacity-90">
-                <div className="bg-mist border border-edge rounded-2xl p-3 sm:p-4">
+                <div className="min-w-0 bg-mist border border-edge rounded-2xl p-3 sm:p-4">
                   <div className="text-[11px] font-bold text-muted mb-1.5 uppercase tracking-widest">GMV</div>
                   <div className="font-black text-xs sm:text-sm text-ink truncate">{c.status === 'draft' ? '—' : formatCurrency(c.gmv)}</div>
                 </div>
-                <div className="bg-mist border border-edge rounded-2xl p-3 sm:p-4">
+                <div className="min-w-0 bg-mist border border-edge rounded-2xl p-3 sm:p-4">
                   <div className="text-[11px] font-bold text-muted mb-1.5 uppercase tracking-widest">訂單</div>
                   <div className="font-black text-xs sm:text-sm text-ink">{c.status === 'draft' ? '—' : c.orders}</div>
                 </div>

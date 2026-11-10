@@ -13,7 +13,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.http import HttpResponseRedirect
 from django.utils import timezone
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import TruncDate, TruncWeek, TruncMonth
 from rest_framework import serializers
@@ -31,9 +31,9 @@ from ..serializers import (
     RevenueHistoryItemSerializer,
     AnalyticsListItemSerializer,
     AnalyticsDetailSerializer,
-    SaveDraftSerializer,  
     KOCApplySerializer,
 )
+from api.promo_codes import clean_handle
 from api.koc_commission import campaign_commission_summary, earnings_rate_breakdown, format_commission_rate, get_mission_tier_progress
 from api.error_messages import internal_error_message, serializer_error_message
 from api.models import User, Order, OrderItem, Campaigns, CampaignProduct, Product, Application, KOC, KOCMissionNew, Submissions, CouponNew, KocLinkClickDaily, KocWallet, Earnings, ChatRoom, Message, Payouts, RemunerationForm, RemunerationFormFile, MissionApplyTermsConsent
@@ -45,7 +45,6 @@ from .constants import (
     SUBMISSION_TYPE_MAP,
     SUBMISSION_STATUS_CODE_MAP,
     STAGE_ALLOWED_SUBMISSION_TYPE,
-    STAGES_ALLOWING_TEXT_DRAFT,
     EARNINGS_STATUS_CHOICES_MAP,
     EARNINGS_STATUS_CODE_MAP,
     REMUNERATION_SERVICE_CONTENT,
@@ -132,7 +131,34 @@ def get_koc_profile(request):
         "fb_account": koc.fb_account if koc else None,
         "fb_url": koc.fb_url if koc else None,
         "threads_account": koc.threads_account if koc else None,
+        "promo_handle": (koc.promo_handle or '') if koc else '',
     }, status=http_status.HTTP_200_OK)
+
+
+# 設定推廣代號（組進之後核准任務的專屬優惠碼，例如 SB-TEA-AMY-3X）。
+# 已經發出去的優惠碼不會跟著改，避免 KOC 貼文裡的碼失效。空字串代表取消代號。
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def update_koc_promo_handle(request):
+    handle, error = clean_handle(request.data.get('promo_handle'))
+    if error:
+        return Response({"success": False, "err": error}, status=http_status.HTTP_400_BAD_REQUEST)
+
+    koc = KOC.objects.filter(user_id=request.data.get('user_id')).first()
+    if koc is None:
+        return Response({"success": False, "err": "此使用者尚未成為 KOC"}, status=http_status.HTTP_404_NOT_FOUND)
+
+    if handle and KOC.objects.filter(promo_handle=handle).exclude(pk=koc.pk).exists():
+        return Response({"success": False, "err": "這個代號已經有人使用，請換一個"}, status=http_status.HTTP_400_BAD_REQUEST)
+
+    koc.promo_handle = handle or None
+    try:
+        koc.save(update_fields=['promo_handle'])
+    except IntegrityError:
+        # 兩個人同時搶同一個代號
+        return Response({"success": False, "err": "這個代號已經有人使用，請換一個"}, status=http_status.HTTP_400_BAD_REQUEST)
+    return Response({"success": True, "promo_handle": koc.promo_handle or ''})
+
 
 # 修改KOC資料 
 @api_view(['POST'])
@@ -686,13 +712,6 @@ def mission_submit(request):
             "success": False,
             "err": "請勿重複提交"
         }, status=http_status.HTTP_400_BAD_REQUEST)
-    # 正式提交前，刪除同類型的草稿(這段是新增的)
-    Submissions.objects.filter(
-        kocmission=mission,
-        submission_type=submission_type_db,
-        status='draft'
-    ).delete()
-
     submission = Submissions.objects.create(
         kocmission=mission,
         submission_type=submission_type_db,
@@ -723,75 +742,6 @@ def mission_submit(request):
         "submission_id": str(submission.submission_id),
         "status": SUBMISSION_STATUS_CODE_MAP[submission.status]
     }, status=http_status.HTTP_200_OK)
-
-# 儲存草稿
-@api_view(['POST'])
-@permission_classes([AllowAny])
-def save_draft(request):
-    serializer = SaveDraftSerializer(data=request.data)
-    if not serializer.is_valid():
-        return Response({
-            "success": False,
-            "err": serializer_error_message(serializer.errors)
-        }, status=http_status.HTTP_400_BAD_REQUEST)
-
-    data = serializer.validated_data
-
-    try:
-        mission = KOCMissionNew.objects.filter(_own_mission_q(request)).get(pk=data['KOCMission_id'])
-    except KOCMissionNew.DoesNotExist:
-        return Response({
-            "success": False,
-            "err": "找不到對應的 KOC 任務"
-        }, status=http_status.HTTP_404_NOT_FOUND)
-
-    submission_type_db = SUBMISSION_TYPE_MAP[data['submission_type']]
-
-    # 文案草稿是 KOC 自己的撰寫區（可搭配 AI 檢測），不會送給廠商，待發佈／推廣中都能存；
-    # 連結草稿仍照 mission_submit 的階段規則
-    if submission_type_db == 'text':
-        allowed_type = 'text' if mission.stage in STAGES_ALLOWING_TEXT_DRAFT else None
-    else:
-        allowed_type = STAGE_ALLOWED_SUBMISSION_TYPE.get(mission.stage)
-    if allowed_type is None:
-        return Response({
-            "success": False,
-            "err": "目前任務階段不允許儲存草稿"
-        }, status=http_status.HTTP_400_BAD_REQUEST)
-    if submission_type_db != allowed_type:
-        return Response({
-            "success": False,
-            "err": "提交類型與目前任務階段不符"
-        }, status=http_status.HTTP_400_BAD_REQUEST)
-
-    # 如果已經有草稿，直接更新；沒有就新建一筆
-    # 注意：這裡只針對 draft 狀態，不會動到 pending/approved 的資料
-    draft = Submissions.objects.filter(
-        kocmission=mission,
-        submission_type=submission_type_db,
-        status='draft'
-    ).first()
-
-    if draft:
-        # 更新既有草稿
-        draft.text_content = data.get('text_content')
-        draft.content_url = data.get('content_url')
-        draft.save()
-    else:
-        # 新建草稿
-        draft = Submissions.objects.create(
-            kocmission=mission,
-            submission_type=submission_type_db,
-            text_content=data.get('text_content'),
-            content_url=data.get('content_url'),
-            status='draft',
-        )
-
-    return Response({
-        "success": True,
-        "err": "",
-    }, status=http_status.HTTP_200_OK)
-
 
 # TODO: 目前系統尚未接上登入驗證機制，以下 GET API 暫時不檢查請求者身份是否與資料歸屬一致。
 # 等登入/Token 機制完成後，需要補上「只能查自己任務」的權限檢查。
@@ -911,13 +861,6 @@ def mission_get_detail(request):
         status__in=['pending', 'revising', 'approved']
     ).order_by('-submission_id').first()
 
-    # 另外查草稿(只查 text 類型的草稿，因為文字框只對應文案草稿)
-    draft = Submissions.objects.filter(
-        kocmission=mission,
-        submission_type='text',
-        status='draft'
-    ).first()
-
     # 查詢這個任務對應的優惠碼
     coupon = CouponNew.objects.filter(kocmission=mission).first()
 
@@ -941,7 +884,6 @@ def mission_get_detail(request):
         "text_content": latest_submission.text_content if latest_submission else None,
         "file_url": latest_submission.content_url if latest_submission else None,
         "vendor_feedback": latest_submission.vendor_feedback if latest_submission else None,
-        "draft_content": draft.text_content if draft else None,  # 新增這個
         "promotion_code": coupon.promotion_code if coupon else None,
         "coupon_status": coupon.status if coupon else None,
         # 這組優惠碼的折扣（平台設定），任務頁顯示給 KOC 推廣時參考
@@ -1978,21 +1920,18 @@ def get_analytics_detail(request):
     }, status=http_status.HTTP_200_OK)
 
 
-# 戰報短連結：KOC 分享這支連結取代純文字優惠碼，點擊會先在這裡被記錄
-# （終身累積寫進 coupon.click_count，近期走勢圖用的每日拆分寫進
-# KocLinkClickDaily），再 302 導去代表商品頁並帶上 koc_id。查無優惠碼、
-# 或活動查無商品時一律導去 /shop，不能讓這種公開分享的連結顯示 404/500。
-@api_view(['GET'])
-@permission_classes([AllowAny])
-def koc_link_redirect(request, promotion_code):
-    fallback_url = f"{settings.FRONTEND_BASE_URL}/shop"
-
+# 戰報短連結：KOC 分享的是前端網址 /r/<優惠碼>（見 frontend RedirectKocLink），
+# 前端落地後呼叫 koc_link_resolve 記錄點擊、拿到要去的商品頁路徑再換頁。
+# 點擊會記在 coupon.click_count（終身累積）和 KocLinkClickDaily（近期走勢圖用的
+# 每日拆分）。查無優惠碼、或活動查無商品時一律導去 /shop，不能讓這種公開分享的
+# 連結顯示 404/500。回傳的是前端路徑（不含網域）。
+def _resolve_koc_link_path(request, promotion_code):
     coupon = CouponNew.objects.select_related(
         'kocmission__application__campaign'
-    ).filter(promotion_code=promotion_code).first()
+    ).filter(promotion_code__iexact=promotion_code.strip()).first()
 
     if not coupon:
-        return HttpResponseRedirect(fallback_url)
+        return '/shop'
 
     campaign = coupon.kocmission.application.campaign
     campaign_product = CampaignProduct.objects.filter(
@@ -2000,7 +1939,7 @@ def koc_link_redirect(request, promotion_code):
     ).select_related('product').first()
 
     if not campaign_product:
-        return HttpResponseRedirect(fallback_url)
+        return '/shop'
 
     # 社群平台幫忙產生預覽圖的機器人請求：一樣正常導轉，但不計入點擊數，
     # 避免 KOC 一貼出連結就被灌水一次點擊，拉低 EPC。
@@ -2029,11 +1968,23 @@ def koc_link_redirect(request, promotion_code):
         'utm_campaign': campaign.campaign_id,
         'utm_content': coupon.promotion_code,
     })
-    target_url = (
-        f"{settings.FRONTEND_BASE_URL}/product/{campaign_product.product_id}"
-        f"?{query}"
-    )
-    return HttpResponseRedirect(target_url)
+    return f"/product/{campaign_product.product_id}?{query}"
+
+
+# 前端 /r/<優惠碼> 落地頁呼叫：記錄點擊並回傳要換去的前端路徑
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def koc_link_resolve(request, promotion_code):
+    return Response({'path': _resolve_koc_link_path(request, promotion_code)})
+
+
+# 舊版分享出去的後端網址（<後端>/r/<優惠碼>/）：已經貼在社群上的連結還要能用，
+# 一樣記點擊後 302 導去前端
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def koc_link_redirect(request, promotion_code):
+    path = _resolve_koc_link_path(request, promotion_code)
+    return HttpResponseRedirect(f"{settings.FRONTEND_BASE_URL}{path}")
 
 
 # 一般使用者申請成為koc

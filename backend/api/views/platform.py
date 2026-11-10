@@ -534,6 +534,15 @@ def _placed_within_promo_period(order, coupon):
     return order.created_at <= deadline
 
 
+def _placed_before_platform_close(order, coupon):
+    """平台強制終止任務、活動提前結束前下的訂單：消費者是正常用碼購買，仍要給分潤"""
+    mission = coupon.kocmission
+    return bool(
+        mission and mission.end_reason in ('admin_closed', 'campaign_delisted')
+        and coupon.deactivated_at and order.created_at <= coupon.deactivated_at
+    )
+
+
 def _is_fully_refunded(order):
     return (
         order.payment_status == 'refunded'
@@ -568,7 +577,7 @@ def calculate_order_commission(order):
     if coupon.status == "expired":
         if not _placed_within_promo_period(order, coupon):
             return {"created": False, "earning_id": None, "commission_amount": 0, "message": "訂單在優惠碼效期後才成立"}
-    elif coupon.status != "active":
+    elif coupon.status != "active" and not _placed_before_platform_close(order, coupon):
         return {"created": False, "earning_id": None, "commission_amount": 0, "message": "優惠碼尚未啟用"}
 
     if _is_fully_refunded(order):
@@ -1111,7 +1120,7 @@ def close_missions_for_koc_return(return_request, results):
                     closed_missions.append(mission)
 
             # 優惠碼停用後，之後才完成的訂單也不會再產生分潤（見 calculate_order_commission）
-            CouponNew.objects.filter(kocmission=mission).update(status='inactive')
+            CouponNew.objects.filter(kocmission=mission).update(status='inactive', deactivated_at=timezone.now())
 
             earnings = (
                 Earnings.objects
@@ -4593,7 +4602,8 @@ def admin_coupon_disable_review(request):
         coupon_changed = False
         if action == 'approve' and coupon.status == 'active':
             coupon.status = 'disabled'
-            coupon.save(update_fields=['status'])
+            coupon.deactivated_at = timezone.now()
+            coupon.save(update_fields=['status', 'deactivated_at'])
             coupon_changed = True
 
         req.status = 'approved' if action == 'approve' else 'rejected'
@@ -5222,8 +5232,8 @@ def admin_force_close_mission(request):
         mission.end_reason = 'admin_closed'
         mission.save(update_fields=['stage', 'end_reason'])
 
-        # 結案後優惠碼與推廣連結不能再使用
-        CouponNew.objects.filter(kocmission=mission).update(status='inactive')
+        # 結案後優惠碼與推廣連結不能再使用；終止前下的訂單仍會給分潤
+        CouponNew.objects.filter(kocmission=mission).update(status='inactive', deactivated_at=timezone.now())
 
         AdminAuditLogs.objects.create(
             admin_id=admin_obj,
@@ -5281,7 +5291,7 @@ def admin_revert_mission_stage(request):
                 latest_link.status = 'revising'
                 latest_link.vendor_feedback = platform_feedback
                 latest_link.save(update_fields=['status', 'vendor_feedback'])
-            CouponNew.objects.filter(kocmission=mission).update(status='inactive')
+            CouponNew.objects.filter(kocmission=mission).update(status='inactive', deactivated_at=timezone.now())
 
         # 回到需要 KOC 交件的階段時，比照正常流程重新起算交件提醒期限
         if target_stage in ('writing', 'publishing'):

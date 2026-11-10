@@ -161,10 +161,10 @@ export default function AdminKocDetail() {
             
             {!missionsLoading && !missionsError && missions.map((mission) => (
               <div key={mission.KOCMisson_id} className="bg-mist rounded-xl p-4 border border-edge">
-                <div className="flex justify-between items-start mb-3">
-                  <div>
+                <div className="flex justify-between items-start gap-3 mb-3">
+                  <div className="min-w-0">
                     <div className="text-[10px] font-bold text-muted mb-0.5">任務編號</div>
-                    <div className="font-bold text-ink text-sm">{mission.KOCMisson_id}</div>
+                    <div className="font-bold text-ink text-sm break-all">{mission.KOCMisson_id}</div>
                   </div>
                   <span className={`inline-block whitespace-nowrap text-[9px] font-bold px-2 py-1 rounded-md border tracking-widest uppercase ${
                     mission.Stage === 3 ? 'bg-edge text-muted' : 'bg-brand-soft text-brand border-brand/20'

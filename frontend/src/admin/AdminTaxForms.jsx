@@ -294,9 +294,9 @@ export default function AdminTaxForms() {
                   <span className="text-[10px] font-bold text-muted flex items-center gap-1"><DollarSign size={12}/> 金額</span>
                   <span className="font-black text-brand text-sm">NT$ {(form.amount || 0).toLocaleString()}</span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-muted flex items-center gap-1"><Banknote size={12}/> 申報收款帳戶</span>
-                  <span className="text-[10px] font-bold text-ink">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="shrink-0 text-[10px] font-bold text-muted flex items-center gap-1"><Banknote size={12}/> 申報收款帳戶</span>
+                  <span className="min-w-0 text-right text-[10px] font-bold text-ink break-all">
                     {form.bank_account ? `${form.bank_code} ${form.bank_account}` : '未填寫（舊資料）'}
                   </span>
                 </div>

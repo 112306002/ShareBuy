@@ -12,3 +12,4 @@ boto3
 requests==2.34.2
 pycryptodome==3.23.0
 google-analytics-data==0.18.19
+pypinyin==0.53.0

@@ -215,8 +215,8 @@ export default function VendorHeader() {
                         {!n.is_read && (
                           <span className="w-1.5 h-1.5 rounded-full bg-brand mt-1.5 shrink-0" />
                         )}
-                        <div className={n.is_read ? 'ml-3.5' : ''}>
-                          <div className="text-xs font-bold text-ink">{n.title}</div>
+                        <div className={`min-w-0 ${n.is_read ? 'ml-3.5' : ''}`}>
+                          <div className="text-xs font-bold text-ink [overflow-wrap:anywhere]">{n.title}</div>
                           {n.body && (
                             <div className="text-[11px] text-muted mt-0.5 line-clamp-2">{n.body}</div>
                           )}

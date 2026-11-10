@@ -61,7 +61,7 @@ class MissionApplyTermsTest(TestCase):
         self.assertEqual(res.status_code, 200)
         data = res.json()
         self.assertEqual(data['terms_version'], MISSION_APPLY_TERMS_VERSION)
-        self.assertEqual(len(data['sections']), 8)
+        self.assertEqual(len(data['sections']), 9)
         self.assertEqual(data['sections'], MISSION_APPLY_TERMS)
         self.assertEqual(len(data['acks']), 2)
         self.assertTrue(data['summary'])

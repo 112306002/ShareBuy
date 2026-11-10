@@ -166,7 +166,7 @@ export default function FavoritesPage({ onNavigate }) {
           {favorites.map((product) => (
             <div
               key={product.id}
-              className={`bg-white rounded-2xl md:rounded-3xl border border-edge p-3 md:p-4 flex flex-col gap-3 md:gap-4 transition-all group relative ${
+              className={`min-w-0 bg-white rounded-2xl md:rounded-3xl border border-edge p-3 md:p-4 flex flex-col gap-3 md:gap-4 transition-all group relative ${
                 product.isDelisted ? 'opacity-50' : 'hover:shadow-lg hover:border-[#D8D4CC]'
               }`}
             >
@@ -195,7 +195,7 @@ export default function FavoritesPage({ onNavigate }) {
               </div>
 
               {/* 商品資訊 */}
-              <div className="flex-1 flex flex-col px-0.5 md:px-1">
+              <div className="min-w-0 flex-1 flex flex-col px-0.5 md:px-1">
                 <div
                   className={`text-xs md:text-sm font-bold text-ink mb-1 line-clamp-2 transition-colors leading-snug md:leading-normal ${
                     product.isDelisted ? 'cursor-not-allowed' : 'cursor-pointer hover:text-brand'

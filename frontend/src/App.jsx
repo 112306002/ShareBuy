@@ -1,6 +1,6 @@
 import { API_BASE_URL } from './config';
 import { captureKocRef } from './kocRef';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation, useParams } from 'react-router-dom';
 import { User, Lock, Ticket, Coins, FileText, Briefcase, TrendingUp, Sparkles, ChevronDown, Heart, MessageCircle } from 'lucide-react';
 
@@ -177,6 +177,30 @@ function LegacyKocChatRedirect() {
   return <Navigate to={mission ? `/support?topic_type=mission&topic_id=${encodeURIComponent(mission)}` : '/support'} replace />;
 }
 
+// KOC 推廣連結 /r/<優惠碼>：請後端記一次點擊、拿到要去的商品頁路徑（帶 ref/utm），
+// 再原地換頁。查不到或後端掛掉就去商城，公開分享的連結不能卡在空白頁。
+function KocLinkRoute() {
+  const { code } = useParams();
+  const navigate = useNavigate();
+  // 開發模式 StrictMode 會跑兩次 effect，避免同一次造訪被記兩次點擊
+  const resolved = useRef(false);
+
+  useEffect(() => {
+    if (resolved.current) return;
+    resolved.current = true;
+    fetch(`${API_BASE_URL}/api/link/${encodeURIComponent(code)}`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => navigate(data?.path || '/shop', { replace: true }))
+      .catch(() => navigate('/shop', { replace: true }));
+  }, [code, navigate]);
+
+  return (
+    <div className="min-h-screen bg-cream flex items-center justify-center">
+      <p className="text-muted">前往商品頁...</p>
+    </div>
+  );
+}
+
 function ProductDetailRoute({ userRole, onAddToCart, onBuyNow, favorites, onToggleFavorite }) {
   const { id } = useParams();
   const location = useLocation();
@@ -288,6 +312,8 @@ function TaskDetailRoute({ onJumpHome }) {
 
   return (
     <TaskDetailPage
+      // 換到別的任務時重新掛載，文案草稿（sessionStorage）才會換成那個任務的
+      key={task.id}
       task={task}
       onBack={(targetStage) => {
         onJumpHome(targetStage);
@@ -603,7 +629,7 @@ function MainSystem() {
     );
   }
 
-  const showHeader = !['welcome', 'login'].includes(view) && !location.pathname.startsWith('/tax-form-print');
+  const showHeader = !['welcome', 'login'].includes(view) && !location.pathname.startsWith('/tax-form-print') && !location.pathname.startsWith('/r/');
   // 聊天類（滿版高度）和結帳頁不放頁尾，其他有 Header 的頁面都放
   const showFooter = showHeader && (FOOTER_VIEWS.has(view) || location.pathname.startsWith('/store/'));
 
@@ -721,6 +747,7 @@ function MainSystem() {
 
         {/* 舊的接案聊天網址：接案聊天已停用，帶任務的話直接進客服聊天並選好這個任務 */}
         <Route path="/chat" element={<LegacyKocChatRedirect />} />
+        <Route path="/r/:code" element={<KocLinkRoute />} />
 
         <Route path="/tax-form-print" element={<TaxFormPrintView />} />
         <Route path="/tax-form-print/:formId" element={<TaxFormPrintView />} />

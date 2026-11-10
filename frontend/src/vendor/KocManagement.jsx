@@ -278,8 +278,8 @@ function CouponDetailModal({
       />
 
       <div className="relative w-full max-w-2xl max-h-[95vh] sm:max-h-[90vh] overflow-y-auto bg-white rounded-[1.5rem] sm:rounded-[2rem] border border-edge shadow-2xl">
-        <div className="sticky top-0 z-10 flex items-start justify-between px-4 sm:px-6 py-4 sm:py-5 bg-mist border-b border-edge">
-          <div>
+        <div className="sticky top-0 z-10 flex items-start justify-between gap-3 px-4 sm:px-6 py-4 sm:py-5 bg-mist border-b border-edge">
+          <div className="min-w-0">
             <h2 className="text-lg sm:text-xl font-display font-bold text-ink">
               優惠碼詳細資訊
             </h2>
@@ -330,7 +330,7 @@ function CouponDetailModal({
 
           <div className="border border-edge rounded-2xl divide-y divide-edge overflow-hidden">
             <div className="grid grid-cols-1 sm:grid-cols-2 sm:divide-x divide-y sm:divide-y-0 divide-edge">
-              <div className="px-4 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0 px-4 py-3 flex items-center justify-between gap-3">
                 <span className="text-[11px] sm:text-xs font-bold text-muted shrink-0">
                   KOC
                 </span>
@@ -339,7 +339,7 @@ function CouponDetailModal({
                 </span>
               </div>
 
-              <div className="px-4 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0 px-4 py-3 flex items-center justify-between gap-3">
                 <span className="text-[11px] sm:text-xs font-bold text-muted shrink-0">
                   活動
                 </span>

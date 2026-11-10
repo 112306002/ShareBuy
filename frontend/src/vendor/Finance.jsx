@@ -307,7 +307,7 @@ function ReceivableItems({ items }) {
             key={`${line.product_name}-${index}`}
             className="flex flex-wrap items-baseline gap-x-2 text-[10px] text-muted"
           >
-            <span className="font-bold text-ink">{line.product_name}</span>
+            <span className="min-w-0 font-bold text-ink [overflow-wrap:anywhere]">{line.product_name}</span>
             {line.unit_cost === null ? (
               <span className="font-bold text-brand">成本價待平台設定</span>
             ) : (
@@ -382,19 +382,19 @@ function SummaryCard({
 }) {
   return (
     <div
-      className={`rounded-[1.5rem] border p-5 ${
+      className={`min-w-0 rounded-[1.5rem] border p-5 ${
         emphasis
           ? 'border-edge bg-cream'
           : 'border-edge bg-white'
       }`}
     >
       <div className="flex items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <p className="text-[10px] font-bold tracking-wider text-muted sm:text-xs">
             {label}
           </p>
 
-          <p className="mt-2 text-xl font-black text-ink sm:text-2xl">
+          <p className="mt-2 text-xl font-black text-ink [overflow-wrap:anywhere] sm:text-2xl">
             {money(value)}
           </p>
         </div>
@@ -428,12 +428,12 @@ function SectionTitle({
 }) {
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-      <div className="flex items-start gap-3">
+      <div className="flex min-w-0 items-start gap-3">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cream text-brand">
           <Icon size={18} />
         </div>
 
-        <div>
+        <div className="min-w-0">
           <h2 className="text-base font-display font-black text-ink sm:text-lg">
             {title}
           </h2>
@@ -1022,24 +1022,24 @@ export default function Finance() {
 
             <div className="space-y-5 p-5">
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="rounded-xl bg-mist p-3">
+                <div className="min-w-0 rounded-xl bg-mist p-3">
                   <p className="text-[9px] font-bold text-muted">
                     本期貨款
                   </p>
 
-                  <p className="mt-1 text-sm font-black text-ink">
+                  <p className="mt-1 text-sm font-black text-ink [overflow-wrap:anywhere]">
                     {money(
                       selectedBatch.amount_due
                     )}
                   </p>
                 </div>
 
-                <div className="rounded-xl bg-mist p-3">
+                <div className="min-w-0 rounded-xl bg-mist p-3">
                   <p className="text-[9px] font-bold text-muted">
                     訂單數
                   </p>
 
-                  <p className="mt-1 text-sm font-black text-ink">
+                  <p className="mt-1 text-sm font-black text-ink [overflow-wrap:anywhere]">
                     {
                       selectedBatch.receivable_count
                     }{' '}
@@ -1047,19 +1047,19 @@ export default function Finance() {
                   </p>
                 </div>
 
-                <div className="rounded-xl bg-mist p-3">
+                <div className="min-w-0 rounded-xl bg-mist p-3">
                   <p className="text-[9px] font-bold text-muted">
                     預計撥款
                   </p>
 
-                  <p className="mt-1 text-sm font-black text-ink">
+                  <p className="mt-1 text-sm font-black text-ink [overflow-wrap:anywhere]">
                     {dateText(
                       selectedBatch.scheduled_payout_date
                     )}
                   </p>
                 </div>
 
-                <div className="rounded-xl bg-mist p-3">
+                <div className="min-w-0 rounded-xl bg-mist p-3">
                   <p className="text-[9px] font-bold text-muted">
                     狀態
                   </p>
@@ -1133,8 +1133,8 @@ export default function Finance() {
                           }
                           className="flex items-center justify-between gap-4 rounded-xl border border-edge p-4"
                         >
-                          <div>
-                            <p className="text-[10px] font-bold text-ink">
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-bold text-ink break-all">
                               訂單{' '}
                               {
                                 item.order_id
@@ -1151,7 +1151,7 @@ export default function Finance() {
                             <ReceivableItems items={item.items} />
                           </div>
 
-                          <p className="text-xs font-black text-ink">
+                          <p className="shrink-0 text-xs font-black text-ink">
                             {money(
                               item.amount_due
                             )}

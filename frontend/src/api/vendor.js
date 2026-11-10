@@ -145,14 +145,19 @@ export const deleteVendorCampaign = (data) => {
   return api.post('/vendor/campaign/delete', data)
 }
 
-// 下架：還沒結案的 KOC 任務會一併移到已結案，不算 KOC 違規
-export const delistVendorCampaign = (data) => {
-  return api.post('/vendor/campaign/delist', data)
+// 申請提前結束活動：廠商不能自己下架，要填理由送平台審核
+export const requestVendorCampaignEnd = (data) => {
+  return api.post('/vendor/campaign/endRequest', data)
 }
 
-// 重新上架：如果活動還沒真的過期，下架時移走的任務會復原回原本階段
-export const relistVendorCampaign = (data) => {
-  return api.post('/vendor/campaign/relist', data)
+// 送出活動前要同意的《活動合作條款》
+export const getVendorCampaignTerms = (vendorId) => {
+  return api.get('/vendor/campaign/terms', { params: { vendor_id: vendorId } })
+}
+
+// 活動縮寫推薦（組進 KOC 優惠碼 SB-縮寫-代號-隨機碼），依活動/商品名稱給建議
+export const getCodePrefixSuggestions = (vendorId, name) => {
+  return api.get('/vendor/campaign/codePrefixSuggest', { params: { vendor_id: vendorId, name } })
 }
 
 // ======================================================

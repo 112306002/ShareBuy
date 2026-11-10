@@ -242,7 +242,9 @@ def _sync_expired_promoting_missions():
        申請任務用的訂單正在退貨中的任務先跳過，等退貨有結果再判斷
        （見 _missions_with_active_koc_return）：退款完成會改成「KOC 退貨終止」
        不記違規；退貨被拒絕或取消，下次呼叫時才照常算逾期。
-    2. 把所屬 Campaign.end_date 已過期、狀態仍是 'active' 的優惠碼，
+    （推廣中的任務和優惠碼都要等推廣期結束，也就是 end_date + promo_days 之後才結案／過期；
+     end_date 只是申請截止日。）
+    2. 把所屬 Campaign 推廣期已結束、狀態仍是 'active' 的優惠碼，
        改成 'expired'。這一步跟任務目前的 stage 無關（不論任務是
        promoting 還是早已 completed，只要活動過期、優惠碼還 active
        就會被抓到），避免補不到「任務在這次修正上線前就已經轉成
@@ -271,10 +273,19 @@ def _sync_expired_promoting_missions():
 
     today = timezone.localdate()
 
-    updated_missions = KOCMissionNew.objects.filter(
-        stage='promoting',
-        application__campaign__end_date__date__lt=today
-    ).update(stage='completed')
+    def promo_ended(campaign):
+        # end_date 是申請截止日，推廣期要再加 promo_days 才結束
+        return today > (campaign.end_date + timedelta(days=campaign.promo_days or 0)).date()
+
+    # end_date__lt=today 只是粗篩，SQL 做不到「加上每筆活動各自的 promo_days」，要逐筆再判斷
+    finished_mission_ids = [
+        mission.kocmission_id
+        for mission in KOCMissionNew.objects.filter(
+            stage='promoting', application__campaign__end_date__date__lt=today,
+        ).select_related('application__campaign')
+        if promo_ended(mission.application.campaign)
+    ]
+    updated_missions = KOCMissionNew.objects.filter(kocmission_id__in=finished_mission_ids).update(stage='completed')
 
     # 這批要逐筆處理（不能像上面用 bulk update），因為每筆任務屬於不同 KOC，
     # 違規次數要分別累加到各自的 KOC 帳號上。
@@ -289,10 +300,7 @@ def _sync_expired_promoting_missions():
     )
     stuck_missions = [
         mission for mission in stuck_mission_candidates
-        if today > (
-            mission.application.campaign.end_date
-            + timedelta(days=mission.application.campaign.promo_days or 0)
-        ).date()
+        if promo_ended(mission.application.campaign)
     ]
 
     returning_mission_ids = _missions_with_active_koc_return(stuck_missions)
@@ -333,10 +341,14 @@ def _sync_expired_promoting_missions():
 
     updated_stuck_missions = len(stuck_missions)
 
-    updated_coupons = CouponNew.objects.filter(
-        status='active',
-        kocmission__application__campaign__end_date__date__lt=today
-    ).update(status='expired')
+    expired_coupon_ids = [
+        coupon.coupon_id
+        for coupon in CouponNew.objects.filter(
+            status='active', kocmission__application__campaign__end_date__date__lt=today,
+        ).select_related('kocmission__application__campaign')
+        if promo_ended(coupon.kocmission.application.campaign)
+    ]
+    updated_coupons = CouponNew.objects.filter(coupon_id__in=expired_coupon_ids).update(status='expired')
 
     updated_campaigns = Campaigns.objects.filter(
         status__in=['active', CAMPAIGN_PENDING_DISCOUNT],
@@ -624,9 +636,6 @@ STAGE_ALLOWED_SUBMISSION_TYPE = {
     'publishing': 'link',  # 待發佈階段，只能交連結
 }
 
-# 文案草稿只給 KOC 自己撰寫與 AI 檢測用，不會送給廠商；發文前後都可以修改
-STAGES_ALLOWING_TEXT_DRAFT = {'publishing', 'promoting'}
-
 EARNINGS_STATUS_CHOICES_MAP = {
     'pending': 'pending',
     'withdrawable': 'withdrawable',
@@ -816,7 +825,7 @@ AI_CHECK_TERMS = [
 # 前端拿到的版本跟後端不同時，申請會被擋下（409）並請 KOC 重新確認。
 # 每筆同意紀錄另外存條款內容的 SHA-256（MISSION_APPLY_TERMS_HASH），
 # 就算忘了改版本號，日後也查得出當時同意的是哪一份文字。
-MISSION_APPLY_TERMS_VERSION = '1.0'
+MISSION_APPLY_TERMS_VERSION = '1.1'
 MISSION_APPLY_TERMS_TITLE = 'ShareBuy 分享夥伴推廣任務申請暨內容責任確認條款'
 
 # 申請視窗上方的重點提醒（完整條款收合在下方）
@@ -825,6 +834,7 @@ MISSION_APPLY_TERMS_SUMMARY = [
     '分享夥伴須自行確認發布內容真實、合法，並以清楚易辨識的方式揭露合作或分潤關係。',
     'AI 文案檢測僅供輔助參考，不代表平台保證內容合法。',
     '須於活動期限內發布並提交作品連結，且維持內容公開可查閱。',
+    '活動可能經平台核准提前結束；結束後優惠碼立即失效，結束前成立的訂單仍計算分潤。',
 ]
 
 # 申請時必須全部勾選的確認項目
@@ -902,7 +912,17 @@ MISSION_APPLY_TERMS = [
         ],
     },
     {
-        'title': '第七條 違規處理與爭議申訴',
+        'title': '第七條 活動提前結束',
+        'items': [
+            '推廣活動得因廠商申請並經本平台審核核准，或由本平台依實際情況，於原定期間屆滿前提前結束。',
+            '活動提前結束時，本平台將通知分享夥伴；該活動之專屬優惠碼及推廣連結自結束時起失效，'
+            '尚未結案之推廣任務將移至已結案，不因此記錄違規。',
+            '提前結束前已成立之有效訂單，仍依第六條規定計算分潤；提前結束後成立之訂單，不計算分潤。',
+            '提前結束之活動不適用原定推廣期，惟如經本平台重新上架，相關推廣任務得依原定期間恢復。',
+        ],
+    },
+    {
+        'title': '第八條 違規處理與爭議申訴',
         'items': [
             '分享夥伴如違反本條款、推廣活動規範或相關法令，平台得視情節要求改善、暫停任務或限制後續接案資格。',
             '涉及不實廣告、智慧財產權侵害、消費爭議或其他法律問題時，平台得要求分享夥伴及廠商提供必要說明與證明資料。',
@@ -911,7 +931,7 @@ MISSION_APPLY_TERMS = [
         ],
     },
     {
-        'title': '第八條 條款確認與效力',
+        'title': '第九條 條款確認與效力',
         'items': [
             '分享夥伴應於每次申請推廣任務前，確認已閱讀並同意本條款及該次活動之推廣要求。',
             '分享夥伴完成線上勾選並提交申請後，即表示同意遵守本條款。',
@@ -919,6 +939,23 @@ MISSION_APPLY_TERMS = [
             '本條款與平台其他合作條款共同適用；如涉及個別活動之特殊規定，應以合法且經分享夥伴明確同意之約定為準。',
         ],
     },
+]
+
+
+# ==============================================================================
+# 廠商送出活動時要同意的《活動合作條款》。內容有任何修改都要更新版本號，
+# 已送出的活動會記錄當時同意的版本（Campaigns.vendor_terms_version）。
+# ==============================================================================
+VENDOR_CAMPAIGN_TERMS_VERSION = '1.0'
+VENDOR_CAMPAIGN_TERMS_TITLE = 'ShareBuy 推廣活動合作條款'
+VENDOR_CAMPAIGN_TERMS = [
+    '活動經平台設定優惠碼折扣後上線；上線後，分享夥伴（KOC）可依活動設定申請推廣任務。',
+    '廠商不得自行下架或提前結束活動。如需於原定期間屆滿前結束，應填寫理由向平台提出申請，'
+    '經平台審核核准後始生效；平台將通知已接案之分享夥伴。',
+    '活動提前結束後，專屬優惠碼及推廣連結即時失效；提前結束前已成立之訂單，'
+    '廠商仍應依約出貨並履行售後服務，平台仍依原約定支付該等訂單之貨款，分享夥伴之分潤亦照常計算。',
+    '提前結束之活動不適用原定推廣期。如經平台重新上架，相關推廣任務得依原定期間恢復。',
+    '平台得因活動內容涉嫌違反法令、侵害第三人權益或違反平台規範，逕行下架或結束活動。',
 ]
 
 
