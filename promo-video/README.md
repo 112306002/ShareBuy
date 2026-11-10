@@ -101,6 +101,18 @@ python3 compose.py           # 輸出 part2_final.mp4（需要先有 part2.mp4 �
 
 每個 UI 鏡頭在 `compose.py` 的 `SHOTS` 裡設定：錄屏從第幾秒剪到第幾秒、加速倍率、底部要裁掉的瀏覽器工具列高度。
 
+合成完整成片（第一段＋第二段，約 144 秒）：
+
+```bash
+python3 render.py 0 31 animation.mp4             # 第一段畫面
+python3 sfx.py                                   # 第一段聲音 → audio.wav
+ffmpeg -i animation.mp4 -i audio.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -ac 2 -shortest part1_final.mp4
+printf "file 'part1_final.mp4'\nfile 'part2_final.mp4'\n" > list.txt
+ffmpeg -f concat -safe 0 -i list.txt -c copy ShareBuy_宣傳影片_完整版.mp4
+```
+
+`-ac 2` 不能省：`sfx.py` 輸出的是單聲道，`sound.py` 是雙聲道，兩段聲道數不同的話用 `-c copy` 接起來，第二段的聲音可能會出問題。
+
 字幕字體為 Noto Serif CJK TC，輸出前請確認電腦已安裝，否則會換成系統字體。
 
 輸出的影片檔不要推上 git（檔案大），放在雲端硬碟分享即可。
