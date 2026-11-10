@@ -513,11 +513,17 @@ def apply_mission(request):
                 "status": "pending"
             }, status=403)
 
-        order_items = OrderItem.objects.filter(order_id=order_id).select_related('product')
+        # 訂單必須是這個 KOC 本人買的、且已完成（跟 get_available_campaign_list 清單用的條件一致）——
+        # 不然隨便填一個別人的 order_id，或下單後馬上取消，一樣能申請，「先買才能接案」就形同虛設。
+        order_items = OrderItem.objects.filter(
+            order_id=order_id,
+            order__user_id=koc_profile.user_id,
+            order__order_status='completed',
+        ).select_related('product')
         if not order_items.exists():
             return Response({
                 "success": False,
-                "err": "找不到該筆訂單明細",
+                "err": "找不到您本人已完成的該筆訂單，無法申請",
                 "application_id": "",
                 "status": "pending"
             }, status=400)

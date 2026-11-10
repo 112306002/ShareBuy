@@ -41,7 +41,8 @@ class MissionApplyTermsTest(TestCase):
                                        discount_value=10)
         self.user = User.objects.create(role='koc', name='小美', email='k@t.test', password='x', phone='0900')
         self.koc = KOC.objects.create(user=self.user, approval_status='approved')
-        self.order = Order.objects.create(user=self.user, total_amount=Decimal('590'), shipping_fee=Decimal('0'))
+        self.order = Order.objects.create(user=self.user, total_amount=Decimal('590'), shipping_fee=Decimal('0'),
+                                          order_status='completed')
         OrderItem.objects.create(order=self.order, product=self.product, quantity=1, unit_price=590, subtotal=590)
         self.client = AuthClient(user=self.user)
 
@@ -120,6 +121,25 @@ class MissionApplyTermsTest(TestCase):
         consent = MissionApplyTermsConsent.objects.get()
         self.assertIsNone(consent.application_id)
         self.assertEqual(consent.campaign_id_snapshot, str(self.campaign.campaign_id))
+
+    def test_cannot_apply_with_someone_elses_order(self):
+        other_user = User.objects.create(role='koc', name='路人', email='other@t.test', password='x', phone='0911')
+        other_order = Order.objects.create(user=other_user, total_amount=Decimal('590'), shipping_fee=Decimal('0'),
+                                           order_status='completed')
+        OrderItem.objects.create(order=other_order, product=self.product, quantity=1, unit_price=590, subtotal=590)
+
+        res = self._apply(order_id=str(other_order.order_id), terms_version=MISSION_APPLY_TERMS_VERSION,
+                          terms_agreed=True)
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(Application.objects.exists())
+
+    def test_cannot_apply_with_cancelled_order(self):
+        self.order.order_status = 'cancelled'
+        self.order.save(update_fields=['order_status'])
+
+        res = self._apply(terms_version=MISSION_APPLY_TERMS_VERSION, terms_agreed=True)
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(Application.objects.exists())
 
     def test_terms_hash_is_stable(self):
         from api.views.constants import _mission_apply_terms_hash
