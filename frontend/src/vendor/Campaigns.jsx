@@ -1796,11 +1796,11 @@ export default function Campaigns() {
               </div>
 
               <div className="grid grid-cols-2 gap-2 sm:gap-4 text-center opacity-90">
-                <div className="bg-mist border border-edge rounded-2xl p-3 sm:p-4">
+                <div className="min-w-0 bg-mist border border-edge rounded-2xl p-3 sm:p-4">
                   <div className="text-[11px] font-bold text-muted mb-1.5 uppercase tracking-widest">GMV</div>
                   <div className="font-black text-xs sm:text-sm text-ink truncate">{c.status === 'draft' ? '—' : formatCurrency(c.gmv)}</div>
                 </div>
-                <div className="bg-mist border border-edge rounded-2xl p-3 sm:p-4">
+                <div className="min-w-0 bg-mist border border-edge rounded-2xl p-3 sm:p-4">
                   <div className="text-[11px] font-bold text-muted mb-1.5 uppercase tracking-widest">訂單</div>
                   <div className="font-black text-xs sm:text-sm text-ink">{c.status === 'draft' ? '—' : c.orders}</div>
                 </div>

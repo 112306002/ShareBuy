@@ -589,7 +589,7 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
         /* 未申請：圖卡 */
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 md:gap-6">
           {visibleCampaigns.map((campaign) => (
-            <div key={campaign.id} className="bg-white rounded-[1.5rem] md:rounded-[1.75rem] p-5 md:p-6 flex flex-col gap-4 hover:shadow-[0_16px_40px_rgba(80,71,133,0.08)] transition-shadow">
+            <div key={campaign.id} className="min-w-0 bg-white rounded-[1.5rem] md:rounded-[1.75rem] p-5 md:p-6 flex flex-col gap-4 hover:shadow-[0_16px_40px_rgba(80,71,133,0.08)] transition-shadow">
               <CampaignThumb image={campaign.image} name={campaign.name} className="w-full aspect-[4/3] rounded-xl md:rounded-2xl" />
               <div className="font-bold text-ink leading-snug text-sm md:text-base line-clamp-2">{campaign.name}</div>
               <button
@@ -680,10 +680,10 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
         /* 任務：圖卡 */
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 md:gap-6">
           {visibleTasks.map((task) => (
-            <div key={task.id} className={`bg-white rounded-[1.5rem] md:rounded-[1.75rem] p-5 md:p-6 border-2 ${task.isRejected ? 'border-brand-pale bg-brand-softer' : 'border-transparent'} hover:shadow-[0_16px_40px_rgba(80,71,133,0.08)] transition-shadow flex flex-col h-full`}>
-              <div className="flex justify-between items-start mb-5 md:mb-6">
-                <div>
-                  <span className="text-[9px] md:text-[10px] font-black text-muted tracking-widest uppercase bg-mist px-2 py-1 rounded-md mb-2 inline-block">
+            <div key={task.id} className={`min-w-0 bg-white rounded-[1.5rem] md:rounded-[1.75rem] p-5 md:p-6 border-2 ${task.isRejected ? 'border-brand-pale bg-brand-softer' : 'border-transparent'} hover:shadow-[0_16px_40px_rgba(80,71,133,0.08)] transition-shadow flex flex-col h-full`}>
+              <div className="flex justify-between items-start gap-3 mb-5 md:mb-6">
+                <div className="min-w-0">
+                  <span className="max-w-full truncate text-[9px] md:text-[10px] font-black text-muted tracking-widest uppercase bg-mist px-2 py-1 rounded-md mb-2 inline-block align-top" title={task.vendor || undefined}>
                     {task.vendor}
                   </span>
                   {task.deadline && (
@@ -698,7 +698,7 @@ export default function HomePage({ onNavigate, jumpToStage, onJumpHandled }) {
 
               <div className="flex items-center gap-3 md:gap-4 mb-5 md:mb-6">
                 <CampaignThumb image={task.campaignImage} name={task.productName} className="w-14 h-14 md:w-16 md:h-16 rounded-xl md:rounded-2xl" />
-                <h4 className={`text-sm md:text-[15px] font-bold leading-snug line-clamp-2 ${task.isRejected ? 'text-muted line-through' : 'text-ink'}`}>
+                <h4 className={`min-w-0 text-sm md:text-[15px] font-bold leading-snug line-clamp-2 [overflow-wrap:anywhere] ${task.isRejected ? 'text-muted line-through' : 'text-ink'}`}>
                   {task.productName}
                 </h4>
               </div>
