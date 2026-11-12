@@ -1617,7 +1617,7 @@ class TaxFormTests(TestCase):
         form.refresh_from_db()
         self.assertEqual(form.status, "pending_review")
 
-    @patch("api.views.platform.send_tax_form_rejected_email")
+    @patch("api.views.platform.koc_finance.send_tax_form_rejected_email")
     def test_admin_reject_tax_form_sends_notification(self, mock_send_email):
         self.make_undeclared_earning(amount=2000)
         self.submit_file()
