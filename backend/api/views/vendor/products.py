@@ -9,6 +9,10 @@ from datetime import timedelta
 from django.db import transaction
 
 from api.product_options import has_varied_option_prices
+from api.vendor_pricing import (
+    PENDING_PRICE, PENDING_PRICE_ERROR, keep_option_prices, notify_vendor_priced, parse_suggested_price,
+    without_vendor_prices,
+)
 from django.db.models import Sum
 from api.error_messages import internal_error_message, serializer_error_message
 from api.r2_storage import upload_image_to_r2
@@ -33,10 +37,13 @@ from api.vendor_serializers import (
 
 
 
-def _vendor_product_create_impl(request):
+def _vendor_product_create_impl(request, platform=False):
     """
     新增商品
     URL: /vendor/product/create
+
+    廠商新增的商品是待定價：送來的價格只當建議售價，選項售價、買多優惠不吃，
+    等平台定價後才上架（見 api/vendor_pricing.py）。平台端（platform=True）照填的價格。
     """
     from api.product_options import (
         ProductOptionError, apply_images, apply_options, parse_image_urls, parse_options, parse_quantity_prices,
@@ -47,6 +54,16 @@ def _vendor_product_create_impl(request):
 
     if not data.get("status"):
         data["status"] = "active"
+
+    suggested_price = None
+    if not platform:
+        suggested_price, error = parse_suggested_price(request.data, required=True)
+        if error:
+            return Response({"success": False, "err": error}, status=status.HTTP_400_BAD_REQUEST)
+        data = without_vendor_prices(data)
+        # 待定價期間先放建議售價（price 不能是空的），平台定價時會改掉
+        data["price"] = suggested_price
+        data["status"] = PENDING_PRICE
 
     serializer = VendorProductCreateSerializer(data=data)
 
@@ -71,12 +88,19 @@ def _vendor_product_create_impl(request):
         quantity_prices = parse_quantity_prices(request.data)
     except ProductOptionError as error:
         return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+    if not platform:
+        quantity_prices = None
+        if parsed_options is not None:
+            keep_option_prices(None, parsed_options[1])
     if image_urls is None and data.get("image_url"):
         image_urls = [data.get("image_url")]
 
     try:
         with transaction.atomic():
             product = serializer.save()
+            if suggested_price is not None:
+                product.suggested_price = suggested_price
+                product.save(update_fields=["suggested_price"])
             if image_urls is not None:
                 apply_images(product, image_urls)
             if parsed_options is not None:
@@ -99,13 +123,16 @@ def _vendor_product_create_impl(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_product_create(request):
-    return _vendor_product_create_impl(request)
+    return _vendor_product_create_impl(request, platform=False)
 
 
-def _vendor_product_update_impl(request):
+def _vendor_product_update_impl(request, platform=False):
     """
     修改商品資料
     URL: /vendor/product/update
+
+    廠商不能改售價、優惠價、選項售價、買多優惠，只能改建議售價；待定價的商品廠商也不能自己上架。
+    平台端（platform=True）存檔時，待定價的商品就算定價完成，改成上架（除非同時指定下架）。
     """
     product_id = request.data.get("product_id")
     vendor_id = request.data.get("vendor_id")
@@ -142,9 +169,19 @@ def _vendor_product_update_impl(request):
         validate_quantity_prices,
     )
 
+    data = request.data
+    suggested_price = None
+    if not platform:
+        suggested_price, error = parse_suggested_price(request.data, required=False)
+        if error:
+            return Response({"success": False, "err": error}, status=status.HTTP_400_BAD_REQUEST)
+        data = without_vendor_prices(request.data)
+        if product.status == PENDING_PRICE or data.get("status") not in (None, "active", "inactive"):
+            data.pop("status", None)
+
     serializer = VendorProductUpdateSerializer(
         product,
-        data=request.data,
+        data=data,
         partial=True
     )
 
@@ -160,6 +197,10 @@ def _vendor_product_update_impl(request):
         quantity_prices = parse_quantity_prices(request.data)
     except ProductOptionError as error:
         return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+    if not platform:
+        quantity_prices = None
+        if parsed_options is not None:
+            keep_option_prices(product, parsed_options[1])
 
     # 已經是不同售價的舊資料不擋，才不會連改庫存都改不了
     had_varied_prices = has_varied_option_prices(product)
@@ -168,6 +209,13 @@ def _vendor_product_update_impl(request):
     try:
         with transaction.atomic():
             serializer.save()
+            if suggested_price is not None:
+                product.suggested_price = suggested_price
+                product.save(update_fields=["suggested_price"])
+            priced_now = platform and product.status == PENDING_PRICE
+            if priced_now:
+                product.status = "active"
+                product.save(update_fields=["status"])
             if image_urls is not None:
                 apply_images(product, image_urls)
             if parsed_options is not None:
@@ -185,6 +233,9 @@ def _vendor_product_update_impl(request):
                     )
     except ProductOptionError as error:
         return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+    if priced_now:
+        notify_vendor_priced(product, first_time=True)
 
     # 單品庫存變了，用到它的組合可售組數也要跟著更新
     resync_bundle_stock(component_ids=[product.product_id])
@@ -211,10 +262,10 @@ def _vendor_product_update_impl(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_product_update(request):
-    return _vendor_product_update_impl(request)
+    return _vendor_product_update_impl(request, platform=False)
 
 
-def _vendor_product_update_status_impl(request):
+def _vendor_product_update_status_impl(request, platform=False):
     """
     商品上架 / 下架
     URL: /vendor/product/updateStatus
@@ -244,6 +295,9 @@ def _vendor_product_update_status_impl(request):
             "success": False,
             "err": "Product not found"
         }, status=status.HTTP_404_NOT_FOUND)
+
+    if not platform and product.status == PENDING_PRICE:
+        return Response({"success": False, "err": PENDING_PRICE_ERROR}, status=status.HTTP_400_BAD_REQUEST)
 
     previous_status = product.status
     product.status = new_status
@@ -277,7 +331,7 @@ def _vendor_product_update_status_impl(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def vendor_product_update_status(request):
-    return _vendor_product_update_status_impl(request)
+    return _vendor_product_update_status_impl(request, platform=False)
 
 
 def _vendor_product_delete_impl(request):
@@ -439,6 +493,8 @@ def _vendor_product_getlist_impl(request):
             "image_url": product.image_url,
             "price": product.price,
             "discounted_price": product.discounted_price,
+            # 廠商填的建議售價；status 是 pending_price 時 price 還只是建議售價，平台還沒定價
+            "suggested_price": product.suggested_price,
             "stock": product.stock,
             "quantity_sold": sold_info["quantity_sold"],
             "total_sales": int(sold_info["total_sales"]),
@@ -589,8 +645,9 @@ def _activate_product_if_needed(product):
     """
     商品被綁進活動、或被選為組合商品的組成品時，自動把它改成上架（active）。
     廠商／平台之後仍可以手動把它下架，這裡只是省去「先手動上架才能綁活動」這一步。
+    待定價的商品不會被自動上架，要等平台定價。
     """
-    if product.status != "active":
+    if product.status not in ("active", PENDING_PRICE):
         product.status = "active"
         product.save(update_fields=["status"])
 

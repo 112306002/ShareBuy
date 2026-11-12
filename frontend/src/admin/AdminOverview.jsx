@@ -13,6 +13,7 @@ import SiteTrafficChart from './SiteTrafficChart';
 import RecentActivity from './RecentActivity';
 import ReviewDesk from './ReviewDesk';
 import SupportDesk from './SupportDesk';
+import CatalogDesk from './CatalogDesk';
 import { exportOverviewReport } from './overviewReport';
 import { useToast } from '../vendor/components/ui/Toast';
 
@@ -221,6 +222,7 @@ export default function AdminOverview({ currentRole }) {
       {/* 審核員（與 super_admin）的待辦清單 */}
       {(currentRole === 'reviewer' || currentRole === 'super_admin') && <ReviewDesk />}
       {(currentRole === 'support' || currentRole === 'super_admin') && <SupportDesk />}
+      {(currentRole === 'catalog' || currentRole === 'super_admin') && <CatalogDesk />}
 
       {/* =========================================
           數據卡片區 

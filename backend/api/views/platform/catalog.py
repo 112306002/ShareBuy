@@ -16,10 +16,11 @@ from api.models import (
     Application,
     Product,
     OrderItem,
+    CampaignProduct,
 )
 
 from api.views.constants import CAMPAIGN_PENDING_DISCOUNT
-from ._roles import FINANCE_ADMIN_ROLES, require_admin_role
+from ._roles import FINANCE_ADMIN_ROLES, admin_role_required, require_admin_role
 from .vendor_finance import recalculate_cost_missing_receivables
 
 
@@ -112,7 +113,7 @@ def admin_product_create(request):
     option_costs, err = _catalog_option_costs_from_request(request)
     if err:
         return err
-    response = _vendor_product_create_impl(request)
+    response = _vendor_product_create_impl(request, platform=True)
     _apply_catalog_option_costs(response, response.data.get('product_id'), option_costs)
     return _apply_catalog_cost(response, admin_obj, response.data.get('product_id'), cost_price)
 
@@ -130,7 +131,7 @@ def admin_product_update(request):
     option_costs, err = _catalog_option_costs_from_request(request)
     if err:
         return err
-    response = _vendor_product_update_impl(request)
+    response = _vendor_product_update_impl(request, platform=True)
     _apply_catalog_option_costs(response, response.data.get('product_id') or request.data.get('product_id'), option_costs)
     return _apply_catalog_cost(response, admin_obj, response.data.get('product_id') or request.data.get('product_id'), cost_price)
 
@@ -142,7 +143,7 @@ def admin_product_update_status(request):
     _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
     if err:
         return err
-    return _vendor_product_update_status_impl(request)
+    return _vendor_product_update_status_impl(request, platform=True)
 
 
 @api_view(["POST"])
@@ -195,7 +196,7 @@ def admin_bundle_create(request):
     cost_price, err = _catalog_cost_from_request(request)
     if err:
         return err
-    response = _vendor_bundle_create_impl(request)
+    response = _vendor_bundle_create_impl(request, platform=True)
     return _apply_catalog_cost(response, admin_obj, response.data.get('bundle_id'), cost_price)
 
 
@@ -482,4 +483,176 @@ def admin_update_product_cost(request):
             if cost_price > Decimal(str(product.discounted_price or product.price or 0))
             else ''
         ),
+    }, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# 商品定價：售價由平台決定（見 api/vendor_pricing.py），廠商只能填建議售價。
+# POST /platform/product/setPrice
+# Body: Admin_id, product_id, price, discounted_price（選填，要低於售價）, cost_price（選填）
+# 一般商品、組合商品都用這支；待定價的商品定價後直接上架。
+# 選項售價、買多優惠請用平台端的商品編輯。
+# ==============================================================================
+
+def _parse_selling_price(value, label, required):
+    if value in (None, ''):
+        return None, (f'請填寫{label}' if required else None)
+    try:
+        price = int(value)
+    except (TypeError, ValueError):
+        return None, f'{label}要填整數'
+    if price <= 0:
+        return None, f'{label}要大於 0'
+    return price, None
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_set_product_price(request):
+    from api.product_options import ProductOptionError, validate_quantity_prices
+    from api.vendor_pricing import PENDING_PRICE, notify_vendor_priced
+
+    admin_obj, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+
+    price, error = _parse_selling_price(request.data.get('price'), '售價', required=True)
+    if not error:
+        discounted_price, error = _parse_selling_price(request.data.get('discounted_price'), '優惠價', required=False)
+    if not error and discounted_price is not None and discounted_price >= price:
+        error = '優惠價要低於售價'
+    if error:
+        return Response({'success': False, 'err': error}, status=status.HTTP_400_BAD_REQUEST)
+    cost_price, err = _catalog_cost_from_request(request)
+    if err:
+        return err
+
+    try:
+        with transaction.atomic():
+            try:
+                product = Product.objects.select_for_update().get(product_id=request.data.get('product_id'))
+            except (Product.DoesNotExist, ValueError, TypeError):
+                return Response({'success': False, 'err': '找不到這個商品'}, status=status.HTTP_404_NOT_FOUND)
+
+            selling = discounted_price or price
+            fixed = (
+                CampaignProduct.objects
+                .filter(product=product, discount_type='fixed', campaign__status__in=('active', CAMPAIGN_PENDING_DISCOUNT))
+                .select_related('campaign')
+                .first()
+            )
+            if fixed is not None and fixed.discount_value >= selling:
+                return Response({
+                    'success': False,
+                    'err': f'活動「{fixed.campaign.name}」的優惠碼折 {fixed.discount_value} 元，售價要高於折扣金額',
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            previous = (product.price, product.discounted_price, product.status)
+            product.price = price
+            product.discounted_price = discounted_price
+            if product.status == PENDING_PRICE:
+                product.status = 'active'
+            product.save(update_fields=['price', 'discounted_price', 'status'])
+            validate_quantity_prices(product)
+
+            AdminAuditLogs.objects.create(
+                admin_id=admin_obj,
+                action_type='set_product_price',
+                vendor=Vendor.objects.filter(vendor_id=product.vendor_id).first(),
+                tasks_id=str(product.product_id),
+                action_reason=(
+                    f'商品「{product.product_name}」'
+                    + ('定價' if previous[2] == PENDING_PRICE else '改價')
+                    + f'：售價 NT$ {price}'
+                    + (f'、優惠價 NT$ {discounted_price}' if discounted_price else '')
+                    + (f'（廠商建議售價 NT$ {product.suggested_price}）' if product.suggested_price else '')
+                ),
+            )
+            resolved = _set_product_cost(admin_obj, product, cost_price) if cost_price is not None else 0
+    except ProductOptionError as error:
+        return Response({'success': False, 'err': str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+    first_time = previous[2] == PENDING_PRICE
+    if first_time or previous[:2] != (price, discounted_price):
+        notify_vendor_priced(product, first_time=first_time)
+
+    cost = product.cost_price
+    return Response({
+        'success': True,
+        'err': '',
+        'product_id': product.product_id,
+        'price': product.price,
+        'discounted_price': product.discounted_price,
+        'status': product.status,
+        'cost_price': float(cost) if cost is not None else None,
+        'resolved_receivable_count': resolved,
+        'warning': (
+            '成本價高於商品售價，平台每賣出一件都會虧損'
+            if cost is not None and cost > Decimal(str(selling)) else ''
+        ),
+    }, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# 上架工作台：上架人員登入後首頁的待辦（跨所有廠商）
+# GET /platform/catalog/dashboard
+# - 待定價商品：廠商新增、還在等平台定價的商品（全部列出，最多 CATALOG_DASHBOARD_LIMIT 筆）
+# - 待設定折扣的活動：廠商送出、等平台設定優惠碼折扣才上線
+# ==============================================================================
+
+CATALOG_DASHBOARD_LIMIT = 100
+REVIEW_PREVIEW = 5
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(CATALOG_ADMIN_ROLES)
+def admin_catalog_dashboard(request):
+    from api.vendor_pricing import PENDING_PRICE
+
+    vendor_names = dict(Vendor.objects.values_list('vendor_id', 'company_name'))
+    pending_products = Product.objects.filter(status=PENDING_PRICE).order_by('product_id')
+    pending_campaigns = (
+        Campaigns.objects.filter(status=CAMPAIGN_PENDING_DISCOUNT)
+        .select_related('vendor')
+        .prefetch_related('campaign_products__product')
+        .order_by('start_date')
+    )
+
+    def product_pending_price(campaign):
+        rows = list(campaign.campaign_products.all())
+        return bool(rows) and rows[0].product.status == PENDING_PRICE
+
+    return Response({
+        'success': True,
+        'err': '',
+        'counts': {
+            'pending_price': pending_products.count(),
+            'pending_discount': pending_campaigns.count(),
+        },
+        'pending_price': [
+            {
+                'product_id': product.product_id,
+                'product_name': product.product_name,
+                'vendor_id': product.vendor_id,
+                'vendor_name': vendor_names.get(product.vendor_id, ''),
+                'suggested_price': product.suggested_price,
+                'cost_price': float(product.cost_price) if product.cost_price is not None else None,
+                'is_bundle': product.is_bundle,
+                'image_url': product.image_url or '',
+            }
+            for product in pending_products[:CATALOG_DASHBOARD_LIMIT]
+        ],
+        'pending_discount': [
+            {
+                'campaign_id': str(campaign.campaign_id),
+                'name': campaign.name,
+                'vendor_id': campaign.vendor_id,
+                'vendor_name': campaign.vendor.company_name if campaign.vendor else '',
+                'start_date': campaign.start_date,
+                # 商品還沒定價的話，要先定價才能設定折扣上線
+                'product_pending_price': product_pending_price(campaign),
+            }
+            for campaign in pending_campaigns[:REVIEW_PREVIEW]
+        ],
     }, status=status.HTTP_200_OK)

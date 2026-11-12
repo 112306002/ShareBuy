@@ -851,8 +851,12 @@ class Product(models.Model):
     vendor_id = models.CharField(max_length=100, db_column='vendor_id')
     product_name = models.CharField(max_length=200)
     description = models.TextField(blank=True, null=True)
+    # 售價由平台決定（平台以成本價向廠商進貨、自己定價賣給消費者），廠商不能設定，見 api/vendor_pricing.py。
+    # 廠商新增的商品還沒定價時，這裡先放廠商的建議售價，狀態是 pending_price（商城看不到）。
     price = models.IntegerField()
     discounted_price = models.IntegerField(blank=True, null=True)
+    # 廠商填的建議售價，只給平台定價參考
+    suggested_price = models.IntegerField(null=True, blank=True, db_column='suggested_price')
     stock = models.IntegerField(default=0)
     # 平台跟廠商談好的收貨成本價（單件，元）。ShareBuy 代收消費者貨款後，
     # 依「成本價 × 件數」月結撥款給廠商；由平台端「商品成本價」設定，
@@ -2925,6 +2929,7 @@ class Notification(models.Model):
         ('koc', 'KOC接案'),
         ('return', '退貨'),
         ('payout', '撥款'),
+        ('product', '商品'),
     ]
 
     notification_id = models.AutoField(primary_key=True)

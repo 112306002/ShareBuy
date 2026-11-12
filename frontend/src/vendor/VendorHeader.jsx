@@ -17,6 +17,8 @@ const NOTIFICATION_PATH_MAP = {
   vendor_finance: '/vendor/finance',
   vendor_order: '/vendor/orders',
   vendor_koc: '/vendor/koc',
+  // 平台定價／改價通知
+  vendor_product: '/vendor/products',
 };
 
 // 聊天訊息通知：直接打開統一聊天室裡對應的對話
@@ -37,6 +39,7 @@ const EMPTY_NOTIF_DATA = {
   koc_notifications: [],
   return_notifications: [],
   payout_notifications: [],
+  product_notifications: [],
 };
 
 function formatNotifTime(isoString) {
@@ -85,6 +88,8 @@ export default function VendorHeader() {
     ...notifData.koc_notifications,
     ...notifData.return_notifications,
     ...notifData.payout_notifications,
+    // 舊版後端沒有這個欄位
+    ...(notifData.product_notifications || []),
   ].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 
   const handleNotificationClick = async (n) => {
