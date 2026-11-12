@@ -6,7 +6,8 @@
 平台定價（platform/product/setPrice，或平台端編輯商品存檔）後才上架。
 平台上架人員沿用同一套商品／組合／活動 API，呼叫時帶 platform=True，不受這些限制。
 """
-from api.models import ProductOption
+from api.models import ProductOption, Vendor
+from api.notifications import create_notification
 
 PENDING_PRICE = 'pending_price'
 PENDING_PRICE_ERROR = '這個商品還在等平台定價，定價後才能上架'
@@ -66,3 +67,23 @@ def new_product_pricing(product_data, platform):
         'suggested_price': product_data['price'],
         'status': PENDING_PRICE,
     }
+
+
+def notify_vendor_priced(product, first_time):
+    """平台定價／改價後通知廠商（站內通知，點了到商品管理）。"""
+    vendor = Vendor.objects.filter(vendor_id=product.vendor_id).first()
+    if vendor is None:
+        return
+    price_text = f'NT$ {product.price}'
+    if product.discounted_price:
+        price_text += f'（優惠價 NT$ {product.discounted_price}）'
+    if first_time:
+        title = '商品已定價上架'
+        body = f'平台已為「{product.product_name}」定價：售價 {price_text}，商品已在商城上架。'
+    else:
+        title = '商品售價已調整'
+        body = f'平台已調整「{product.product_name}」的售價：{price_text}。'
+    create_notification(
+        vendor=vendor, category='product', title=title, body=body,
+        reference_type='vendor_product', reference_id=str(product.product_id),
+    )

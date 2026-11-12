@@ -20,7 +20,7 @@ from api.models import (
 )
 
 from api.views.constants import CAMPAIGN_PENDING_DISCOUNT
-from ._roles import FINANCE_ADMIN_ROLES, require_admin_role
+from ._roles import FINANCE_ADMIN_ROLES, admin_role_required, require_admin_role
 from .vendor_finance import recalculate_cost_missing_receivables
 
 
@@ -510,7 +510,7 @@ def _parse_selling_price(value, label, required):
 @permission_classes([AllowAny])
 def admin_set_product_price(request):
     from api.product_options import ProductOptionError, validate_quantity_prices
-    from api.vendor_pricing import PENDING_PRICE
+    from api.vendor_pricing import PENDING_PRICE, notify_vendor_priced
 
     admin_obj, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
     if err:
@@ -572,6 +572,10 @@ def admin_set_product_price(request):
     except ProductOptionError as error:
         return Response({'success': False, 'err': str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
+    first_time = previous[2] == PENDING_PRICE
+    if first_time or previous[:2] != (price, discounted_price):
+        notify_vendor_priced(product, first_time=first_time)
+
     cost = product.cost_price
     return Response({
         'success': True,
@@ -586,4 +590,69 @@ def admin_set_product_price(request):
             '成本價高於商品售價，平台每賣出一件都會虧損'
             if cost is not None and cost > Decimal(str(selling)) else ''
         ),
+    }, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# 上架工作台：上架人員登入後首頁的待辦（跨所有廠商）
+# GET /platform/catalog/dashboard
+# - 待定價商品：廠商新增、還在等平台定價的商品（全部列出，最多 CATALOG_DASHBOARD_LIMIT 筆）
+# - 待設定折扣的活動：廠商送出、等平台設定優惠碼折扣才上線
+# ==============================================================================
+
+CATALOG_DASHBOARD_LIMIT = 100
+REVIEW_PREVIEW = 5
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@admin_role_required(CATALOG_ADMIN_ROLES)
+def admin_catalog_dashboard(request):
+    from api.vendor_pricing import PENDING_PRICE
+
+    vendor_names = dict(Vendor.objects.values_list('vendor_id', 'company_name'))
+    pending_products = Product.objects.filter(status=PENDING_PRICE).order_by('product_id')
+    pending_campaigns = (
+        Campaigns.objects.filter(status=CAMPAIGN_PENDING_DISCOUNT)
+        .select_related('vendor')
+        .prefetch_related('campaign_products__product')
+        .order_by('start_date')
+    )
+
+    def product_pending_price(campaign):
+        rows = list(campaign.campaign_products.all())
+        return bool(rows) and rows[0].product.status == PENDING_PRICE
+
+    return Response({
+        'success': True,
+        'err': '',
+        'counts': {
+            'pending_price': pending_products.count(),
+            'pending_discount': pending_campaigns.count(),
+        },
+        'pending_price': [
+            {
+                'product_id': product.product_id,
+                'product_name': product.product_name,
+                'vendor_id': product.vendor_id,
+                'vendor_name': vendor_names.get(product.vendor_id, ''),
+                'suggested_price': product.suggested_price,
+                'cost_price': float(product.cost_price) if product.cost_price is not None else None,
+                'is_bundle': product.is_bundle,
+                'image_url': product.image_url or '',
+            }
+            for product in pending_products[:CATALOG_DASHBOARD_LIMIT]
+        ],
+        'pending_discount': [
+            {
+                'campaign_id': str(campaign.campaign_id),
+                'name': campaign.name,
+                'vendor_id': campaign.vendor_id,
+                'vendor_name': campaign.vendor.company_name if campaign.vendor else '',
+                'start_date': campaign.start_date,
+                # 商品還沒定價的話，要先定價才能設定折扣上線
+                'product_pending_price': product_pending_price(campaign),
+            }
+            for campaign in pending_campaigns[:REVIEW_PREVIEW]
+        ],
     }, status=status.HTTP_200_OK)

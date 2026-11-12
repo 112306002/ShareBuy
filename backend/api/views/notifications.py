@@ -56,24 +56,31 @@ def list_notifications(request):
     koc_notifications = base_qs.filter(category="koc")[:NOTIFICATION_LIST_LIMIT]
     return_notifications = base_qs.filter(category="return")[:NOTIFICATION_LIST_LIMIT]
     payout_notifications = base_qs.filter(category="payout")[:NOTIFICATION_LIST_LIMIT]
+    # 商品通知只有廠商會收到（平台定價／改價）
+    product_notifications = base_qs.filter(category="product")[:NOTIFICATION_LIST_LIMIT]
 
     order_unread_count = base_qs.filter(category="order", is_read=False).count()
     koc_unread_count = base_qs.filter(category="koc", is_read=False).count()
     return_unread_count = base_qs.filter(category="return", is_read=False).count()
     payout_unread_count = base_qs.filter(category="payout", is_read=False).count()
+    product_unread_count = base_qs.filter(category="product", is_read=False).count()
 
     return Response({
         "success": True,
         "err": "",
-        "unread_count": order_unread_count + koc_unread_count + return_unread_count + payout_unread_count,
+        "unread_count": (
+            order_unread_count + koc_unread_count + return_unread_count + payout_unread_count + product_unread_count
+        ),
         "order_unread_count": order_unread_count,
         "koc_unread_count": koc_unread_count,
         "return_unread_count": return_unread_count,
         "payout_unread_count": payout_unread_count,
+        "product_unread_count": product_unread_count,
         "order_notifications": [_serialize(n) for n in order_notifications],
         "koc_notifications": [_serialize(n) for n in koc_notifications],
         "return_notifications": [_serialize(n) for n in return_notifications],
         "payout_notifications": [_serialize(n) for n in payout_notifications],
+        "product_notifications": [_serialize(n) for n in product_notifications],
     }, status=status.HTTP_200_OK)
 
 

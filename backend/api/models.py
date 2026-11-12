@@ -2929,6 +2929,7 @@ class Notification(models.Model):
         ('koc', 'KOC接案'),
         ('return', '退貨'),
         ('payout', '撥款'),
+        ('product', '商品'),
     ]
 
     notification_id = models.AutoField(primary_key=True)

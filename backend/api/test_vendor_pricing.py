@@ -4,12 +4,15 @@
 2. 廠商改商品不能動售價、優惠價、選項售價、買多優惠，只能改建議售價。
 3. 平台定價（platform/product/setPrice 或平台端編輯存檔）後商品上架。
 4. 活動精靈裡廠商新建的商品一樣待定價；平台要先定價，活動才能上線。
+5. 平台定價／改價後通知廠商；上架工作台列出所有廠商的待定價商品與待設定折扣的活動。
 """
 from datetime import date, timedelta
 
 from django.test import TestCase
 
-from api.models import AdminAuditLogs, Admins, CampaignProduct, Campaigns, Product, ProductOption, User, Vendor
+from api.models import (
+    AdminAuditLogs, Admins, CampaignProduct, Campaigns, Notification, Product, ProductOption, User, Vendor,
+)
 from api.test_auth_helpers import AuthClient
 from api.views.constants import VENDOR_CAMPAIGN_TERMS_VERSION
 from api.vendor_pricing import PENDING_PRICE
@@ -217,3 +220,56 @@ class CampaignWizardTests(VendorPricingBase):
         self.assertIn(res.status_code, (200, 201), res.content)
         product.refresh_from_db()
         self.assertEqual(product.status, PENDING_PRICE)
+
+
+class VendorNotificationTests(VendorPricingBase):
+    def _notes(self):
+        return list(Notification.objects.filter(vendor=self.vendor, category='product').order_by('notification_id'))
+
+    def test_first_price_and_reprice_notify_vendor(self):
+        product = self._vendor_product()
+        self._set_price(product, price=1100)
+        self._set_price(product, price=1100)  # 沒變不通知
+        self._set_price(product, price=1000, discounted_price=900)
+        notes = self._notes()
+        self.assertEqual([n.title for n in notes], ['商品已定價上架', '商品售價已調整'])
+        self.assertIn('NT$ 1100', notes[0].body)
+        self.assertIn('優惠價 NT$ 900', notes[1].body)
+        self.assertEqual((notes[0].reference_type, notes[0].reference_id), ('vendor_product', str(product.product_id)))
+
+        listed = self.client.get('/api/notifications/list', {'vendor_id': 'V00001'}).json()
+        self.assertEqual(len(listed['product_notifications']), 2)
+        self.assertEqual(listed['unread_count'], 2)
+
+    def test_platform_edit_of_pending_product_notifies(self):
+        product = self._vendor_product()
+        self._platform('/api/platform/product/update', {'vendor_id': 'V00001', 'product_id': product.product_id, 'price': 1050})
+        self._platform('/api/platform/product/update', {'vendor_id': 'V00001', 'product_id': product.product_id, 'stock': 3})
+        self.assertEqual([n.title for n in self._notes()], ['商品已定價上架'])
+
+
+class CatalogDashboardTests(VendorPricingBase):
+    def test_lists_pending_products_across_vendors(self):
+        other = Vendor.objects.create(vendor_id='V00002', company_name='棉被廠', contact_name='李',
+                                      email='o@price.test', password='x', tax_id='87654321', status='approved')
+        mine = self._vendor_product()
+        theirs = Product.objects.create(vendor_id=other.vendor_id, product_name='棉被', price=2000, suggested_price=2000,
+                                        stock=1, status=PENDING_PRICE)
+        Product.objects.create(vendor_id='V00001', product_name='已上架', price=500, stock=1, status='active')
+        campaign = Campaigns.objects.create(vendor=self.vendor, name='待折扣活動', budget=0, reward_type='commission',
+                                            status='pending_discount', start_date='2026-12-01T00:00:00Z',
+                                            end_date='2026-12-31T00:00:00Z')
+        CampaignProduct.objects.create(campaign=campaign, product=mine)
+
+        res = self.client.get('/api/platform/catalog/dashboard')
+        self.assertEqual(res.status_code, 200, res.content)
+        data = res.json()
+        self.assertEqual(data['counts'], {'pending_price': 2, 'pending_discount': 1})
+        self.assertEqual({row['product_id'] for row in data['pending_price']}, {mine.product_id, theirs.product_id})
+        self.assertEqual({row['vendor_name'] for row in data['pending_price']}, {'枕頭廠', '棉被廠'})
+        self.assertTrue(data['pending_discount'][0]['product_pending_price'])
+
+    def test_finance_cannot_open(self):
+        finance = Admins.objects.create(name='財務', email='f@price.test', password='x', role='finance', status='active')
+        res = AuthClient(admin=finance).get('/api/platform/catalog/dashboard')
+        self.assertEqual(res.status_code, 403)

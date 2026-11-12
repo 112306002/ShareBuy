@@ -10,7 +10,8 @@ from django.db import transaction
 
 from api.product_options import has_varied_option_prices
 from api.vendor_pricing import (
-    PENDING_PRICE, PENDING_PRICE_ERROR, keep_option_prices, parse_suggested_price, without_vendor_prices,
+    PENDING_PRICE, PENDING_PRICE_ERROR, keep_option_prices, notify_vendor_priced, parse_suggested_price,
+    without_vendor_prices,
 )
 from django.db.models import Sum
 from api.error_messages import internal_error_message, serializer_error_message
@@ -211,7 +212,8 @@ def _vendor_product_update_impl(request, platform=False):
             if suggested_price is not None:
                 product.suggested_price = suggested_price
                 product.save(update_fields=["suggested_price"])
-            if platform and product.status == PENDING_PRICE:
+            priced_now = platform and product.status == PENDING_PRICE
+            if priced_now:
                 product.status = "active"
                 product.save(update_fields=["status"])
             if image_urls is not None:
@@ -231,6 +233,9 @@ def _vendor_product_update_impl(request, platform=False):
                     )
     except ProductOptionError as error:
         return Response({"success": False, "err": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+    if priced_now:
+        notify_vendor_priced(product, first_time=True)
 
     # 單品庫存變了，用到它的組合可售組數也要跟著更新
     resync_bundle_stock(component_ids=[product.product_id])

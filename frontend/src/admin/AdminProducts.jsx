@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Plus, Search, LayoutGrid, List, Edit3, Trash2, X, Package, ShoppingCart, TrendingUp, Archive, Check, ChevronLeft, ChevronRight } from 'lucide-react'
 import { formatCurrency, cn } from '../vendor/lib/utils'
-import { getAdminVendorList, getAdminProductList, createAdminProduct, deleteAdminProduct, updateAdminProduct, setAdminProductPrice } from '../api/platform'
+import { getAdminVendorList, getAdminProductList, createAdminProduct, deleteAdminProduct, updateAdminProduct, getCatalogDashboard } from '../api/platform'
 import { useToast } from '../vendor/components/ui/Toast'
 import { useConfirm } from '../vendor/components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
@@ -12,6 +12,7 @@ import {
 } from '../vendor/components/ProductImagesOptionsEditor'
 import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
 import VendorPicker from './VendorPicker'
+import ProductPriceModal from './ProductPriceModal'
 
 // 售價由平台決定：廠商新增的商品只有建議售價，要在這裡「定價」後才會上架（後端見 api/vendor_pricing.py）
 const statusCfg = {
@@ -180,74 +181,6 @@ function PriceDisplay({ product, size = 'lg' }) {
       {product.suggestedPrice != null && product.suggestedPrice !== product.price && (
         <div className="text-[10px] font-bold text-muted whitespace-nowrap">廠商建議 {formatCurrency(product.suggestedPrice)}</div>
       )}
-    </div>
-  )
-}
-
-// 定價：售價、優惠價（選填）、成本價（選填）；待定價的商品定價後直接上架
-function PriceModal({ product, adminId, onClose, onDone }) {
-  const { toast } = useToast()
-  const [price, setPrice] = useState('')
-  const [discountedPrice, setDiscountedPrice] = useState('')
-  const [costPrice, setCostPrice] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    if (!product) return
-    setPrice(String(product.isPendingPrice ? (product.suggestedPrice ?? '') : product.price))
-    setDiscountedPrice(!product.isPendingPrice && product.discountedPrice != null ? String(product.discountedPrice) : '')
-    setCostPrice(product.costPrice != null ? String(product.costPrice) : '')
-    setError('')
-  }, [product])
-
-  if (!product) return null
-
-  const submit = async () => {
-    setSaving(true)
-    setError('')
-    try {
-      const res = await setAdminProductPrice({
-        Admin_id: adminId, product_id: product.id, price,
-        discounted_price: discountedPrice === '' ? null : discountedPrice,
-        ...(costPrice !== '' ? { cost_price: costPrice } : {}),
-      })
-      toast.success(product.isPendingPrice ? '已定價，商品已上架' : '售價已更新')
-      if (res.data.warning) toast.error(res.data.warning)
-      onDone()
-    } catch (err) {
-      setError(getErrorMessage(err, '定價失敗'))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-ink/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-md bg-white rounded-[1.5rem] shadow-2xl border border-edge p-6 space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="font-display text-xl font-bold text-ink">{product.isPendingPrice ? '商品定價' : '調整售價'}</h2>
-            <p className="text-xs font-bold text-muted mt-1">{product.name}</p>
-          </div>
-          <button onClick={onClose} className="p-2 rounded-full text-muted hover:bg-edge hover:text-ink"><X size={18}/></button>
-        </div>
-        <div className="rounded-xl bg-mist border border-edge px-4 py-3 text-xs font-bold text-muted">
-          廠商建議售價：<span className="text-ink">{product.suggestedPrice != null ? formatCurrency(product.suggestedPrice) : '未提供'}</span>
-        </div>
-        <Input label="售價 *" type="number" min="1" value={price} onChange={e => setPrice(e.target.value)} />
-        <Input label="優惠價（選填，要低於售價）" type="number" min="1" value={discountedPrice} onChange={e => setDiscountedPrice(e.target.value)} />
-        <Input label="收貨成本價（選填）" type="number" min="0" value={costPrice} onChange={e => setCostPrice(e.target.value)} />
-        <p className="text-[11px] font-bold text-muted">
-          選項各自的售價、買多優惠請到「編輯商品」設定。{product.isPendingPrice ? '定價後商品會直接上架。' : ''}
-        </p>
-        {error && <p className="text-sm font-bold text-red-600">{error}</p>}
-        <div className="flex justify-end gap-3">
-          <Button variant="ghost" onClick={onClose}>取消</Button>
-          <Button variant="brand" onClick={submit} disabled={saving || !price}>{saving ? '儲存中...' : product.isPendingPrice ? '定價並上架' : '儲存售價'}</Button>
-        </div>
-      </div>
     </div>
   )
 }
@@ -617,7 +550,29 @@ export default function AdminProducts() {
   const [view, setView]         = useState('grid')
   const [modalOpen, setModalOpen] = useState(false)
   const [pricingProduct, setPricingProduct] = useState(null)
+  // 所有廠商的待定價商品數（{ vendor_id: { name, count } }），讓上架人員不用一家一家點開找
+  const [pendingByVendor, setPendingByVendor] = useState({})
   const [categoryOptions, setCategoryOptions] = useState([])
+
+  async function loadPendingByVendor() {
+    try {
+      const response = await getCatalogDashboard()
+      const grouped = {}
+      for (const row of response.data.pending_price || []) {
+        const entry = grouped[row.vendor_id] || { name: row.vendor_name || row.vendor_id, count: 0 }
+        entry.count += 1
+        grouped[row.vendor_id] = entry
+      }
+      setPendingByVendor(grouped)
+    } catch (err) {
+      // 只是提示用，載入失敗不影響商品列表
+      console.error('待定價商品載入失敗', err)
+    }
+  }
+
+  useEffect(() => {
+    loadPendingByVendor()
+  }, [])
 
   useEffect(() => {
     async function loadVendors() {
@@ -692,7 +647,7 @@ export default function AdminProducts() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vendorId])
 
-  usePolling(() => loadProducts({ silent: true }), CATALOG_SYNC_INTERVAL_MS, Boolean(vendorId))
+  usePolling(() => { loadProducts({ silent: true }); loadPendingByVendor() }, CATALOG_SYNC_INTERVAL_MS, Boolean(vendorId))
 
   const filtered = prods.filter(p =>
     (filter === 'all' || p.status === filter) &&
@@ -804,6 +759,25 @@ export default function AdminProducts() {
         </div>
         <VendorPicker vendors={vendors} loading={vendorsLoading} value={vendorId} onChange={handleVendorChange} />
       </div>
+
+      {Object.keys(pendingByVendor).length > 0 && (
+        <div className="rounded-2xl border border-brand/30 bg-brand-soft/40 px-4 py-3 text-xs font-bold text-ink">
+          <span className="mr-2">待定價商品：</span>
+          {Object.entries(pendingByVendor).map(([id, entry]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => { handleVendorChange(id); setFilter('pending') }}
+              className={cn(
+                'mr-2 mt-1 inline-flex items-center gap-1 rounded-full border px-3 py-1 transition-colors',
+                id === vendorId ? 'border-brand bg-brand text-white' : 'border-edge bg-white text-ink hover:border-brand'
+              )}
+            >
+              {entry.name}<span className={id === vendorId ? 'text-white' : 'text-brand'}>{entry.count}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700">
@@ -977,11 +951,11 @@ export default function AdminProducts() {
         </>
       )}
 
-      <PriceModal
+      <ProductPriceModal
         product={pricingProduct}
         adminId={adminId}
         onClose={() => setPricingProduct(null)}
-        onDone={() => { setPricingProduct(null); loadProducts({ silent: true }) }}
+        onDone={() => { setPricingProduct(null); loadProducts({ silent: true }); loadPendingByVendor() }}
       />
 
       {/* 新增商品彈窗 */}

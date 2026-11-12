@@ -122,6 +122,11 @@ export const setAdminProductPrice = (data) => {
   return api.post('/platform/product/setPrice', data)
 }
 
+// 上架工作台：所有廠商的待定價商品、待設定折扣的活動
+export const getCatalogDashboard = () => {
+  return api.get('/platform/catalog/dashboard')
+}
+
 export const uploadAdminProductImage = (formData) => {
   return api.post('/platform/product/upload-image', formData, {
     headers: {
