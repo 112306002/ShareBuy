@@ -63,7 +63,7 @@ class VendorTokenTest(TestCase):
         self.assertEqual(res.status_code, 401)
 
         image = SimpleUploadedFile('a.png', b'\x89PNG fake', content_type='image/png')
-        with patch('api.views.vendor.upload_image_to_r2', return_value='https://cdn.test/a.png') as upload:
+        with patch('api.views.vendor.products.upload_image_to_r2', return_value='https://cdn.test/a.png') as upload:
             res = self.client.post('/api/vendor/product/upload-image',
                                    {'image': image, 'vendor_id': 'V00001'}, **self._auth())
         self.assertEqual(res.status_code, 200, res.content)
