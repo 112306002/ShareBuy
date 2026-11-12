@@ -91,12 +91,14 @@ export const reviewAdminVendor = (data) => {
 // 商品管理（admin 代操任一廠商的商品／組合商品）
 // ======================================================
 
-export const getAdminProductList = (adminId, vendorId, status) => {
+// includeBundles：商品管理頁也列出組合商品（組合一樣要平台定價）
+export const getAdminProductList = (adminId, vendorId, status, includeBundles = false) => {
   return api.get('/platform/product/getlist', {
     params: {
       Admin_id: adminId,
       vendor_id: vendorId,
       status,
+      ...(includeBundles ? { include_bundles: 1 } : {}),
     },
   })
 }

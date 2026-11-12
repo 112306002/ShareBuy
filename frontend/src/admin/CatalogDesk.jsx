@@ -13,6 +13,10 @@ import ProductPriceModal from './ProductPriceModal'
 // - 待設定折扣的活動：廠商送出、等平台設定優惠碼折扣才上線（點了到活動管理）
 // ======================================================
 
+// 商品管理頁的待定價分頁（有廠商就直接切到那家廠商）
+const pendingProductsPath = vendorId =>
+  `/admin/products?${vendorId ? `vendor_id=${encodeURIComponent(vendorId)}&` : ''}filter=pending`
+
 export default function CatalogDesk() {
   const navigate = useNavigate()
   const adminId = localStorage.getItem('admin_id')
@@ -74,28 +78,31 @@ export default function CatalogDesk() {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
           <div className={`flex min-w-0 flex-col rounded-2xl border p-4 ${counts.pending_price ? 'border-brand/30 bg-brand-soft/40' : 'border-edge bg-mist'}`}>
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-xs font-bold text-ink">
-                <Package size={14} className={counts.pending_price ? 'text-brand' : 'text-muted'} />
-                待定價商品
-              </span>
-              <span className={`text-2xl font-black ${counts.pending_price ? 'text-brand' : 'text-muted'}`}>
-                {loading ? '—' : counts.pending_price || 0}
-              </span>
-            </div>
-            <p className="mt-1 text-[10px] text-muted">廠商新增的商品只有建議售價，定價後才會上架，並通知廠商。</p>
+            <button type="button" onClick={() => navigate(pendingProductsPath(pendingPrice[0]?.vendor_id))} className="text-left group">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                  <Package size={14} className={counts.pending_price ? 'text-brand' : 'text-muted'} />
+                  待定價商品
+                  <ArrowRight size={12} className="text-muted group-hover:text-brand transition-colors" />
+                </span>
+                <span className={`text-2xl font-black ${counts.pending_price ? 'text-brand' : 'text-muted'}`}>
+                  {loading ? '—' : counts.pending_price || 0}
+                </span>
+              </div>
+              <p className="mt-1 text-[10px] text-muted">廠商新增的商品只有建議售價，定價後才會上架，並通知廠商。</p>
+            </button>
             {pendingPrice.length > 0 && (
               <ul className="mt-3 space-y-1.5 border-t border-edge pt-3 max-h-80 overflow-y-auto">
                 {pendingPrice.map(row => (
                   <li key={row.product_id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white">
-                    <div className="min-w-0 flex-1">
+                    <button type="button" onClick={() => navigate(pendingProductsPath(row.vendor_id))} className="min-w-0 flex-1 text-left">
                       <div className="truncate text-[11px] font-bold text-ink">
                         {row.product_name}{row.is_bundle ? '（組合）' : ''}
                       </div>
                       <div className="truncate text-[10px] text-muted">
                         {row.vendor_name || row.vendor_id}・建議售價 {row.suggested_price != null ? formatCurrency(row.suggested_price) : '未提供'}
                       </div>
-                    </div>
+                    </button>
                     <button
                       type="button"
                       onClick={() => setPricingProduct({
@@ -132,7 +139,10 @@ export default function CatalogDesk() {
                   <li key={row.campaign_id}>
                     <button
                       type="button"
-                      onClick={() => navigate(`/admin/campaigns?vendor_id=${encodeURIComponent(row.vendor_id)}`)}
+                      // 商品還沒定價的活動要先定價，直接帶去商品管理的待定價分頁
+                      onClick={() => navigate(row.product_pending_price
+                        ? pendingProductsPath(row.vendor_id)
+                        : `/admin/campaigns?vendor_id=${encodeURIComponent(row.vendor_id)}`)}
                       className="w-full text-left rounded-lg px-2 py-1.5 hover:bg-white"
                     >
                       <div className="flex items-center justify-between gap-2">
