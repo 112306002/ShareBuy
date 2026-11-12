@@ -54,7 +54,7 @@ class TaxFormFlowDiagnosticTest(TestCase):
         self.mission = KOCMissionNew.objects.create(application=self.application, koc=self.koc)
         self.coupon = CouponNew.objects.create(kocmission=self.mission, promotion_code='TFCODE1', status='active')
         # R2 不連線：勞報單檔案上傳只回假的 key
-        patcher = patch('api.views.koc.store_tax_form_file',
+        patcher = patch('api.views.koc.tax_forms.store_tax_form_file',
                         side_effect=lambda data, ext, koc_id: {'key': f'test/{koc_id}.{ext}', 'sha256': 'x', 'size': len(data)})
         patcher.start()
         self.addCleanup(patcher.stop)
