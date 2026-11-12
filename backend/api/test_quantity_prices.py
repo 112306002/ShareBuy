@@ -9,7 +9,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from api.models import (
-    KOC, Application, CampaignProduct, Campaigns, Cart, CouponNew, KOCMissionNew, Order, OrderItem, Product,
+    Admins, KOC, Application, CampaignProduct, Campaigns, Cart, CouponNew, KOCMissionNew, Order, OrderItem, Product,
     ProductOption, User, Vendor,
 )
 from api.test_auth_helpers import AuthClient
@@ -22,7 +22,9 @@ class QuantityPricesTest(TestCase):
         self.vendor = Vendor.objects.create(vendor_id='V00001', company_name='枕頭廠', contact_name='王',
                                             email='v@c.test', password='x', tax_id='12345678', status='approved')
         self.buyer = User.objects.create(role='consumer', name='買家', email='b@c.test', password='x', phone='0911')
-        self.client = AuthClient(user=self.buyer, vendor=self.vendor)
+        # 售價與買多優惠只有平台能設定，所以商品由平台上架人員建立、改價
+        self.catalog_admin = Admins.objects.create(name='上架員', email='lister@c.test', password='x', role='catalog', status='active')
+        self.client = AuthClient(user=self.buyer, vendor=self.vendor, admin=self.catalog_admin)
 
     def _post(self, path, payload):
         return self.client.post(path, payload, content_type='application/json')
@@ -31,7 +33,10 @@ class QuantityPricesTest(TestCase):
         payload = {'vendor_id': 'V00001', 'product_name': '枕頭', 'price': 1000, 'stock': 20,
                    'image_urls': ['https://cdn.test/1.png'], 'quantity_prices': TIERS}
         payload.update(overrides)
-        return self._post('/api/vendor/product/create', payload)
+        return self._platform_product('create', payload)
+
+    def _platform_product(self, action, payload):
+        return self._post(f'/api/platform/product/{action}', {**payload, 'Admin_id': self.catalog_admin.pk})
 
     def _product(self, **overrides):
         res = self._create(**overrides)
@@ -128,14 +133,14 @@ class QuantityPricesTest(TestCase):
         product.refresh_from_db()
         self.assertEqual(product.quantity_prices, TIERS)
 
-        res = self._post('/api/vendor/product/update', {**base, 'quantity_prices': []})
+        res = self._platform_product('update', {**base, 'quantity_prices': []})
         self.assertEqual(res.status_code, 200, res.content)
         product.refresh_from_db()
         self.assertEqual(product.quantity_prices, [])
 
     def test_lowering_price_below_tier_rejected(self):
         product = self._product()
-        res = self._post('/api/vendor/product/update', {'vendor_id': 'V00001', 'product_id': product.product_id, 'price': 850})
+        res = self._platform_product('update', {'vendor_id': 'V00001', 'product_id': product.product_id, 'price': 850})
         self.assertEqual(res.status_code, 400, res.content)
         product.refresh_from_db()
         self.assertEqual(product.price, 1000)

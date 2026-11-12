@@ -26,7 +26,9 @@ class ProductOptionsBase(TestCase):
             password='x', tax_id='12345678', status='approved',
         )
         self.buyer = User.objects.create(role='consumer', name='買家', email='b@opt.test', password='x', phone='0911')
-        self.client = AuthClient(user=self.buyer, vendor=self.vendor)
+        # 售價（含選項售價）只有平台能設定，所以商品由平台上架人員建立
+        self.catalog_admin = Admins.objects.create(name='上架員', email='lister@opt.test', password='x', role='catalog', status='active')
+        self.client = AuthClient(user=self.buyer, vendor=self.vendor, admin=self.catalog_admin)
 
     def _create(self, **overrides):
         payload = {
@@ -37,7 +39,11 @@ class ProductOptionsBase(TestCase):
                         {'name': '黑色', 'stock': 5}],
         }
         payload.update(overrides)
-        return self.client.post('/api/vendor/product/create', payload, content_type='application/json')
+        return self._platform_product('create', payload)
+
+    def _platform_product(self, action, payload):
+        return self.client.post(f'/api/platform/product/{action}', {**payload, 'Admin_id': self.catalog_admin.pk},
+                                content_type='application/json')
 
     def _option(self, product, name):
         return ProductOption.objects.get(product=product, name=name)
@@ -371,7 +377,7 @@ class VariedPriceCampaignDiscountTest(ProductOptionsBase):
         return campaign
 
     def _update_options(self, product, large_price):
-        return self._post('/api/vendor/product/update', {
+        return self._platform_product('update', {
             'vendor_id': 'V00001', 'product_id': product.product_id, 'option_label': '入數',
             'options': [
                 {'option_id': self._option(product, '一入').option_id, 'value1': '一入', 'stock': 5},

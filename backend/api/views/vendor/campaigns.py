@@ -37,6 +37,7 @@ from api.vendor_serializers import (
     VendorCampaignCreateSerializer,
     VendorCampaignUpdateSerializer,
 )
+from api.vendor_pricing import PENDING_PRICE, new_product_pricing
 from ._shared import hide_platform_finance
 from .products import CAMPAIGN_NON_OCCUPYING_STATUSES, _activate_product_if_needed, _apply_product_description, find_product_campaign_conflict, product_campaign_conflict_message
 
@@ -215,8 +216,7 @@ def _save_campaign_draft(request, campaign=None, platform=False):
             elif new_product_data is not None:
                 product = Product.objects.create(
                     vendor_id=vendor.vendor_id,
-                    status="active",
-                    **new_product_data
+                    **{**new_product_data, **new_product_pricing(new_product_data, platform)}
                 )
                 _apply_product_description(product, data)
             else:
@@ -421,6 +421,12 @@ def _vendor_campaign_create_impl(request, platform=False):
                         "err": product_campaign_conflict_message(conflict)
                     }, status=status.HTTP_400_BAD_REQUEST)
 
+                if data["status"] == "active" and product.status == PENDING_PRICE:
+                    return Response({
+                        "success": False,
+                        "err": f"商品「{product.product_name}」還沒定價，請先在商品管理定價，活動才能上線"
+                    }, status=status.HTTP_400_BAD_REQUEST)
+
                 _apply_product_description(product, data)
                 _activate_product_if_needed(product)
 
@@ -433,10 +439,6 @@ def _vendor_campaign_create_impl(request, platform=False):
                         "description",
                         ""
                     ),
-                    price=product_data["price"],
-                    discounted_price=product_data.get(
-                        "discounted_price"
-                    ),
                     stock=product_data["stock"],
                     category=product_data.get(
                         "category",
@@ -446,7 +448,7 @@ def _vendor_campaign_create_impl(request, platform=False):
                         "image_url",
                         ""
                     ),
-                    status="active"
+                    **new_product_pricing(product_data, platform)
                 )
                 _apply_product_description(product, data)
 
@@ -772,6 +774,12 @@ def _vendor_campaign_update_impl(request, platform=False):
                             "err": product_campaign_conflict_message(conflict)
                         }, status=status.HTTP_400_BAD_REQUEST)
 
+                if data["status"] == "active" and product.status == PENDING_PRICE:
+                    return Response({
+                        "success": False,
+                        "err": f"商品「{product.product_name}」還沒定價，請先在商品管理定價，活動才能上線"
+                    }, status=status.HTTP_400_BAD_REQUEST)
+
                 _apply_product_description(product, data)
                 _activate_product_if_needed(product)
             else:
@@ -782,10 +790,6 @@ def _vendor_campaign_update_impl(request, platform=False):
                         "description",
                         ""
                     ),
-                    price=product_data["price"],
-                    discounted_price=product_data.get(
-                        "discounted_price"
-                    ),
                     stock=product_data["stock"],
                     category=product_data.get(
                         "category",
@@ -795,7 +799,7 @@ def _vendor_campaign_update_impl(request, platform=False):
                         "image_url",
                         ""
                     ),
-                    status="active"
+                    **new_product_pricing(product_data, platform)
                 )
                 _apply_product_description(product, data)
 

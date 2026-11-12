@@ -19,6 +19,7 @@ from api.models import (
 from api.vendor_serializers import (
     VendorBundleSaveSerializer,
 )
+from api.vendor_pricing import PENDING_PRICE, parse_suggested_price, without_vendor_prices
 from .products import _activate_product_if_needed, _bound_campaigns_by_product
 
 
@@ -131,6 +132,7 @@ def _serialize_bundle(bundle, bundle_items, bound_campaign_map, sold_info, has_o
         "description_files": bundle.description_files or [],
         "price": bundle.price,
         "discounted_price": bundle.discounted_price,
+        "suggested_price": bundle.suggested_price,
         "image_url": bundle.image_url,
         "category": bundle.category,
         "status": bundle.status,
@@ -224,14 +226,25 @@ def vendor_bundle_getlist(request):
     return _vendor_bundle_getlist_impl(request)
 
 
-def _vendor_bundle_create_impl(request):
+def _vendor_bundle_create_impl(request, platform=False):
     """
     建立組合商品
     URL: /vendor/bundle/create
     body: { vendor_id, product_name, description, price, category, image_url,
             items: [{ product_id, quantity }, ...] }
+
+    廠商建立的組合是待定價：送來的價格（suggested_price，舊前端是 price）只當建議售價，
+    等平台定價後才上架（見 api/vendor_pricing.py）。平台端（platform=True）照填的價格上架。
     """
-    serializer = VendorBundleSaveSerializer(data=request.data)
+    payload = request.data
+    if not platform:
+        suggested_price, error = parse_suggested_price(request.data, required=True)
+        if error:
+            return Response({"success": False, "err": error}, status=status.HTTP_400_BAD_REQUEST)
+        payload = without_vendor_prices(request.data)
+        payload["price"] = suggested_price
+
+    serializer = VendorBundleSaveSerializer(data=payload)
 
     if not serializer.is_valid():
         return Response({
@@ -262,10 +275,11 @@ def _vendor_bundle_create_impl(request):
                 description=data.get("description") or "",
                 price=data["price"],
                 discounted_price=None,
+                suggested_price=None if platform else data["price"],
                 stock=0,
                 category=data.get("category") or None,
                 image_url=data.get("image_url") or None,
-                status="active",
+                status="active" if platform else PENDING_PRICE,
                 is_bundle=True,
                 ad_category=_bundle_ad_category(components.values()),
                 is_returnable=is_returnable,
@@ -310,11 +324,17 @@ def vendor_bundle_create(request):
 @permission_classes([AllowAny])
 def vendor_bundle_update(request):
     """
-    修改組合商品（名稱、價格、說明、圖片、組成內容）
+    修改組合商品（名稱、建議售價、說明、圖片、組成內容）
     URL: /vendor/bundle/update
-    已有訂單的組合只能改名稱/價格/說明/圖片，組成內容不能改。
+    已有訂單的組合只能改名稱/建議售價/說明/圖片，組成內容不能改。
+    售價由平台決定（見 api/vendor_pricing.py），這裡只更新建議售價。
     """
-    serializer = VendorBundleSaveSerializer(data=request.data)
+    suggested_price, error = parse_suggested_price(request.data, required=True)
+    if error:
+        return Response({"success": False, "err": error}, status=status.HTTP_400_BAD_REQUEST)
+    payload = without_vendor_prices(request.data)
+    payload["price"] = suggested_price
+    serializer = VendorBundleSaveSerializer(data=payload)
 
     if not serializer.is_valid():
         return Response({
@@ -354,7 +374,7 @@ def vendor_bundle_update(request):
     if items_changed and OrderItem.objects.filter(product=bundle).exists():
         return Response({
             "success": False,
-            "err": "此組合已有訂單，組成內容不能再修改（名稱、價格、說明、圖片可以改）；要換內容請另建新組合"
+            "err": "此組合已有訂單，組成內容不能再修改（名稱、建議售價、說明、圖片可以改）；要換內容請另建新組合"
         }, status=status.HTTP_400_BAD_REQUEST)
 
     is_returnable, non_returnable_reason = _bundle_return_policy(components.values())
@@ -363,7 +383,7 @@ def vendor_bundle_update(request):
         with transaction.atomic():
             bundle.product_name = data["product_name"]
             bundle.description = data.get("description") or ""
-            bundle.price = data["price"]
+            bundle.suggested_price = suggested_price
             bundle.category = data.get("category") or None
             bundle.image_url = data.get("image_url") or None
             bundle.ad_category = _bundle_ad_category(components.values())

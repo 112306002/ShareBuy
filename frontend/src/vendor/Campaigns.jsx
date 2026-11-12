@@ -366,7 +366,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     if (new Set(ids).size !== ids.length) return '同一個商品請合併成一列，用數量表示'
     if (bundleRows.length === 1 && Number(bundleRows[0].quantity) < 2) return '組合至少要有兩種商品，或單一商品數量 2 個以上'
     if (!form.prodName.trim()) return '請輸入組合名稱'
-    if (!(Number(form.prodPrice) > 0)) return '請輸入組合售價'
+    if (!(Number(form.prodPrice) > 0)) return '請輸入組合建議售價'
     return ''
   })()
 
@@ -395,7 +395,8 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     const response = await createVendorBundle({
       vendor_id: localStorage.getItem('vendor_id'),
       product_name: form.prodName.trim(),
-      price: Number(form.prodPrice),
+      // 售價由平台決定，廠商填的是建議售價
+      suggested_price: Number(form.prodPrice),
       description: form.prodDescription.trim(),
       category: '',
       // 有另外上傳就用上傳的，沒有就用第一個有圖的組成商品
@@ -979,7 +980,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                       placeholder="例：夏日防曬兩件組"
                     />
                     <Input
-                      label="組合售價 (NT$) *"
+                      label="組合建議售價 (NT$) *"
                       type="number"
                       min="1"
                       disabled={locked}
@@ -992,12 +993,12 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                   <div className="text-[11px] font-bold text-muted flex flex-wrap gap-x-4 gap-y-1">
                     <span>單品原價加總 {formatCurrency(bundleItemsTotal)}</span>
                     {Number(form.prodPrice) > 0 && bundleItemsTotal > Number(form.prodPrice) && (
-                      <span className="text-brand">消費者省 {formatCurrency(bundleItemsTotal - Number(form.prodPrice))}</span>
+                      <span className="text-brand">比單品加總少 {formatCurrency(bundleItemsTotal - Number(form.prodPrice))}</span>
                     )}
                     <span>目前可售 {bundleAvailableSets} 組</span>
                   </div>
                   <p className="text-[10px] text-muted -mt-1">
-                    組合不另外記庫存，消費者下單時直接扣各商品庫存。組合會在儲存草稿或發佈任務時一起建立。
+                    組合不另外記庫存，消費者下單時直接扣各商品庫存。組合會在儲存草稿或發佈任務時一起建立；售價由平台決定，平台定價後才會上架。
                   </p>
 
                   {bundleError && filledBundleRows.length > 0 && (
@@ -1012,7 +1013,9 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                    <div>
                      <div className="font-bold text-sm text-ink">{form.prodName}</div>
                      <div className="text-xs text-muted font-mono mt-0.5 flex flex-wrap gap-2">
-                       {channelDiscountedPrice ? (
+                       {selectedExistingProduct?.status === 'pending_price' ? (
+                         <span>待平台定價{selectedExistingProduct.suggested_price ? `（建議售價 ${formatCurrency(selectedExistingProduct.suggested_price)}）` : ''}</span>
+                       ) : channelDiscountedPrice ? (
                          <>
                            <span className="line-through">售價: {formatCurrency(form.prodPrice)}</span>
                            <span className="text-brand font-bold">{formatCurrency(channelDiscountedPrice)}</span>
@@ -1053,9 +1056,10 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
               </div>
               <Input label="新商品名稱 *" disabled={locked} value={form.prodName} onChange={set('prodName')} placeholder="例：極致防曬乳 SPF50+" />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Input label="商品售價 (NT$) *" type="number" disabled={locked} value={form.prodPrice} onChange={set('prodPrice')} placeholder="1200" />
+                <Input label="建議售價 (NT$) *" type="number" disabled={locked} value={form.prodPrice} onChange={set('prodPrice')} placeholder="1200" />
                 <Input label="提供庫存 *" type="number" value={form.prodStock} onChange={set('prodStock')} placeholder="100" />
               </div>
+              <p className="text-[10px] text-muted -mt-2 ml-1">售價由平台決定：建議售價給平台參考，平台定價後商品才會上架、活動才會上線。</p>
               <div className="flex flex-col gap-1.5 w-full">
                 <label className="text-xs font-bold text-muted uppercase tracking-wider">商品分類</label>
                 <select
@@ -1574,6 +1578,8 @@ export default function Campaigns() {
       prodDescriptionFiles: product.description_files || [],
       prodPrice: product.price || '',
       prodDiscountedPrice: product.discounted_price ?? '',
+      // 售價由平台決定；待定價時 price 只是廠商的建議售價
+      prodPricePending: product.status === 'pending_price',
       prodStock: product.stock ?? '',
       prodCategory: product.category || '',
       prodImageUrl: product.image_url || '',
@@ -1928,7 +1934,9 @@ export default function Campaigns() {
                   <div className="font-bold text-ink mb-1">{selectedTask.prodName || '預設活動商品'}</div>
                   <div className="flex flex-col sm:flex-row gap-2 sm:gap-4 text-xs font-bold text-muted">
                     <span>
-                      {selectedTask.prodDiscountedPrice !== '' &&
+                      {selectedTask.prodPricePending ? (
+                        `售價：待平台定價（建議售價 ${formatCurrency(selectedTask.prodPrice || 0)}）`
+                      ) : selectedTask.prodDiscountedPrice !== '' &&
                       selectedTask.prodDiscountedPrice !== null &&
                       Number(selectedTask.prodDiscountedPrice) < Number(selectedTask.prodPrice || 0) ? (
                         <>

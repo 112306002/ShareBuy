@@ -8,6 +8,7 @@ import { cn } from '../lib/utils'
 // 選項最多兩層（例如顏色 × 尺寸），每種組合各自記庫存與料號，商品庫存 = 組合加總。
 // 售價、成本價預設所有選項共用；勾「不同選項有不同售價／成本價」才出現對應欄位，沒填的選項用商品的。
 // 成本價只有平台上架人員能設定（showCost），廠商端唯讀顯示。
+// 售價（含選項售價、買多優惠）也只有平台能設定：廠商端 priceEditable=false，選項售價唯讀顯示。
 // 上架表單的順序：先選「單一規格／多種選項」（ProductSpecField），再填價格與庫存（OptionPriceStockTable）。
 // 表單裡記兩層各自的值（optionValues1／optionValues2），組合列（options）依兩層的值自動產生，
 // 改值時已經填過的組合會保留庫存與料號。
@@ -436,11 +437,13 @@ export function OptionPriceToggles({ form, setForm, showCost = false }) {
 
 // 各選項（組合）的售價、成本價、庫存、料號表格；兩層時依第一層分組
 // showCost：平台端可以填成本價；廠商端有設定選項成本價時唯讀顯示
-export function OptionPriceStockTable({ form, setForm, showCost = false }) {
+// priceEditable：平台端可以填選項售價；廠商端 false，有設定選項售價時唯讀顯示
+export function OptionPriceStockTable({ form, setForm, showCost = false, priceEditable = true }) {
   const [bulkStock, setBulkStock] = useState('')
   const [bulkPrice, setBulkPrice] = useState('')
   const [bulkCost, setBulkCost] = useState('')
   const showPrice = Boolean(form.hasOptionPrices)
+  const priceInput = priceEditable && showPrice
   const showCostColumn = Boolean(form.hasOptionCosts)
   const costEditable = showCost && showCostColumn
   const updateRow = (key, patch) =>
@@ -450,7 +453,7 @@ export function OptionPriceStockTable({ form, setForm, showCost = false }) {
     options: prev.options.map(row => ({
       ...row,
       ...(bulkStock !== '' ? { stock: bulkStock } : {}),
-      ...(showPrice && bulkPrice !== '' ? { price: bulkPrice } : {}),
+      ...(priceInput && bulkPrice !== '' ? { price: bulkPrice } : {}),
       ...(costEditable && bulkCost !== '' ? { costPrice: bulkCost } : {}),
     })),
   }))
@@ -478,7 +481,7 @@ export function OptionPriceStockTable({ form, setForm, showCost = false }) {
   if (!form.options.length) {
     return (
       <p className="rounded-xl border border-dashed border-edge bg-white px-4 py-6 text-center text-xs text-muted">
-        在「商品規格」填好選項後，這裡會列出每個{form.hasSecondLevel ? '組合' : '選項'}讓你填庫存{showPrice ? '與售價' : ''}。
+        在「商品規格」填好選項後，這裡會列出每個{form.hasSecondLevel ? '組合' : '選項'}讓你填庫存{priceInput ? '與售價' : ''}。
       </p>
     )
   }
@@ -488,7 +491,7 @@ export function OptionPriceStockTable({ form, setForm, showCost = false }) {
       {/* 一次套用到全部 */}
       <div className="flex flex-wrap items-center gap-2 px-3 sm:px-4 py-3 bg-mist border-b border-edge text-xs text-muted">
         <span className="font-bold">一次套用：</span>
-        {showPrice && (
+        {priceInput && (
           <input type="number" min="1" value={bulkPrice} onChange={event => setBulkPrice(event.target.value)} placeholder="售價" className={`!w-24 ${inputClass}`} />
         )}
         {costEditable && (
@@ -497,7 +500,7 @@ export function OptionPriceStockTable({ form, setForm, showCost = false }) {
         <input type="number" min="0" value={bulkStock} onChange={event => setBulkStock(event.target.value)} placeholder="庫存" className={`!w-24 ${inputClass}`} />
         <button
           type="button"
-          disabled={bulkStock === '' && (!showPrice || bulkPrice === '') && (!costEditable || bulkCost === '')}
+          disabled={bulkStock === '' && (!priceInput || bulkPrice === '') && (!costEditable || bulkCost === '')}
           onClick={applyBulk}
           className="rounded-full border border-edge bg-white px-3 py-1.5 font-bold text-ink hover:border-brand disabled:opacity-50"
         >
@@ -523,9 +526,11 @@ export function OptionPriceStockTable({ form, setForm, showCost = false }) {
               renderRow(row.key, group.title ? 'pl-3 border-l-2 border-edge' : '', desktop => (
                   <>
                     <span className="min-w-0 truncate text-sm text-ink">{form.hasSecondLevel ? row.value2 : row.value1}</span>
-                    {showPrice && (
+                    {showPrice && (priceInput ? (
                       <input type="number" min="1" value={row.price} onChange={event => updateRow(row.key, { price: event.target.value })} placeholder="同商品" className={inputClass} />
-                    )}
+                    ) : (
+                      <span className="text-sm text-muted">{row.price !== '' ? `$${Number(row.price)}` : '同商品'}</span>
+                    ))}
                     {showCostColumn && (costEditable ? (
                       <input type="number" min="0" value={row.costPrice} onChange={event => updateRow(row.key, { costPrice: event.target.value })} placeholder="同商品" className={inputClass} />
                     ) : (

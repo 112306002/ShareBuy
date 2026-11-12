@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Plus, Search, LayoutGrid, List, Edit3, Trash2, X, Package, ShoppingCart, TrendingUp, Archive, Check, ChevronLeft, ChevronRight } from 'lucide-react'
 import { formatCurrency, cn } from '../vendor/lib/utils'
-import { getAdminVendorList, getAdminProductList, createAdminProduct, deleteAdminProduct, updateAdminProduct } from '../api/platform'
+import { getAdminVendorList, getAdminProductList, createAdminProduct, deleteAdminProduct, updateAdminProduct, setAdminProductPrice } from '../api/platform'
 import { useToast } from '../vendor/components/ui/Toast'
 import { useConfirm } from '../vendor/components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
@@ -13,7 +13,9 @@ import {
 import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
 import VendorPicker from './VendorPicker'
 
+// 售價由平台決定：廠商新增的商品只有建議售價，要在這裡「定價」後才會上架（後端見 api/vendor_pricing.py）
 const statusCfg = {
+  pending:  { label: '待定價', cls: 'bg-white border border-brand/40 text-brand', dot: 'bg-brand' },
   active:   { label: '推廣中', cls: 'bg-brand-soft text-brand', dot: 'bg-brand' }, // 掛在一個進行中的活動
   idle:     { label: '庫存中', cls: 'bg-cream text-ink', dot: 'bg-brand' }, // 上架中，但沒有進行中的活動
   empty:    { label: '已售完', cls: 'bg-white border border-edge text-muted', dot: 'bg-edge' },
@@ -53,6 +55,7 @@ function mapProductFromApi(product) {
     isReturnable: product.is_returnable !== false,
     nonReturnableReason: product.non_returnable_reason || '',
     price: Number(product.price || 0),
+    suggestedPrice: product.suggested_price ?? null,
     discountedPrice:
       product.discounted_price === null
         ? null
@@ -74,9 +77,12 @@ function mapProductFromApi(product) {
     options: optionsFromApi(product),
     quantityPrices: product.quantity_prices || [],
     apiStatus: product.status,
+    isPendingPrice: product.status === 'pending_price',
     isPromoting: Boolean(product.is_promoting),
     status:
-      product.status !== 'active'
+      product.status === 'pending_price'
+        ? 'pending'
+        : product.status !== 'active'
         ? 'delisted'
         : Number(product.stock) === 0
           ? 'empty'
@@ -149,6 +155,101 @@ function Thumb({ emoji, size = 'md' }) {
   }
 
   return <div className={cn('bg-cream border border-edge flex items-center justify-center shrink-0', s)}>{emoji}</div>
+}
+
+// 商品售價；還沒定價時顯示廠商的建議售價
+function PriceDisplay({ product, size = 'lg' }) {
+  const big = size === 'lg' ? 'text-lg' : 'text-sm'
+  if (product.isPendingPrice) {
+    return (
+      <div>
+        <div className={cn(big, 'font-black text-brand')}>待定價</div>
+        {product.suggestedPrice != null && (
+          <div className="text-[10px] font-bold text-muted whitespace-nowrap">廠商建議售價 {formatCurrency(product.suggestedPrice)}</div>
+        )}
+      </div>
+    )
+  }
+  const onSale = product.discountedPrice !== null && product.discountedPrice < product.price
+  return (
+    <div>
+      <div className={cn(size === 'lg' && 'flex items-baseline gap-2')}>
+        <div className={cn(big, 'font-black', onSale ? 'text-muted line-through text-sm' : 'text-ink')}>{formatCurrency(product.price)}</div>
+        {onSale && <div className={cn(big, 'font-black text-brand')}>{formatCurrency(product.discountedPrice)}</div>}
+      </div>
+      {product.suggestedPrice != null && product.suggestedPrice !== product.price && (
+        <div className="text-[10px] font-bold text-muted whitespace-nowrap">廠商建議 {formatCurrency(product.suggestedPrice)}</div>
+      )}
+    </div>
+  )
+}
+
+// 定價：售價、優惠價（選填）、成本價（選填）；待定價的商品定價後直接上架
+function PriceModal({ product, adminId, onClose, onDone }) {
+  const { toast } = useToast()
+  const [price, setPrice] = useState('')
+  const [discountedPrice, setDiscountedPrice] = useState('')
+  const [costPrice, setCostPrice] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!product) return
+    setPrice(String(product.isPendingPrice ? (product.suggestedPrice ?? '') : product.price))
+    setDiscountedPrice(!product.isPendingPrice && product.discountedPrice != null ? String(product.discountedPrice) : '')
+    setCostPrice(product.costPrice != null ? String(product.costPrice) : '')
+    setError('')
+  }, [product])
+
+  if (!product) return null
+
+  const submit = async () => {
+    setSaving(true)
+    setError('')
+    try {
+      const res = await setAdminProductPrice({
+        Admin_id: adminId, product_id: product.id, price,
+        discounted_price: discountedPrice === '' ? null : discountedPrice,
+        ...(costPrice !== '' ? { cost_price: costPrice } : {}),
+      })
+      toast.success(product.isPendingPrice ? '已定價，商品已上架' : '售價已更新')
+      if (res.data.warning) toast.error(res.data.warning)
+      onDone()
+    } catch (err) {
+      setError(getErrorMessage(err, '定價失敗'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-ink/40 backdrop-blur-sm" onClick={onClose} />
+      <div className="relative w-full max-w-md bg-white rounded-[1.5rem] shadow-2xl border border-edge p-6 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="font-display text-xl font-bold text-ink">{product.isPendingPrice ? '商品定價' : '調整售價'}</h2>
+            <p className="text-xs font-bold text-muted mt-1">{product.name}</p>
+          </div>
+          <button onClick={onClose} className="p-2 rounded-full text-muted hover:bg-edge hover:text-ink"><X size={18}/></button>
+        </div>
+        <div className="rounded-xl bg-mist border border-edge px-4 py-3 text-xs font-bold text-muted">
+          廠商建議售價：<span className="text-ink">{product.suggestedPrice != null ? formatCurrency(product.suggestedPrice) : '未提供'}</span>
+        </div>
+        <Input label="售價 *" type="number" min="1" value={price} onChange={e => setPrice(e.target.value)} />
+        <Input label="優惠價（選填，要低於售價）" type="number" min="1" value={discountedPrice} onChange={e => setDiscountedPrice(e.target.value)} />
+        <Input label="收貨成本價（選填）" type="number" min="0" value={costPrice} onChange={e => setCostPrice(e.target.value)} />
+        <p className="text-[11px] font-bold text-muted">
+          選項各自的售價、買多優惠請到「編輯商品」設定。{product.isPendingPrice ? '定價後商品會直接上架。' : ''}
+        </p>
+        {error && <p className="text-sm font-bold text-red-600">{error}</p>}
+        <div className="flex justify-end gap-3">
+          <Button variant="ghost" onClick={onClose}>取消</Button>
+          <Button variant="brand" onClick={submit} disabled={saving || !price}>{saving ? '儲存中...' : product.isPendingPrice ? '定價並上架' : '儲存售價'}</Button>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 // 商品卡片／列表上的收貨成本價；沒設定時提醒上架人員補上
@@ -515,6 +616,7 @@ export default function AdminProducts() {
   const [search, setSearch]     = useState('')
   const [view, setView]         = useState('grid')
   const [modalOpen, setModalOpen] = useState(false)
+  const [pricingProduct, setPricingProduct] = useState(null)
   const [categoryOptions, setCategoryOptions] = useState([])
 
   useEffect(() => {
@@ -732,7 +834,7 @@ export default function AdminProducts() {
 
         {/* 過濾標籤 */}
         <div className="flex gap-2 p-1 bg-edge/30 rounded-full overflow-x-auto w-full sm:w-auto scrollbar-hide">
-          {[['all','全部商品'],['active','推廣中'],['idle','庫存中'],['empty','已售完']].map(([v,l]) => (
+          {[['all','全部商品'],['pending',`待定價${prods.some(p => p.isPendingPrice) ? ` ${prods.filter(p => p.isPendingPrice).length}` : ''}`],['active','推廣中'],['idle','庫存中'],['empty','已售完']].map(([v,l]) => (
             <button key={v} onClick={() => setFilter(v)} className={cn('px-4 sm:px-5 py-2 rounded-full text-[13px] sm:text-sm font-bold transition-all whitespace-nowrap',
               filter===v ? 'bg-brand text-white shadow-sm' : 'text-muted hover:text-ink')}>{l}</button>
           ))}
@@ -769,13 +871,22 @@ export default function AdminProducts() {
             return (
               <Card key={p.id} hoverable className="p-5 sm:p-6 flex flex-col gap-4 group relative overflow-hidden">
                 <div className="absolute top-3 right-3 sm:top-4 sm:right-4 flex gap-1.5 sm:gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity z-10">
-                  <button
-                    onClick={() => handleToggleStatus(p)}
-                    disabled={p.stock === 0}
-                    className="px-2.5 sm:px-3 py-1.5 sm:py-2 bg-white/95 rounded-full shadow-sm border border-edge text-[11px] sm:text-xs font-bold text-muted hover:text-brand disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    {p.apiStatus === 'active' ? '下架' : '上架'}
-                  </button>
+                  {p.isPendingPrice ? (
+                    <button
+                      onClick={() => setPricingProduct(p)}
+                      className="px-2.5 sm:px-3 py-1.5 sm:py-2 bg-brand rounded-full shadow-sm text-[11px] sm:text-xs font-bold text-white hover:bg-brand-dark"
+                    >
+                      定價
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => handleToggleStatus(p)}
+                      disabled={p.stock === 0}
+                      className="px-2.5 sm:px-3 py-1.5 sm:py-2 bg-white/95 rounded-full shadow-sm border border-edge text-[11px] sm:text-xs font-bold text-muted hover:text-brand disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      {p.apiStatus === 'active' ? '下架' : '上架'}
+                    </button>
+                  )}
                   <button onClick={() => handleOpenEdit(p)} className="p-1.5 sm:p-2 bg-white/95 rounded-full shadow-sm border border-edge text-muted hover:text-brand"><Edit3 size={14} /></button>
                   <button onClick={e => { e.preventDefault(); e.stopPropagation(); handleDelete(p); }} className="p-1.5 sm:p-2 bg-white/95 rounded-full shadow-sm border border-edge text-muted hover:text-[#D93025]"><Trash2 size={14} /></button>
                 </div>
@@ -790,14 +901,7 @@ export default function AdminProducts() {
 
                 <div className="flex items-end justify-between gap-3 mt-2">
                   <div className="min-w-0">
-                    <div className="flex items-baseline gap-2">
-                      <div className={cn('text-lg font-black', p.discountedPrice !== null && p.discountedPrice < p.price ? 'text-muted line-through text-sm' : 'text-ink')}>
-                        {formatCurrency(p.price)}
-                      </div>
-                      {p.discountedPrice !== null && p.discountedPrice < p.price && (
-                        <div className="text-lg font-black text-brand">{formatCurrency(p.discountedPrice)}</div>
-                      )}
-                    </div>
+                    <PriceDisplay product={p} />
                     <CostTag costPrice={p.costPrice} />
                     <div className="text-[11px] font-bold text-muted mt-0.5">{displayCategory(p.category)}</div>
                   </div>
@@ -826,7 +930,7 @@ export default function AdminProducts() {
             <table className="w-full text-left border-collapse min-w-[900px]">
               <thead>
                 <tr className="bg-mist border-b border-edge">
-                  {['商品資訊','類別','官方定價','剩餘庫存','歷史售出','目前狀態','操作'].map(h => (
+                  {['商品資訊','類別','售價','剩餘庫存','歷史售出','目前狀態','操作'].map(h => (
                     <th key={h} className="p-4 sm:p-5 text-xs font-bold text-muted tracking-widest whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -841,12 +945,7 @@ export default function AdminProducts() {
                     </td>
                     <td className="p-4 sm:p-5 text-xs font-bold text-muted">{displayCategory(p.category)}</td>
                     <td className="p-4 sm:p-5">
-                      <div className={cn('text-sm font-black', p.discountedPrice !== null && p.discountedPrice < p.price ? 'text-muted line-through' : 'text-ink')}>
-                        {formatCurrency(p.price)}
-                      </div>
-                      {p.discountedPrice !== null && p.discountedPrice < p.price && (
-                        <div className="text-sm font-black text-brand">{formatCurrency(p.discountedPrice)}</div>
-                      )}
+                      <PriceDisplay product={p} size="sm" />
                       <CostTag costPrice={p.costPrice} />
                     </td>
                     <td className="p-4 sm:p-5 text-sm font-bold text-muted">{p.stock}</td>
@@ -856,9 +955,16 @@ export default function AdminProducts() {
                       <div className="flex gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                         <button onClick={() => handleOpenEdit(p)} className="p-2 rounded-full bg-white border border-edge text-muted hover:text-brand hover:border-brand hover:bg-[#FFF0F0] transition-colors shadow-sm"><Edit3 size={14}/></button>
                         <button onClick={e => { e.preventDefault(); e.stopPropagation(); handleDelete(p); }} className="p-2 rounded-full bg-white border border-edge text-muted hover:text-[#D93025] hover:border-[#D93025] hover:bg-[#FFF0F0] transition-colors shadow-sm"><Trash2 size={14} /></button>
-                        <button onClick={() => handleToggleStatus(p)} disabled={p.stock === 0} className="px-3 py-2 rounded-full bg-white border border-edge text-xs font-bold text-muted hover:text-brand disabled:opacity-40 whitespace-nowrap">
-                          {p.apiStatus === 'active' ? '下架' : '上架'}
-                        </button>
+                        {p.isPendingPrice ? (
+                          <button onClick={() => setPricingProduct(p)} className="px-3 py-2 rounded-full bg-brand text-xs font-bold text-white hover:bg-brand-dark whitespace-nowrap">定價</button>
+                        ) : (
+                          <>
+                            <button onClick={() => setPricingProduct(p)} className="px-3 py-2 rounded-full bg-white border border-edge text-xs font-bold text-muted hover:text-brand whitespace-nowrap">改價</button>
+                            <button onClick={() => handleToggleStatus(p)} disabled={p.stock === 0} className="px-3 py-2 rounded-full bg-white border border-edge text-xs font-bold text-muted hover:text-brand disabled:opacity-40 whitespace-nowrap">
+                              {p.apiStatus === 'active' ? '下架' : '上架'}
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -870,6 +976,13 @@ export default function AdminProducts() {
       )}
         </>
       )}
+
+      <PriceModal
+        product={pricingProduct}
+        adminId={adminId}
+        onClose={() => setPricingProduct(null)}
+        onDone={() => { setPricingProduct(null); loadProducts({ silent: true }) }}
+      />
 
       {/* 新增商品彈窗 */}
       <ProductModal

@@ -16,6 +16,7 @@ from api.models import (
     Application,
     Product,
     OrderItem,
+    CampaignProduct,
 )
 
 from api.views.constants import CAMPAIGN_PENDING_DISCOUNT
@@ -112,7 +113,7 @@ def admin_product_create(request):
     option_costs, err = _catalog_option_costs_from_request(request)
     if err:
         return err
-    response = _vendor_product_create_impl(request)
+    response = _vendor_product_create_impl(request, platform=True)
     _apply_catalog_option_costs(response, response.data.get('product_id'), option_costs)
     return _apply_catalog_cost(response, admin_obj, response.data.get('product_id'), cost_price)
 
@@ -130,7 +131,7 @@ def admin_product_update(request):
     option_costs, err = _catalog_option_costs_from_request(request)
     if err:
         return err
-    response = _vendor_product_update_impl(request)
+    response = _vendor_product_update_impl(request, platform=True)
     _apply_catalog_option_costs(response, response.data.get('product_id') or request.data.get('product_id'), option_costs)
     return _apply_catalog_cost(response, admin_obj, response.data.get('product_id') or request.data.get('product_id'), cost_price)
 
@@ -142,7 +143,7 @@ def admin_product_update_status(request):
     _, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
     if err:
         return err
-    return _vendor_product_update_status_impl(request)
+    return _vendor_product_update_status_impl(request, platform=True)
 
 
 @api_view(["POST"])
@@ -195,7 +196,7 @@ def admin_bundle_create(request):
     cost_price, err = _catalog_cost_from_request(request)
     if err:
         return err
-    response = _vendor_bundle_create_impl(request)
+    response = _vendor_bundle_create_impl(request, platform=True)
     return _apply_catalog_cost(response, admin_obj, response.data.get('bundle_id'), cost_price)
 
 
@@ -481,5 +482,108 @@ def admin_update_product_cost(request):
             '成本價高於商品售價，平台每賣出一件都會虧損'
             if cost_price > Decimal(str(product.discounted_price or product.price or 0))
             else ''
+        ),
+    }, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# 商品定價：售價由平台決定（見 api/vendor_pricing.py），廠商只能填建議售價。
+# POST /platform/product/setPrice
+# Body: Admin_id, product_id, price, discounted_price（選填，要低於售價）, cost_price（選填）
+# 一般商品、組合商品都用這支；待定價的商品定價後直接上架。
+# 選項售價、買多優惠請用平台端的商品編輯。
+# ==============================================================================
+
+def _parse_selling_price(value, label, required):
+    if value in (None, ''):
+        return None, (f'請填寫{label}' if required else None)
+    try:
+        price = int(value)
+    except (TypeError, ValueError):
+        return None, f'{label}要填整數'
+    if price <= 0:
+        return None, f'{label}要大於 0'
+    return price, None
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_set_product_price(request):
+    from api.product_options import ProductOptionError, validate_quantity_prices
+    from api.vendor_pricing import PENDING_PRICE
+
+    admin_obj, err = require_admin_role(request, CATALOG_ADMIN_ROLES, source='data')
+    if err:
+        return err
+
+    price, error = _parse_selling_price(request.data.get('price'), '售價', required=True)
+    if not error:
+        discounted_price, error = _parse_selling_price(request.data.get('discounted_price'), '優惠價', required=False)
+    if not error and discounted_price is not None and discounted_price >= price:
+        error = '優惠價要低於售價'
+    if error:
+        return Response({'success': False, 'err': error}, status=status.HTTP_400_BAD_REQUEST)
+    cost_price, err = _catalog_cost_from_request(request)
+    if err:
+        return err
+
+    try:
+        with transaction.atomic():
+            try:
+                product = Product.objects.select_for_update().get(product_id=request.data.get('product_id'))
+            except (Product.DoesNotExist, ValueError, TypeError):
+                return Response({'success': False, 'err': '找不到這個商品'}, status=status.HTTP_404_NOT_FOUND)
+
+            selling = discounted_price or price
+            fixed = (
+                CampaignProduct.objects
+                .filter(product=product, discount_type='fixed', campaign__status__in=('active', CAMPAIGN_PENDING_DISCOUNT))
+                .select_related('campaign')
+                .first()
+            )
+            if fixed is not None and fixed.discount_value >= selling:
+                return Response({
+                    'success': False,
+                    'err': f'活動「{fixed.campaign.name}」的優惠碼折 {fixed.discount_value} 元，售價要高於折扣金額',
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            previous = (product.price, product.discounted_price, product.status)
+            product.price = price
+            product.discounted_price = discounted_price
+            if product.status == PENDING_PRICE:
+                product.status = 'active'
+            product.save(update_fields=['price', 'discounted_price', 'status'])
+            validate_quantity_prices(product)
+
+            AdminAuditLogs.objects.create(
+                admin_id=admin_obj,
+                action_type='set_product_price',
+                vendor=Vendor.objects.filter(vendor_id=product.vendor_id).first(),
+                tasks_id=str(product.product_id),
+                action_reason=(
+                    f'商品「{product.product_name}」'
+                    + ('定價' if previous[2] == PENDING_PRICE else '改價')
+                    + f'：售價 NT$ {price}'
+                    + (f'、優惠價 NT$ {discounted_price}' if discounted_price else '')
+                    + (f'（廠商建議售價 NT$ {product.suggested_price}）' if product.suggested_price else '')
+                ),
+            )
+            resolved = _set_product_cost(admin_obj, product, cost_price) if cost_price is not None else 0
+    except ProductOptionError as error:
+        return Response({'success': False, 'err': str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+    cost = product.cost_price
+    return Response({
+        'success': True,
+        'err': '',
+        'product_id': product.product_id,
+        'price': product.price,
+        'discounted_price': product.discounted_price,
+        'status': product.status,
+        'cost_price': float(cost) if cost is not None else None,
+        'resolved_receivable_count': resolved,
+        'warning': (
+            '成本價高於商品售價，平台每賣出一件都會虧損'
+            if cost is not None and cost > Decimal(str(selling)) else ''
         ),
     }, status=status.HTTP_200_OK)

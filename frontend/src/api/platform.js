@@ -117,6 +117,11 @@ export const updateAdminProductStatus = (data) => {
   return api.post('/platform/product/updateStatus', data)
 }
 
+// 商品定價（售價由平台決定，廠商只填建議售價）；待定價的商品定價後直接上架
+export const setAdminProductPrice = (data) => {
+  return api.post('/platform/product/setPrice', data)
+}
+
 export const uploadAdminProductImage = (formData) => {
   return api.post('/platform/product/upload-image', formData, {
     headers: {
