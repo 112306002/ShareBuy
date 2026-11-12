@@ -1254,7 +1254,7 @@ class TaxFormTests(TestCase):
             return {"key": key, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
 
         for target, kwargs in [
-            ("api.views.koc.store_tax_form_file", {"side_effect": fake_store}),
+            ("api.views.koc.tax_forms.store_tax_form_file", {"side_effect": fake_store}),
             ("api.tax_form_files.download_private_bytes", {"side_effect": lambda key: self.stored_files[key]}),
         ]:
             patcher = patch(target, **kwargs)
