@@ -78,6 +78,8 @@ function mapProductFromApi(product) {
     options: optionsFromApi(product),
     quantityPrices: product.quantity_prices || [],
     apiStatus: product.status,
+    // 組合商品也列在這裡讓平台定價／改價；組合內容、上下架在活動管理的組合流程處理
+    isBundle: Boolean(product.is_bundle),
     isPendingPrice: product.status === 'pending_price',
     isPromoting: Boolean(product.is_promoting),
     status:
@@ -545,7 +547,8 @@ export default function AdminProducts() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editingProduct, setEditingProduct] = useState(null)
-  const [filter, setFilter]     = useState('all')
+  // 上架工作台的連結會帶 ?filter=pending，直接打開待定價分頁
+  const [filter, setFilter]     = useState(searchParams.get('filter') || 'all')
   const [search, setSearch]     = useState('')
   const [view, setView]         = useState('grid')
   const [modalOpen, setModalOpen] = useState(false)
@@ -631,7 +634,7 @@ export default function AdminProducts() {
         setLoading(true)
         setError('')
       }
-      const response = await getAdminProductList(adminId, requestedVendorId)
+      const response = await getAdminProductList(adminId, requestedVendorId, undefined, true)
       // 抓回來時已經切到別的廠商，就丟掉這次結果
       if (vendorIdRef.current !== requestedVendorId) return
       setProds(response.data.products.map(mapProductFromApi))
@@ -705,7 +708,7 @@ export default function AdminProducts() {
       await createAdminProduct(payload)
     }
     // 重新讀一次商品列表，拿到後端算好的庫存加總與選項編號
-    const response = await getAdminProductList(adminId, vendorId)
+    const response = await getAdminProductList(adminId, vendorId, undefined, true)
     setProds(response.data.products.map(mapProductFromApi))
   }
 
@@ -844,7 +847,8 @@ export default function AdminProducts() {
             const soldPct = p.stock+p.sold > 0 ? Math.round(p.sold/(p.stock+p.sold)*100) : 0
             return (
               <Card key={p.id} hoverable className="p-5 sm:p-6 flex flex-col gap-4 group relative overflow-hidden">
-                <div className="absolute top-3 right-3 sm:top-4 sm:right-4 flex gap-1.5 sm:gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity z-10">
+                {/* 待定價的商品「定價」按鈕一直顯示，其他按鈕滑過才出現 */}
+                <div className={cn('absolute top-3 right-3 sm:top-4 sm:right-4 flex gap-1.5 sm:gap-2 transition-opacity z-10', p.isPendingPrice ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100')}>
                   {p.isPendingPrice ? (
                     <button
                       onClick={() => setPricingProduct(p)}
@@ -853,22 +857,36 @@ export default function AdminProducts() {
                       定價
                     </button>
                   ) : (
-                    <button
-                      onClick={() => handleToggleStatus(p)}
-                      disabled={p.stock === 0}
-                      className="px-2.5 sm:px-3 py-1.5 sm:py-2 bg-white/95 rounded-full shadow-sm border border-edge text-[11px] sm:text-xs font-bold text-muted hover:text-brand disabled:opacity-40 disabled:cursor-not-allowed"
-                    >
-                      {p.apiStatus === 'active' ? '下架' : '上架'}
-                    </button>
+                    <>
+                      <button
+                        onClick={() => setPricingProduct(p)}
+                        className="px-2.5 sm:px-3 py-1.5 sm:py-2 bg-white/95 rounded-full shadow-sm border border-edge text-[11px] sm:text-xs font-bold text-muted hover:text-brand"
+                      >
+                        改價
+                      </button>
+                      {!p.isBundle && (
+                        <button
+                          onClick={() => handleToggleStatus(p)}
+                          disabled={p.stock === 0}
+                          className="px-2.5 sm:px-3 py-1.5 sm:py-2 bg-white/95 rounded-full shadow-sm border border-edge text-[11px] sm:text-xs font-bold text-muted hover:text-brand disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          {p.apiStatus === 'active' ? '下架' : '上架'}
+                        </button>
+                      )}
+                    </>
                   )}
-                  <button onClick={() => handleOpenEdit(p)} className="p-1.5 sm:p-2 bg-white/95 rounded-full shadow-sm border border-edge text-muted hover:text-brand"><Edit3 size={14} /></button>
-                  <button onClick={e => { e.preventDefault(); e.stopPropagation(); handleDelete(p); }} className="p-1.5 sm:p-2 bg-white/95 rounded-full shadow-sm border border-edge text-muted hover:text-[#D93025]"><Trash2 size={14} /></button>
+                  {!p.isBundle && (
+                    <>
+                      <button onClick={() => handleOpenEdit(p)} className="p-1.5 sm:p-2 bg-white/95 rounded-full shadow-sm border border-edge text-muted hover:text-brand"><Edit3 size={14} /></button>
+                      <button onClick={e => { e.preventDefault(); e.stopPropagation(); handleDelete(p); }} className="p-1.5 sm:p-2 bg-white/95 rounded-full shadow-sm border border-edge text-muted hover:text-[#D93025]"><Trash2 size={14} /></button>
+                    </>
+                  )}
                 </div>
 
                 <div className="flex items-start gap-3 sm:gap-4 mt-8 sm:mt-0">
                   <Thumb emoji={p.thumbnail}/>
                   <div className="flex-1 min-w-0 pt-1">
-                    <div className="text-sm font-bold text-ink line-clamp-2 leading-snug mb-1">{p.name}</div>
+                    <div className="text-sm font-bold text-ink line-clamp-2 leading-snug mb-1">{p.isBundle && <span className="mr-1 rounded bg-cream px-1.5 py-0.5 text-[10px] text-muted">組合</span>}{p.name}</div>
                     <div className="text-[10px] text-muted font-mono tracking-wider">{p.sku || '無 SKU'}{p.vendorSku ? `・料號 ${p.vendorSku}` : ''}</div>
                   </div>
                 </div>
@@ -914,7 +932,7 @@ export default function AdminProducts() {
                   <tr key={p.id} className="hover:bg-mist transition-colors group">
                     <td className="p-4 sm:p-5">
                       <div className="flex items-center gap-3 sm:gap-4"><Thumb emoji={p.thumbnail} size="sm"/>
-                        <div className="max-w-[200px]"><div className="text-sm font-bold text-ink mb-1 truncate">{p.name}</div><div className="text-[10px] font-bold text-muted font-mono tracking-wider">{p.sku}{p.vendorSku ? `・料號 ${p.vendorSku}` : ''}</div></div>
+                        <div className="max-w-[200px]"><div className="text-sm font-bold text-ink mb-1 truncate">{p.isBundle && <span className="mr-1 rounded bg-cream px-1.5 py-0.5 text-[10px] text-muted">組合</span>}{p.name}</div><div className="text-[10px] font-bold text-muted font-mono tracking-wider">{p.sku}{p.vendorSku ? `・料號 ${p.vendorSku}` : ''}</div></div>
                       </div>
                     </td>
                     <td className="p-4 sm:p-5 text-xs font-bold text-muted">{displayCategory(p.category)}</td>
@@ -926,17 +944,23 @@ export default function AdminProducts() {
                     <td className="p-4 sm:p-5 text-sm font-black text-brand">{p.sold}</td>
                     <td className="p-4 sm:p-5"><ProductBadge status={p.status}/></td>
                     <td className="p-4 sm:p-5">
-                      <div className="flex gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-                        <button onClick={() => handleOpenEdit(p)} className="p-2 rounded-full bg-white border border-edge text-muted hover:text-brand hover:border-brand hover:bg-[#FFF0F0] transition-colors shadow-sm"><Edit3 size={14}/></button>
-                        <button onClick={e => { e.preventDefault(); e.stopPropagation(); handleDelete(p); }} className="p-2 rounded-full bg-white border border-edge text-muted hover:text-[#D93025] hover:border-[#D93025] hover:bg-[#FFF0F0] transition-colors shadow-sm"><Trash2 size={14} /></button>
+                      <div className={cn('flex gap-2 transition-opacity', p.isPendingPrice ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100')}>
+                        {!p.isBundle && (
+                          <>
+                            <button onClick={() => handleOpenEdit(p)} className="p-2 rounded-full bg-white border border-edge text-muted hover:text-brand hover:border-brand hover:bg-[#FFF0F0] transition-colors shadow-sm"><Edit3 size={14}/></button>
+                            <button onClick={e => { e.preventDefault(); e.stopPropagation(); handleDelete(p); }} className="p-2 rounded-full bg-white border border-edge text-muted hover:text-[#D93025] hover:border-[#D93025] hover:bg-[#FFF0F0] transition-colors shadow-sm"><Trash2 size={14} /></button>
+                          </>
+                        )}
                         {p.isPendingPrice ? (
                           <button onClick={() => setPricingProduct(p)} className="px-3 py-2 rounded-full bg-brand text-xs font-bold text-white hover:bg-brand-dark whitespace-nowrap">定價</button>
                         ) : (
                           <>
                             <button onClick={() => setPricingProduct(p)} className="px-3 py-2 rounded-full bg-white border border-edge text-xs font-bold text-muted hover:text-brand whitespace-nowrap">改價</button>
-                            <button onClick={() => handleToggleStatus(p)} disabled={p.stock === 0} className="px-3 py-2 rounded-full bg-white border border-edge text-xs font-bold text-muted hover:text-brand disabled:opacity-40 whitespace-nowrap">
-                              {p.apiStatus === 'active' ? '下架' : '上架'}
-                            </button>
+                            {!p.isBundle && (
+                              <button onClick={() => handleToggleStatus(p)} disabled={p.stock === 0} className="px-3 py-2 rounded-full bg-white border border-edge text-xs font-bold text-muted hover:text-brand disabled:opacity-40 whitespace-nowrap">
+                                {p.apiStatus === 'active' ? '下架' : '上架'}
+                              </button>
+                            )}
                           </>
                         )}
                       </div>
