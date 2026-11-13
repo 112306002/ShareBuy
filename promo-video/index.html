@@ -41,6 +41,7 @@
   <circle id="dot" r="15" fill="#A8803A" opacity="0"/>
 
   <text id="sub" x="540" y="1520" text-anchor="middle" font-size="54" font-weight="600" fill="#504785" letter-spacing="3"></text>
+  <text id="subEn" x="540" y="1586" text-anchor="middle" font-size="32" font-weight="500" fill="#6B6780" letter-spacing="0.5"></text>
 
   <!-- hidden sampler -->
   <path id="sampler" d="" fill="none" stroke="none"/>
@@ -124,8 +125,8 @@ const ads=[];
   });})();
 
 // ---------- subtitles ----------
-const SUBS=[[0.6,4.8,'今天又滑過幾則廣告？'],[5.6,11.8,'你真正會買的，是朋友說好用的那個'],[12.6,16.8,'品牌，找不到真實的聲音'],
-  [17.6,21.8,'小創作者，接不到合作'],[22.6,25.9,'消費者，不知道該相信誰'],[26.7,30.8,'如果把三個人連在一起呢？'],[36.6,39.5,'Discover｜發現你喜歡的品牌']];
+const SUBS=[[0.6,4.8,'今天又滑過幾則廣告？',"How many ads did you scroll past today?"],[5.6,11.8,'你真正會買的，是朋友說好用的那個',"What you actually buy is what a friend says works"],[12.6,16.8,'品牌，找不到真實的聲音',"Brands can't find genuine voices"],
+  [17.6,21.8,'小創作者，接不到合作',"Small creators can't land collaborations"],[22.6,25.9,'消費者，不知道該相信誰',"Shoppers don't know who to trust"],[26.7,30.8,'如果把三個人連在一起呢？',"What if we connected all three?"],[36.6,39.5,'Discover｜發現你喜歡的品牌',"*Discover* the brands you love"]];
 
 // ---------- frame ----------
 function setLine(el,pts,drawP=1,op=1){
@@ -203,10 +204,16 @@ window.render=function(t){
   $('dot').setAttribute('cx',540);$('dot').setAttribute('cy',lerp(860,1180,roll)+(-Math.sin(Math.PI*roll)*60));
 
   // subtitle
-  const sub=$('sub');let shown=false;
-  for(const [a,b,txt] of SUBS){ if(t>=a&&t<b){const fi=easeOut(prog(t,a,a+0.4)),fo=1-prog(t,b-0.3,b);
-      sub.textContent=txt;sub.setAttribute('opacity',fi*fo);sub.setAttribute('transform',`translate(0 ${(1-fi)*14})`);shown=true;}}
-  if(!shown) sub.setAttribute('opacity',0);
+  // 字幕：[開始秒, 結束秒, 中文, 英文]；英文的 *字* 會變成金色斜體
+  const sub=$('sub'), en=$('subEn');let shown=false;
+  for(const [a,b,txt,txtEn] of SUBS){ if(t>=a&&t<b){const fi=easeOut(prog(t,a,a+0.4)),fo=1-prog(t,b-0.3,b);
+      if(sub.textContent!==txt){sub.textContent=txt;en.textContent='';
+        (txtEn||'').split(/(\*[^*]+\*)/).filter(Boolean).forEach(seg=>{const ts=document.createElementNS(NS,'tspan');
+          if(seg.startsWith('*')){ts.textContent=seg.slice(1,-1);ts.setAttribute('fill','#A8803A');ts.setAttribute('font-style','italic');}else ts.textContent=seg;
+          en.appendChild(ts);});}
+      const tr=`translate(0 ${(1-fi)*14})`;
+      sub.setAttribute('opacity',fi*fo);sub.setAttribute('transform',tr);en.setAttribute('opacity',fi*fo);en.setAttribute('transform',tr);shown=true;}}
+  if(!shown){sub.setAttribute('opacity',0);en.setAttribute('opacity',0);}
 };
 window.ready=true;
 render(0);

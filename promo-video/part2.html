@@ -86,6 +86,7 @@
   <circle id="dot" r="15" fill="#A8803A" opacity="0"/>
 
   <text id="sub" x="540" y="1520" text-anchor="middle" font-size="54" font-weight="600" fill="#504785" letter-spacing="3"></text>
+  <text id="subEn" x="540" y="1586" text-anchor="middle" font-size="32" font-weight="500" fill="#6B6780" letter-spacing="0.5"></text>
 
   <path id="sampler" d="" fill="none" stroke="none"/>
 </svg>
@@ -99,24 +100,24 @@ const DURATION=T18+16;      // 約 113.2 秒
 const EVENT={title:'政大資管 2026 專題發表會', team:'第 3A 組', when:'12/7（一）　｜　政大商學院一樓'};
 const COUPON='SHARE88';   // 貼文卡片上的示範優惠碼
 
-// 字幕：[開始秒, 結束秒, 文字]；*字* 會變成金色斜體
-const SUBS=[[-1,0.4,'Discover｜發現你喜歡的品牌'],
-  [1.0,T10-0.4,'某天，隨手買了一樣東西'],                    // 鏡 9  UI：隨手買
-  [T10+0.4,T10A+0.3,'用了一陣子，發現意外地好用'],         // 鏡 10 包裹打開、愛心越來越大 → 飄回手機
-  [T10A+0.6,T10A+7.4,'剛好看到 ShareBuy 的 KOC 計畫'],
-  [T10A+7.6,T10B-0.2,'想讓更多人知道它有多好'],  // 鏡 10a UI：KOC 介紹頁 → 立即免費申請 → 填表送出
-  [T10B+0.2,T11-0.2,'於是，你成為了 ShareBuy 的 KOC'],          // 鏡 10b UI：KOC 主畫面（紫線圈身分別 KOC）＋框外鈴鐺
-  [T11+0.4,T11+8.0,'接案列表裡，就有你買過的它'],                // 鏡 11 UI：接案申請（列表裡就是剛買的那個）
-  [T11+8.4,T13A-0.2,'申請後拿到你的專屬優惠碼'],                  // 鏡 12 UI：優惠碼
-  [T13A+0.3,T13A+5.4,'寫好文案，AI 幫你檢查用語'],        // 鏡 13a UI：文案撰寫區 → 貼上 → AI 文案檢測
-  [T13A+5.6,T13-0.2,'標出有風險的句子，也給修改建議'],     // 鏡 13a UI：檢測結果 → 可以改用的說法 → 儲存草稿
-  [T13+0.6,T14-0.2,'Share｜用你的方式分享到社群'],          // 鏡 13 貼文卡片
-  [T14+0.6,T15-0.2,'貼上連結，開始推廣'],                  // 鏡 14 UI：上傳連結
-  [T15+0.6,T16-0.2,'一則推薦，傳到朋友手上'],              // 鏡 15 飛到朋友手機
-  [T16+0.6,TB-0.2,'朋友用你的優惠碼下單'],                 // 鏡 16 UI：朋友結帳
-  [TB+0.4,T17-0.1,'每一則推薦，都來自真的用過的人'],       // 加分：朋友也喜歡，繞成一圈
-  [T17+0.3,T18-0.2,'*Earn*｜真心推薦，也被回饋'],          // 鏡 17 UI：成效分析 → 我的收益
-  [T18+0.6,T18+6.3,'我們做了一個讓推薦變真實的平台']]; // 鏡 18 團隊
+// 字幕：[開始秒, 結束秒, 中文, 英文]；*字* 會變成金色斜體（中英文都適用）
+const SUBS=[[-1,0.4,'Discover｜發現你喜歡的品牌',"*Discover* the brands you love"],
+  [1.0,T10-0.4,'某天，隨手買了一樣東西',"One day, you bought something on a whim"],                    // 鏡 9  UI：隨手買
+  [T10+0.4,T10A+0.3,'用了一陣子，發現意外地好用',"After a while, it turned out surprisingly good"],         // 鏡 10 包裹打開、愛心越來越大 → 飄回手機
+  [T10A+0.6,T10A+7.4,'剛好看到 ShareBuy 的 KOC 計畫',"Then you came across ShareBuy's KOC program"],
+  [T10A+7.6,T10B-0.2,'想讓更多人知道它有多好',"You want more people to know how good it is"],  // 鏡 10a UI：KOC 介紹頁 → 立即免費申請 → 填表送出
+  [T10B+0.2,T11-0.2,'於是，你成為了 ShareBuy 的 KOC',"And so, you became a ShareBuy KOC"],          // 鏡 10b UI：KOC 主畫面（紫線圈身分別 KOC）＋框外鈴鐺
+  [T11+0.4,T11+8.0,'接案列表裡，就有你買過的它',"The product you bought is right there in your task list"],                // 鏡 11 UI：接案申請（列表裡就是剛買的那個）
+  [T11+8.4,T13A-0.2,'申請後拿到你的專屬優惠碼',"Apply and get your own coupon code"],                  // 鏡 12 UI：優惠碼
+  [T13A+0.3,T13A+5.4,'寫好文案，AI 幫你檢查用語',"Write your post, and AI checks the wording"],        // 鏡 13a UI：文案撰寫區 → 貼上 → AI 文案檢測
+  [T13A+5.6,T13-0.2,'標出有風險的句子，也給修改建議',"It flags risky sentences and suggests better ones"],     // 鏡 13a UI：檢測結果 → 可以改用的說法 → 儲存草稿
+  [T13+0.6,T14-0.2,'Share｜用你的方式分享到社群',"*Share* it on social media, your way"],          // 鏡 13 貼文卡片
+  [T14+0.6,T15-0.2,'貼上連結，開始推廣',"Paste the link and start promoting"],                  // 鏡 14 UI：上傳連結
+  [T15+0.6,T16-0.2,'一則推薦，傳到朋友手上',"One recommendation reaches a friend"],              // 鏡 15 飛到朋友手機
+  [T16+0.6,TB-0.2,'朋友用你的優惠碼下單',"Your friend orders with your coupon code"],                 // 鏡 16 UI：朋友結帳
+  [TB+0.4,T17-0.1,'每一則推薦，都來自真的用過的人',"Every recommendation comes from someone who really used it"],       // 加分：朋友也喜歡，繞成一圈
+  [T17+0.3,T18-0.2,'*Earn*｜真心推薦，也被回饋',"*Earn* — genuine recommendations, genuinely rewarded"],          // 鏡 17 UI：成效分析 → 我的收益
+  [T18+0.6,T18+6.3,'我們做了一個讓推薦變真實的平台',"We built a platform that makes recommendations real"]]; // 鏡 18 團隊
 
 // UI 錄屏時段：[開始, 結束]，前後各 0.3 秒從白色淡入／淡出
 const SCREENS=[[1.0,T10],[T10A+0.2,T13],[T14+0.9,T15],[T16+1.0,TB],[T17+2.6,T18]];  // 10a→10b→11→12 是同一段連續錄屏
@@ -294,20 +295,28 @@ function altState(t){
   if(t<T17+1.6) return [slide(S.BIG_T,S.P2,prog(t,TB,TB+0.7)),1,1];
   return [S.P2,1,1-prog(t,T17+1.6,T17+2.1)];
 }
+function fillSub(el,txt){       // *字* → 金色斜體
+  el.textContent='';
+  txt.split(/(\*[^*]+\*)/).filter(Boolean).forEach(seg=>{const ts=document.createElementNS(NS,'tspan');
+    if(seg.startsWith('*')){ts.textContent=seg.slice(1,-1);ts.setAttribute('fill',GOLD);ts.setAttribute('font-style','italic');}else ts.textContent=seg;
+    el.appendChild(ts);});
+}
 function setSub(t){
-  const sub=$('sub');
-  for(const [a,b,txt] of SUBS){ if(t>=a&&t<b){
+  const sub=$('sub'), en=$('subEn');
+  for(const [a,b,txt,txtEn] of SUBS){ if(t>=a&&t<b){
     const fi=easeOut(prog(t,a,a+0.4)),fo=1-prog(t,b-0.3,b);
     if(sub.dataset.txt!==txt){
-      sub.dataset.txt=txt;sub.textContent='';
-      txt.split(/(\*[^*]+\*)/).filter(Boolean).forEach(seg=>{const ts=document.createElementNS(NS,'tspan');
-        if(seg.startsWith('*')){ts.textContent=seg.slice(1,-1);ts.setAttribute('fill',GOLD);ts.setAttribute('font-style','italic');}else ts.textContent=seg;
-        sub.appendChild(ts);});
+      sub.dataset.txt=txt;fillSub(sub,txt);
       const len=[...txt.replace(/\*/g,'')].reduce((n,c)=>n+(c.charCodeAt(0)<128?0.55:1),0);  // 英數字算半格
       sub.setAttribute('font-size',Math.min(54,Math.floor(980/len)-3));
+      fillSub(en,txtEn||'');
+      const lenEn=(txtEn||'').replace(/\*/g,'').length;          // 英文字幕：最大 32px，太長自動縮小
+      en.setAttribute('font-size',Math.min(32,Math.floor(980/(lenEn*0.5+1))));
     }
-    sub.setAttribute('opacity',fi*fo);sub.setAttribute('transform',`translate(0 ${(1-fi)*14})`);return;}}
-  sub.setAttribute('opacity',0);
+    const op=fi*fo, tr=`translate(0 ${(1-fi)*14})`;
+    sub.setAttribute('opacity',op);sub.setAttribute('transform',tr);
+    en.setAttribute('opacity',op);en.setAttribute('transform',tr);return;}}
+  sub.setAttribute('opacity',0);en.setAttribute('opacity',0);
 }
 function ripple(cx,cy,r,r0,r1,a=0.9){const el=$('ripple');if(r<=0||r>=1)return;el.setAttribute('cx',cx);el.setAttribute('cy',cy);el.setAttribute('r',lerp(r0,r1,easeOut(r)));el.setAttribute('opacity',(1-r)*a);}
 
