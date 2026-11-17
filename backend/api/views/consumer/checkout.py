@@ -8,7 +8,7 @@ from rest_framework.response import Response
 from rest_framework import status
 from django.db import transaction
 from api.models import Product, CouponNew, Guest, Order, OrderItem, CampaignProduct, Address, ShipmentInfo
-from ..constants import find_stock_shortage, deduct_stock_for_lines
+from ..constants import StockShortageError, find_stock_shortage, deduct_stock_for_lines
 from api.auth_tokens import current_user_id
 from api.coupon_usage import COUPON_ALREADY_USED_ERROR, has_used_coupon
 from api.promo_codes import canonical_promotion_code
@@ -615,6 +615,22 @@ def create_order(request):
     # ============================
     with transaction.atomic():
 
+        # 先鎖住商品扣庫存（組合商品展開扣組成商品，並更新組合的可售組數）：
+        # 上面的庫存檢查沒有上鎖，同時搶最後幾件時這裡才是準的；不夠就在建立任何資料前擋下
+        try:
+            deduct_stock_for_lines([
+                (line['product'], line['quantity'], line['option'].option_id if line['option'] else None)
+                for line in line_items
+            ])
+        except StockShortageError as e:
+            return Response(
+                {
+                    'success': False,
+                    'err': f'{e} 庫存不足'
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
         # --------------------------
         # Address
         # --------------------------
@@ -745,12 +761,6 @@ def create_order(request):
             created_items.append(
                 order_item
             )
-
-        # 扣庫存：組合商品展開扣組成商品，並更新組合的可售組數
-        deduct_stock_for_lines([
-            (line['product'], line['quantity'], line['option'].option_id if line['option'] else None)
-            for line in line_items
-        ])
 
     # ============================
     # Response
