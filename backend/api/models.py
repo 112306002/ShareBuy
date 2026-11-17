@@ -1,3 +1,4 @@
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
 from decimal import Decimal
 import uuid
@@ -858,6 +859,11 @@ class Product(models.Model):
     # 廠商填的建議售價，只給平台定價參考
     suggested_price = models.IntegerField(null=True, blank=True, db_column='suggested_price')
     stock = models.IntegerField(default=0)
+    # 每筆訂單這個商品最少要買幾件（不同選項合併計算），廠商和平台都可以設定；
+    # 下單時由 consumer.checkout.create_order 檢查，見 api/min_order_quantity.py
+    min_order_quantity = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1), MaxValueValidator(99)], db_column='min_order_quantity',
+    )
     # 平台跟廠商談好的收貨成本價（單件，元）。ShareBuy 代收消費者貨款後，
     # 依「成本價 × 件數」月結撥款給廠商；由平台端「商品成本價」設定，
     # 還沒設定（null）的商品賣出後，貨款會停在「待設定成本價」不進月結。

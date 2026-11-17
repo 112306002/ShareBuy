@@ -51,6 +51,8 @@ function mapProductFromApi(product) {
     sku: `PRODUCT-${String(product.product_id).padStart(5, '0')}`,
     // 廠商 ERP 裡的料號（串接 ERP 對庫存用）
     vendorSku: product.vendor_sku || '',
+    // 每筆訂單同一個商品最少要買幾件（同商品不同選項合併計算），預設 1
+    minOrderQuantity: product.min_order_quantity || 1,
     category: product.category || '未分類',
     adCategory: product.ad_category || 'other',
     isReturnable: product.is_returnable !== false,
@@ -203,7 +205,7 @@ const PRODUCT_STEPS = ['基本資訊', '商品規格', '價格庫存', '退貨�
 function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptions = [] }) {
   const { toast } = useToast()
   const emptyForm = {
-    name: '', sku: '', vendorSku: '', category: '', adCategory: 'other', isReturnable: true, nonReturnableReason: '', price: '', discountedPrice: '',
+    name: '', sku: '', vendorSku: '', minOrderQuantity: '1', category: '', adCategory: 'other', isReturnable: true, nonReturnableReason: '', price: '', discountedPrice: '',
     costPrice: '', stock: '', imageUrl: '', thumbnail: '📦',
     imageUrls: [], quantityPrices: [], hasOptions: false, optionLabel: '', optionLabel2: '', hasSecondLevel: false, hasOptionPrices: false,
     optionValues1: [], optionValues2: [], options: [], hasOptionCosts: false
@@ -244,6 +246,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
         name: editingProduct.name || '',
         sku: editingProduct.sku || '',
         vendorSku: editingProduct.vendorSku || '',
+        minOrderQuantity: String(editingProduct.minOrderQuantity || 1),
         category: editingProduct.category || '',
         adCategory: editingProduct.adCategory || 'other',
         isReturnable: editingProduct.isReturnable !== false,
@@ -426,6 +429,15 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
               {!form.hasOptions && (
                 <Input label="庫存數量 *" type="number" value={form.stock} onChange={set('stock')} />
               )}
+              <Input
+                label="每筆訂單最少買幾件"
+                type="number"
+                min="1"
+                max="99"
+                value={form.minOrderQuantity}
+                onChange={set('minOrderQuantity')}
+                placeholder="1（不限制）"
+              />
               <div className="sm:col-span-2">
                 <Input
                   label={form.hasOptions && form.hasOptionCosts ? '收貨成本價 *（選項沒填成本價時使用）' : '收貨成本價 *'}
@@ -699,6 +711,7 @@ export default function AdminProducts() {
       is_returnable: form.isReturnable, non_returnable_reason: form.isReturnable ? null : (form.nonReturnableReason || null),
       status: editingProduct?.apiStatus || 'active',
       vendor_sku: form.vendorSku.trim(),
+      min_order_quantity: Number(form.minOrderQuantity) || 1,
       cost_price: form.costPrice,
       ...imagesOptionsPayload(form, { includeCost: true }),
     }

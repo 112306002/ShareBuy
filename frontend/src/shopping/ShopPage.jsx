@@ -410,7 +410,8 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
     }
 
     try {
-      if (await addProductToCart(productId)) {
+      // 有最低購買數量的商品，一次加入最低件數
+      if (await addProductToCart(productId, product?.min_order_quantity || 1)) {
         showToast("✓ 已成功加入購物車！");
         if (product) {
           trackAddToCart({ id: productId, name: product.Product_name, price: product.discounted_price || product.price });

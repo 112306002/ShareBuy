@@ -185,6 +185,7 @@ class VendorProductCreateSerializer(serializers.ModelSerializer):
             "is_returnable",
             "non_returnable_reason",
             "vendor_sku",
+            "min_order_quantity",
         ]
         read_only_fields = ["product_id"]
 
@@ -230,6 +231,7 @@ class VendorProductUpdateSerializer(serializers.ModelSerializer):
             "is_returnable",
             "non_returnable_reason",
             "vendor_sku",
+            "min_order_quantity",
         ]
         read_only_fields = ["product_id", "vendor_id"]
 

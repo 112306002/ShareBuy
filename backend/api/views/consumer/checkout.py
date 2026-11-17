@@ -12,6 +12,7 @@ from ..constants import find_stock_shortage, deduct_stock_for_lines
 from api.auth_tokens import current_user_id
 from api.coupon_usage import COUPON_ALREADY_USED_ERROR, has_used_coupon
 from api.promo_codes import canonical_promotion_code
+from api.min_order_quantity import min_quantity_shortfalls
 from api.product_options import quantity_unit_price
 from ._shared import _apply_fixed_discount, _is_campaign_promo_expired, _is_own_koc_coupon
 from .cart import _resolve_product_option
@@ -389,6 +390,18 @@ def create_order(request):
         stock_lines.append((product, quantity, option.option_id if option else None))
 
         item['_option'] = option
+
+    # 每筆訂單的最低購買數量：同一個商品不同選項合併計算（見 api/min_order_quantity.py）
+    below_minimum = min_quantity_shortfalls([(product, quantity) for product, quantity, _ in stock_lines])
+
+    if below_minimum:
+        return Response(
+            {
+                'success': False,
+                'err': '、'.join(below_minimum)
+            },
+            status=status.HTTP_400_BAD_REQUEST
+        )
 
     # 單項都夠，但「組合 + 組合裡的單品」一起買時，組成商品的總需求可能超過庫存
     shortages = find_stock_shortage(stock_lines)

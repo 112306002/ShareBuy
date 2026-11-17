@@ -73,6 +73,9 @@ export default function ProductDetailPage({
     return productDetail.price;
   })();
   const hasOptions = options.length > 0;
+  // 每筆訂單最少要買幾件（同商品不同選項合併計算）；沒有選項時數量不能低於它
+  const minOrderQuantity = productDetail?.minOrderQuantity || 1;
+  const quantityFloor = hasOptions ? 1 : minOrderQuantity;
   // 有選項時，庫存看選到的那個選項；還沒選就看全部加總
   const availableStock = hasOptions
     ? (selectedOption ? selectedOption.stock : options.reduce((sum, option) => sum + option.stock, 0))
@@ -117,6 +120,7 @@ export default function ProductDetailPage({
         gradient: product.gradient || "linear-gradient(135deg,#D8D4CC,#C4BDB4)",
         imageUrl: product.image_url || "",
         status: product.status || "active",
+        minOrderQuantity: Number(product.min_order_quantity) || 1,
       });
     }
   }, [product]);
@@ -150,7 +154,12 @@ export default function ProductDetailPage({
           stock: Number(data.stock ?? prev.stock),
           description: data.description ?? prev.description,
           descriptionFiles: Array.isArray(data.description_files) ? data.description_files : [],
+          minOrderQuantity: Number(data.min_order_quantity) || 1,
         } : prev));
+        // 沒有選項的商品，數量直接從最低購買數量起跳；有選項的不同選項可以合併計算，交給結帳時檢查
+        if (!(Array.isArray(data.options) && data.options.length)) {
+          setQuantity(q => Math.max(q, Number(data.min_order_quantity) || 1));
+        }
       })
       .catch(() => { });
     return () => { cancelled = true; };
@@ -305,6 +314,11 @@ export default function ProductDetailPage({
     }
 
     if (!requireOption()) return;
+
+    if (qty < minOrderQuantity) {
+      showToast(`這個商品每筆訂單至少要買 ${minOrderQuantity} 件`);
+      return;
+    }
 
     onBuyNow?.({
       productId,
@@ -552,10 +566,15 @@ export default function ProductDetailPage({
             <div className="mb-6 md:mb-8">
               <label className="block text-[11px] md:text-xs font-bold text-muted mb-2 uppercase">數量</label>
               <div className="flex items-center bg-white border border-edge rounded-full w-fit overflow-hidden h-10 md:h-12">
-                <button onClick={() => setQuantity(Math.max(1, quantity - 1))} className="w-10 md:w-12 h-full text-muted hover:bg-cream hover:text-ink transition-colors flex items-center justify-center font-bold text-base md:text-lg">-</button>
+                <button onClick={() => setQuantity(Math.max(quantityFloor, quantity - 1))} className="w-10 md:w-12 h-full text-muted hover:bg-cream hover:text-ink transition-colors flex items-center justify-center font-bold text-base md:text-lg">-</button>
                 <span className="w-8 md:w-10 text-center font-bold text-ink text-sm md:text-base">{quantity}</span>
                 <button onClick={() => setQuantity(Math.min(Math.max(availableStock, 1), quantity + 1))} className="w-10 md:w-12 h-full text-muted hover:bg-cream hover:text-ink transition-colors flex items-center justify-center font-bold text-base md:text-lg">+</button>
               </div>
+              {minOrderQuantity > 1 && (
+                <p className="mt-2 text-[11px] md:text-xs font-bold text-muted">
+                  每筆訂單至少購買 {minOrderQuantity} 件{hasOptions ? `，不同${optionLabel || '選項'}可以合併計算` : ''}
+                </p>
+              )}
             </div>
 
             <div className="flex flex-col sm:flex-row gap-3 md:gap-4">

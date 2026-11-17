@@ -99,6 +99,8 @@ def _serialize_shop_product(p, vendor_name=None, bundle_map=None):
         # 選項有不同售價時的範圍，列表顯示「NT$590 起」
         **dict(zip(('price_min', 'price_max'), price_range(p))),
         'stock': p.stock,
+        # 每筆訂單最少要買幾件（預設 1），商品頁的數量從這裡起跳
+        'min_order_quantity': p.min_order_quantity,
         'category': p.category,
         'image_url': p.image_url,
         'status': p.status,
@@ -253,6 +255,7 @@ def get_product_detail(request):
         # 選項有不同售價時的範圍；選好選項後看 options[].price
         **dict(zip(('price_min', 'price_max'), price_range(p))),
         'stock': p.stock,
+        'min_order_quantity': p.min_order_quantity,
         'category': p.category,
         'image_url': p.image_url,
         # 商品頁輪播的所有照片（第一張是封面）

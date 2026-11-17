@@ -49,6 +49,8 @@ function mapProductFromApi(product) {
     sku: `PRODUCT-${String(product.product_id).padStart(5, '0')}`,
     // 廠商 ERP 裡的料號（串接 ERP 對庫存用）
     vendorSku: product.vendor_sku || '',
+    // 每筆訂單同一個商品最少要買幾件（同商品不同選項合併計算），預設 1
+    minOrderQuantity: product.min_order_quantity || 1,
     category: product.category || '未分類',
     adCategory: product.ad_category || 'other',
     isReturnable: product.is_returnable !== false,
@@ -193,7 +195,7 @@ function CostTag({ costPrice }) {
 function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptions = [] }) {
   const { toast } = useToast()
   const emptyForm = {
-    name: '', sku: '', vendorSku: '', category: '', adCategory: 'other', isReturnable: true, nonReturnableReason: '', suggestedPrice: '',
+    name: '', sku: '', vendorSku: '', minOrderQuantity: '1', category: '', adCategory: 'other', isReturnable: true, nonReturnableReason: '', suggestedPrice: '',
     stock: '', imageUrl: '', thumbnail: '📦',
     imageUrls: [], quantityPrices: [], hasOptions: false, optionLabel: '', optionLabel2: '', hasSecondLevel: false, hasOptionPrices: false,
     optionValues1: [], optionValues2: [], options: [], hasOptionCosts: false
@@ -231,6 +233,7 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
         name: editingProduct.name || '',
         sku: editingProduct.sku || '',
         vendorSku: editingProduct.vendorSku || '',
+        minOrderQuantity: String(editingProduct.minOrderQuantity || 1),
         category: editingProduct.category || '',
         adCategory: editingProduct.adCategory || 'other',
         isReturnable: editingProduct.isReturnable !== false,
@@ -345,6 +348,15 @@ function ProductModal({ open, onClose, onComplete, editingProduct, categoryOptio
               {!form.hasOptions && (
                 <Input label="庫存數量 *" type="number" value={form.stock} onChange={set('stock')} />
               )}
+              <Input
+                label="每筆訂單最少買幾件"
+                type="number"
+                min="1"
+                max="99"
+                value={form.minOrderQuantity}
+                onChange={set('minOrderQuantity')}
+                placeholder="1（不限制）"
+              />
               {editingProduct && (
                 <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="bg-mist border border-edge rounded-xl px-4 py-3">
@@ -552,6 +564,7 @@ export default function Products() {
       is_returnable: form.isReturnable, non_returnable_reason: form.isReturnable ? null : (form.nonReturnableReason || null),
       ...(editingProduct && !editingProduct.isPendingPrice ? { status: editingProduct.apiStatus } : {}),
       vendor_sku: form.vendorSku.trim(),
+      min_order_quantity: Number(form.minOrderQuantity) || 1,
       ...imagesOptions,
     }
     if (editingProduct) {
