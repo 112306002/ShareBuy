@@ -352,7 +352,7 @@ export default function AdminSecurity({ onLogout }) {
 
       <div
         role="status"
-        className={`fixed bottom-8 left-1/2 z-[999] -translate-x-1/2 rounded-full bg-ink px-6 py-3 text-sm font-bold text-cream shadow-xl transition-all duration-300 ${
+        className={`fixed bottom-8 left-1/2 z-[999] w-max max-w-[calc(100vw-2rem)] text-center -translate-x-1/2 rounded-2xl md:rounded-full bg-ink px-6 py-3 text-sm font-bold text-cream shadow-xl transition-all duration-300 ${
           toast.show ? "translate-y-0 opacity-100" : "translate-y-10 opacity-0 pointer-events-none"
         }`}
       >

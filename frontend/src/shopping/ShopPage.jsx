@@ -737,8 +737,8 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
       </div>
 
       {/* Toast */}
-      <div className={`fixed bottom-6 md:bottom-10 left-1/2 z-[999] flex w-[92%] sm:w-max max-w-md -translate-x-1/2 items-center justify-between md:justify-center gap-3 md:gap-4 rounded-xl md:rounded-full bg-ink pl-4 md:pl-6 pr-2 py-2 text-[11px] md:text-sm font-bold tracking-wide text-white shadow-xl transition-all duration-300 font-sans ${toastMsg ? "translate-y-0 opacity-100 scale-100" : "pointer-events-none translate-y-10 opacity-0 scale-95"}`}>
-        <span className="line-clamp-2 leading-relaxed">{toastMsg}</span>
+      <div className={`fixed bottom-6 md:bottom-10 left-1/2 z-[999] flex w-[92%] sm:w-max max-w-md -translate-x-1/2 items-center justify-between md:justify-center gap-3 md:gap-4 rounded-xl md:rounded-full bg-ink pl-4 md:pl-6 ${userRole === "guest" && toastMsg.includes("登入") ? "pr-2 py-2" : "pr-4 md:pr-6 py-3"} text-[11px] md:text-sm font-bold tracking-wide text-white shadow-xl transition-all duration-300 font-sans ${toastMsg ? "translate-y-0 opacity-100 scale-100" : "pointer-events-none translate-y-10 opacity-0 scale-95"}`}>
+        <span className="min-w-0 line-clamp-2 leading-relaxed break-words">{toastMsg}</span>
         {userRole === "guest" && toastMsg.includes("登入") && (
           <button onClick={() => onNavigate?.("login")} className="flex-shrink-0 whitespace-nowrap rounded-lg md:rounded-full bg-brand px-3.5 md:px-5 py-2 md:py-2.5 text-[11px] md:text-xs transition-colors hover:bg-brand-dark">
             前往登入

@@ -44,7 +44,7 @@ function ToastItem({ id, type, message, onDismiss }) {
 
       <Icon size={20} className={`shrink-0 mt-0.5 ${iconClass}`} />
 
-      <p className="flex-1 text-sm font-bold text-ink leading-snug">
+      <p className="flex-1 min-w-0 text-sm font-bold text-ink leading-snug break-words">
         {message}
       </p>
 
@@ -88,7 +88,7 @@ export function ToastProvider({ children, duration = 4000 }) {
     <ToastContext.Provider value={{ toast }}>
       {children}
 
-      <div className="fixed bottom-6 right-6 z-[200] flex flex-col gap-2.5 items-end">
+      <div className="fixed bottom-4 left-4 right-4 sm:bottom-6 sm:left-auto sm:right-6 z-[200] flex flex-col gap-2.5 items-end">
         {toasts.map(t => (
           <ToastItem key={t.id} {...t} onDismiss={dismiss} />
         ))}

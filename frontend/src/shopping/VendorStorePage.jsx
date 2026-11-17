@@ -247,7 +247,7 @@ export default function VendorStorePage({ userRole, onAddToCart }) {
         )}
       </div>
 
-      <div className={`fixed bottom-6 md:bottom-10 left-1/2 z-[999] -translate-x-1/2 rounded-xl md:rounded-full bg-ink px-5 md:px-6 py-3 text-xs md:text-sm font-bold tracking-wide text-white shadow-xl transition-all duration-300 ${toastMsg ? 'translate-y-0 opacity-100 scale-100' : 'pointer-events-none translate-y-10 opacity-0 scale-95'}`}>
+      <div className={`fixed bottom-6 md:bottom-10 left-1/2 z-[999] w-max max-w-[calc(100vw-2rem)] text-center -translate-x-1/2 rounded-xl md:rounded-full bg-ink px-5 md:px-6 py-3 text-xs md:text-sm font-bold tracking-wide text-white shadow-xl transition-all duration-300 ${toastMsg ? 'translate-y-0 opacity-100 scale-100' : 'pointer-events-none translate-y-10 opacity-0 scale-95'}`}>
         {toastMsg}
       </div>
     </div>

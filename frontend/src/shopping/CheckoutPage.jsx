@@ -962,7 +962,7 @@ export default function CheckoutPage({
     )?.label ?? "信用卡";
 
   return (
-    <div className="min-h-screen bg-cream text-ink font-display">
+    <div className="min-h-screen bg-cream text-ink font-sans">
 
       <div className="mx-auto max-w-[1000px] px-4 md:px-6 pb-12 md:pb-20 pt-6 md:pt-12">
         
@@ -989,11 +989,11 @@ export default function CheckoutPage({
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-8 md:gap-10 lg:gap-14 items-start">
           
           {/* ================= RIGHT (手機版改放上方) ================= */}
-          <aside className="lg:sticky lg:top-20 order-1 lg:order-2">
+          <aside className="min-w-0 lg:sticky lg:top-20 order-1 lg:order-2">
 
             <div className="rounded-[1.25rem] md:rounded-[16px] border border-edge bg-white p-5 md:p-7 shadow-sm">
 
-              <div className="relative inline-block font-['DM_Serif_Display'] text-xl md:text-[22px] mb-4 md:mb-6">
+              <div className="relative inline-block font-display font-bold text-xl md:text-[22px] mb-4 md:mb-6">
 
                 付款詳情
 
@@ -1103,11 +1103,11 @@ export default function CheckoutPage({
 
                 {appliedCoupon ? (
 
-                  <div className="flex items-center justify-between rounded-[10px] border border-[#6BBF6B] bg-[#F0FBF0] px-4 py-2.5">
+                  <div className="flex items-center justify-between gap-3 rounded-[10px] border border-[#6BBF6B] bg-[#F0FBF0] px-4 py-2.5">
 
-                    <div>
+                    <div className="min-w-0">
 
-                      <div className="font-mono text-[13px] font-bold text-[#6BBF6B]">
+                      <div className="font-mono text-[13px] font-bold text-[#6BBF6B] break-all">
                         {appliedCoupon.code}
                       </div>
 
@@ -1230,9 +1230,9 @@ export default function CheckoutPage({
 
 
           {/* ================= LEFT (手機版改放下方) ================= */}
-          <div className="order-2 lg:order-1">
+          <div className="min-w-0 order-2 lg:order-1">
 
-            <h1 className="font-['DM_Serif_Display'] text-3xl md:text-[40px] leading-none mb-5 md:mb-7">
+            <h1 className="font-display font-bold text-3xl md:text-[40px] leading-none mb-5 md:mb-7">
               結帳
             </h1>
 
@@ -1261,7 +1261,7 @@ export default function CheckoutPage({
             {/* ================= 配送資訊 ================= */}
             <div className="mb-5 md:mb-7">
 
-              <div className="text-base md:text-[18px] font-bold mb-4 md:mb-5">
+              <div className="font-display text-base md:text-[18px] font-bold mb-4 md:mb-5">
                 配送資訊
               </div>
 
@@ -1401,7 +1401,7 @@ export default function CheckoutPage({
 
                   <div className="grid grid-cols-2 sm:grid-cols-2 gap-3 md:gap-4">
 
-                    <div>
+                    <div className="min-w-0">
                       <label className="mb-2 block text-[10px] md:text-[11px] tracking-[0.1em] uppercase text-muted">
                         縣市
                       </label>
@@ -1429,7 +1429,7 @@ export default function CheckoutPage({
                       {fieldHasError("city") && <FieldError>請選擇縣市。</FieldError>}
                     </div>
 
-                    <div>
+                    <div className="min-w-0">
                       <label className="mb-2 block text-[10px] md:text-[11px] tracking-[0.1em] uppercase text-muted">
                         鄉鎮市區
                       </label>
@@ -1549,11 +1549,11 @@ export default function CheckoutPage({
 
                       <div className="flex items-start justify-between gap-3 md:gap-4">
 
-                        <div>
+                        <div className="min-w-0">
 
                           <div className="mb-1 flex items-center gap-1.5 md:gap-2 text-sm md:text-[14px] font-bold text-ink">
 
-                            <span className="flex h-4 w-4 md:h-5 md:w-5 items-center justify-center rounded-full bg-[#6BBF6B] text-white">
+                            <span className="flex h-4 w-4 shrink-0 md:h-5 md:w-5 items-center justify-center rounded-full bg-[#6BBF6B] text-white">
                               <CheckIcon className="h-2.5 w-2.5 md:h-3 md:w-3" />
                             </span>
 
@@ -1599,7 +1599,7 @@ export default function CheckoutPage({
             {/* ================= 支付方式 ================= */}
             <div className="flex items-center justify-between mb-4 md:mb-5">
 
-              <div className="text-base md:text-[18px] font-bold">
+              <div className="font-display text-base md:text-[18px] font-bold">
                 支付方式
               </div>
 

@@ -16,7 +16,7 @@ function OptionButton({ label, active, soldOut, onClick }) {
       type="button"
       disabled={soldOut}
       onClick={onClick}
-      className={`rounded-full border px-4 py-2 text-xs md:text-sm font-bold transition-colors ${
+      className={`max-w-full rounded-full border px-4 py-2 text-xs md:text-sm font-bold transition-colors [overflow-wrap:anywhere] ${
         active ? 'border-ink bg-ink text-white'
           : soldOut ? 'border-edge bg-mist text-muted/60 line-through cursor-not-allowed'
             : 'border-edge bg-white text-ink hover:border-ink'
@@ -409,7 +409,7 @@ export default function ProductDetailPage({
 
         <div className={`flex flex-col md:flex-row gap-5 md:gap-12 lg:gap-16 mb-10 md:mb-16`}>
 
-          <div className="w-full md:w-[45%] flex flex-col gap-2 md:gap-3">
+          <div className="w-full min-w-0 md:w-[45%] flex flex-col gap-2 md:gap-3">
             <div className="w-full aspect-square rounded-2xl md:rounded-3xl flex items-center justify-center shadow-sm relative overflow-hidden transition-all duration-500" style={images[activeImage] ? undefined : { background: productDetail.gradient }}>
               {images[activeImage] ? (
                 <img src={images[activeImage]} alt={productDetail.name} className="w-full h-full object-cover" />
@@ -453,16 +453,17 @@ export default function ProductDetailPage({
             )}
           </div>
 
-          <div className="w-full md:w-[55%] flex flex-col justify-center">
+          <div className="w-full min-w-0 md:w-[55%] flex flex-col justify-center">
             {productDetail.vendorId && (
               <div className="mb-2 md:mb-3 flex flex-wrap items-center gap-x-4 gap-y-1">
                 <Link
                   to={`/store/${productDetail.vendorId}`}
-                  className="inline-flex items-center gap-1.5 w-fit text-xs md:text-sm font-bold text-muted hover:text-brand transition-colors group"
+                  className="inline-flex min-w-0 max-w-full items-center gap-1.5 w-fit text-xs md:text-sm font-bold text-muted hover:text-brand transition-colors group"
+                  title={productDetail.vendorName || undefined}
                 >
-                  <Store size={14} className="md:w-4 md:h-4" />
-                  {productDetail.vendorName}
-                  <ChevronRight size={14} className="transition-transform group-hover:translate-x-0.5" />
+                  <Store size={14} className="shrink-0 md:w-4 md:h-4" />
+                  <span className="truncate">{productDetail.vendorName}</span>
+                  <ChevronRight size={14} className="shrink-0 transition-transform group-hover:translate-x-0.5" />
                 </Link>
                 <button
                   type="button"
@@ -475,7 +476,7 @@ export default function ProductDetailPage({
             )}
 
             <div className="flex items-start justify-between gap-4 mb-3 md:mb-4">
-              <h1 className="font-display text-xl md:text-3xl leading-snug pr-2">{productDetail.name}</h1>
+              <h1 className="min-w-0 font-display text-xl md:text-3xl leading-snug pr-2 [overflow-wrap:anywhere]">{productDetail.name}</h1>
               <button
                 onClick={handleHeartClick}
                 className={`flex-shrink-0 p-2 md:p-2.5 rounded-full border transition-all ${isFavorited ? 'bg-brand-soft border-brand text-brand' : 'bg-white border-edge text-muted hover:border-ink hover:text-ink'}`}
@@ -695,8 +696,8 @@ export default function ProductDetailPage({
       </div>
 
       {/* Toast */}
-      <div className={`fixed bottom-6 md:bottom-10 left-1/2 z-[999] flex w-[92%] sm:w-max max-w-md -translate-x-1/2 items-center justify-between md:justify-center gap-3 md:gap-4 rounded-xl md:rounded-full bg-ink pl-4 md:pl-6 pr-2 py-2 text-[11px] md:text-sm font-bold tracking-wide text-white shadow-xl transition-all duration-300 font-sans ${toastMsg ? "translate-y-0 opacity-100 scale-100" : "pointer-events-none translate-y-10 opacity-0 scale-95"}`}>
-        <span className="line-clamp-2 leading-relaxed">{toastMsg}</span>
+      <div className={`fixed bottom-6 md:bottom-10 left-1/2 z-[999] flex w-[92%] sm:w-max max-w-md -translate-x-1/2 items-center justify-between md:justify-center gap-3 md:gap-4 rounded-xl md:rounded-full bg-ink pl-4 md:pl-6 ${userRole === 'guest' && toastMsg.includes("登入") ? "pr-2 py-2" : "pr-4 md:pr-6 py-3"} text-[11px] md:text-sm font-bold tracking-wide text-white shadow-xl transition-all duration-300 font-sans ${toastMsg ? "translate-y-0 opacity-100 scale-100" : "pointer-events-none translate-y-10 opacity-0 scale-95"}`}>
+        <span className="min-w-0 line-clamp-2 leading-relaxed break-words">{toastMsg}</span>
         {userRole === 'guest' && toastMsg.includes("登入") && (
           <button onClick={() => onNavigate?.('login')} className="flex-shrink-0 whitespace-nowrap rounded-lg md:rounded-full bg-brand px-3.5 md:px-5 py-2 md:py-2.5 text-[11px] md:text-xs transition-colors hover:bg-brand-dark">
             前往登入

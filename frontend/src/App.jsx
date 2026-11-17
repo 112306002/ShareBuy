@@ -911,9 +911,9 @@ function MainSystem() {
 
       {showFooter && <SiteFooter onNavigate={handleNavigate} userRole={userRole} />}
 
-      <div className={`fixed bottom-10 left-1/2 z-[9999] flex -translate-x-1/2 items-center gap-4 rounded-full bg-ink pl-6 pr-2 py-2 text-sm font-bold tracking-wide text-white shadow-xl transition-all duration-300 ${appToast ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-10 opacity-0"}`}>
-        <span>{appToast}</span>
-        {appToast && <button onClick={() => { setAppToast(""); navigate('/login'); }} className="rounded-full bg-brand px-5 py-2.5 text-xs transition-colors hover:bg-brand-dark">前往登入</button>}
+      <div className={`fixed bottom-6 md:bottom-10 left-1/2 z-[9999] flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 md:gap-4 rounded-2xl md:rounded-full bg-ink pl-4 md:pl-6 pr-2 py-2 text-sm font-bold tracking-wide text-white shadow-xl transition-all duration-300 ${appToast ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-10 opacity-0"}`}>
+        <span className="min-w-0 break-words leading-relaxed">{appToast}</span>
+        {appToast && <button onClick={() => { setAppToast(""); navigate('/login'); }} className="shrink-0 whitespace-nowrap rounded-full bg-brand px-5 py-2.5 text-xs transition-colors hover:bg-brand-dark">前往登入</button>}
       </div>
     </div>
   );

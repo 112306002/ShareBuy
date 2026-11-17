@@ -459,7 +459,7 @@ export default function ProfileInfo({ isKOC = false }) {
 
       {/* 彈出提示 (Toast) */}
       <div
-        className={`fixed bottom-10 left-1/2 z-[999] -translate-x-1/2 rounded-full bg-ink px-6 md:px-8 py-3 md:py-3.5 text-xs md:text-sm font-bold text-white transition-all duration-300 shadow-xl border border-edge/20 ${
+        className={`fixed bottom-6 md:bottom-10 left-1/2 z-[999] w-max max-w-[calc(100vw-2rem)] text-center -translate-x-1/2 rounded-2xl md:rounded-full bg-ink px-6 md:px-8 py-3 md:py-3.5 text-xs md:text-sm font-bold text-white transition-all duration-300 shadow-xl border border-edge/20 ${
           toast.show ? "translate-y-0 opacity-100" : "translate-y-10 opacity-0 pointer-events-none"
         }`}
       >

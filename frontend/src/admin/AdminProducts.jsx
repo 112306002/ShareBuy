@@ -103,14 +103,14 @@ function Card({ children, className = "", hoverable }) {
 
 function StatCard({ label, value, icon: Icon }) {
   return (
-    <Card className="p-4 sm:p-5 flex flex-col justify-between hover:shadow-md transition-shadow">
+    <Card className="min-w-0 p-4 sm:p-5 flex flex-col justify-between hover:shadow-md transition-shadow">
       <div className="flex items-center justify-between mb-2 sm:mb-4">
-        <span className="text-xs sm:text-sm font-bold text-muted tracking-wide">{label}</span>
-        <div className="text-muted">
+        <span className="min-w-0 truncate text-xs sm:text-sm font-bold text-muted tracking-wide">{label}</span>
+        <div className="shrink-0 text-muted">
           <Icon size={18} className="sm:w-5 sm:h-5" strokeWidth={2.5} />
         </div>
       </div>
-      <div className="text-lg sm:text-2xl font-black text-ink font-sans truncate">{value}</div>
+      <div className="text-lg sm:text-2xl font-black text-ink font-sans truncate" title={String(value)}>{value}</div>
     </Card>
   )
 }
@@ -859,7 +859,7 @@ export default function AdminProducts() {
           {filtered.map(p => {
             const soldPct = p.stock+p.sold > 0 ? Math.round(p.sold/(p.stock+p.sold)*100) : 0
             return (
-              <Card key={p.id} hoverable className="p-5 sm:p-6 flex flex-col gap-4 group relative overflow-hidden">
+              <Card key={p.id} hoverable className="min-w-0 p-5 sm:p-6 flex flex-col gap-4 group relative overflow-hidden">
                 {/* 待定價的商品「定價」按鈕一直顯示，其他按鈕滑過才出現 */}
                 <div className={cn('absolute top-3 right-3 sm:top-4 sm:right-4 flex gap-1.5 sm:gap-2 transition-opacity z-10', p.isPendingPrice ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100')}>
                   {p.isPendingPrice ? (
@@ -896,11 +896,11 @@ export default function AdminProducts() {
                   )}
                 </div>
 
-                <div className="flex items-start gap-3 sm:gap-4 mt-8 sm:mt-0">
+                <div className={cn('flex items-start gap-3 sm:gap-4 mt-8', !p.isPendingPrice && 'sm:mt-0')}>
                   <Thumb emoji={p.thumbnail}/>
                   <div className="flex-1 min-w-0 pt-1">
-                    <div className="text-sm font-bold text-ink line-clamp-2 leading-snug mb-1">{p.isBundle && <span className="mr-1 rounded bg-cream px-1.5 py-0.5 text-[10px] text-muted">組合</span>}{p.name}</div>
-                    <div className="text-[10px] text-muted font-mono tracking-wider">{p.sku || '無 SKU'}{p.vendorSku ? `・料號 ${p.vendorSku}` : ''}</div>
+                    <div className="text-sm font-bold text-ink line-clamp-2 leading-snug mb-1 [overflow-wrap:anywhere]" title={p.name}>{p.isBundle && <span className="mr-1 rounded bg-cream px-1.5 py-0.5 text-[10px] text-muted">組合</span>}{p.name}</div>
+                    <div className="text-[10px] text-muted font-mono tracking-wider truncate" title={`${p.sku || '無 SKU'}${p.vendorSku ? `・料號 ${p.vendorSku}` : ''}`}>{p.sku || '無 SKU'}{p.vendorSku ? `・料號 ${p.vendorSku}` : ''}</div>
                   </div>
                 </div>
 
@@ -908,14 +908,14 @@ export default function AdminProducts() {
                   <div className="min-w-0">
                     <PriceDisplay product={p} />
                     <CostTag costPrice={p.costPrice} />
-                    <div className="text-[11px] font-bold text-muted mt-0.5">{displayCategory(p.category)}</div>
+                    <div className="text-[11px] font-bold text-muted mt-0.5 truncate">{displayCategory(p.category)}</div>
                   </div>
                   <div className="shrink-0"><ProductBadge status={p.status}/></div>
                 </div>
 
                 <div className="mt-auto pt-2">
                   <div className="flex justify-between text-[10px] sm:text-[11px] font-bold text-muted mb-2">
-                    <span>剩餘庫存 {p.stock}</span><span className="text-brand">歷史售出 {p.sold}</span>
+                    <span>剩餘庫存 {p.stock}</span><span className="text-brand text-right">歷史售出 {p.sold}</span>
                   </div>
                   <div className="h-1.5 bg-cream rounded-full overflow-hidden">
                     <div className="h-full bg-brand rounded-full transition-all duration-1000" style={{ width:`${soldPct}%` }}/>
@@ -945,7 +945,7 @@ export default function AdminProducts() {
                   <tr key={p.id} className="hover:bg-mist transition-colors group">
                     <td className="p-4 sm:p-5">
                       <div className="flex items-center gap-3 sm:gap-4"><Thumb emoji={p.thumbnail} size="sm"/>
-                        <div className="max-w-[200px]"><div className="text-sm font-bold text-ink mb-1 truncate">{p.isBundle && <span className="mr-1 rounded bg-cream px-1.5 py-0.5 text-[10px] text-muted">組合</span>}{p.name}</div><div className="text-[10px] font-bold text-muted font-mono tracking-wider">{p.sku}{p.vendorSku ? `・料號 ${p.vendorSku}` : ''}</div></div>
+                        <div className="min-w-0 max-w-[200px]"><div className="text-sm font-bold text-ink mb-1 truncate" title={p.name}>{p.isBundle && <span className="mr-1 rounded bg-cream px-1.5 py-0.5 text-[10px] text-muted">組合</span>}{p.name}</div><div className="text-[10px] font-bold text-muted font-mono tracking-wider">{p.sku}{p.vendorSku ? `・料號 ${p.vendorSku}` : ''}</div></div>
                       </div>
                     </td>
                     <td className="p-4 sm:p-5 text-xs font-bold text-muted">{displayCategory(p.category)}</td>
