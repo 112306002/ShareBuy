@@ -7,7 +7,8 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework import status
 from django.db import transaction
-from api.models import Product, CouponNew, Guest, Order, OrderItem, CampaignProduct, Address, ShipmentInfo
+from api.models import Product, CouponNew, Guest, Order, OrderItem, CampaignProduct, Address, ShipmentInfo, Vendor
+from api.shipping_fee import order_shipping
 from ..constants import StockShortageError, find_stock_shortage, deduct_stock_for_lines
 from api.auth_tokens import current_user_id
 from api.coupon_usage import COUPON_ALREADY_USED_ERROR, has_used_coupon
@@ -151,10 +152,8 @@ def create_guest(request):
     }, status=status.HTTP_201_CREATED)
 
 
-# 運費也是後端自己算，不採信前端傳的金額，理由同下面「後端重新計算金額」——
-# 這兩個數字要跟 CheckoutPage.jsx 的 shippingAmount 保持一致，之後那邊改價要記得同步。
-SHIPPING_FEE_HOME = Decimal('130')
-SHIPPING_FEE_CVS = Decimal('65')
+# 運費也是後端自己算，不採信前端傳的金額，理由同下面「後端重新計算金額」；
+# 金額和「廠商付運費就免運」的規則見 api/shipping_fee.py
 
 
 # ── 建立訂單 ──
@@ -615,11 +614,9 @@ def create_order(request):
         rounding=ROUND_HALF_UP
     )
 
-    shipping_fee = (
-        SHIPPING_FEE_CVS
-        if shipping_method == 'cvs'
-        else SHIPPING_FEE_HOME
-    )
+    # 運費由誰付是廠商的設定：廠商付的話消費者免運（見 api/shipping_fee.py）
+    order_vendors = Vendor.objects.filter(vendor_id__in={line['product'].vendor_id for line in line_items})
+    shipping_fee, shipping_fee_payer = order_shipping(list(order_vendors), shipping_method)
 
     total_amount = items_total + shipping_fee
 
@@ -697,6 +694,7 @@ def create_order(request):
             ),
             total_amount=total_amount,
             shipping_fee=shipping_fee,
+            shipping_fee_payer=shipping_fee_payer,
             order_status='pending',
             payment_status='unpaid',
             shipping_status='unshipped',

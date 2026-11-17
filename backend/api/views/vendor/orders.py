@@ -7,6 +7,7 @@ from rest_framework import status
 from django.utils import timezone
 from django.db import transaction
 
+from api.shipping_fee import VENDOR as SHIPPING_VENDOR, VENDOR_SHIPS_ERROR
 from api.product_options import item_vendor_sku
 from decimal import Decimal
 from api.error_messages import internal_error_message
@@ -138,6 +139,8 @@ def vendor_order_getlist(request):
                 # 有付款交易時以交易狀態為準；轉帳/貨到付款的舊訂單沒有交易，才看 Order.payment_status
                 "payment_status": payment_status_by_order.get(order.order_id, order.payment_status),
                 "shipping_status": order.shipping_status,
+                # vendor：運費由廠商付、廠商自己安排物流，不能用平台的綠界物流開單
+                "shipping_fee_payer": order.shipping_fee_payer,
                 "cancel_reason": order.cancel_reason,
                 "shipping_carrier": (
                     shipment.carrier
@@ -281,6 +284,14 @@ def vendor_order_create_logistics(request):
                 "err":
                     "訂單尚未付款，不能建立物流單"
             },
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    # 運費由廠商付的訂單（消費者免運）由廠商自己安排物流，不能用平台的綠界物流開單，
+    # 不然運費會變成平台付（見 api/shipping_fee.py）
+    if order.shipping_fee_payer == SHIPPING_VENDOR:
+        return Response(
+            {"success": False, "err": VENDOR_SHIPS_ERROR},
             status=status.HTTP_400_BAD_REQUEST
         )
 
@@ -636,6 +647,8 @@ def vendor_order_get_detail(request):
             "order_status": order.order_status,
             "payment_status": payment_data["payment_status"],
             "shipping_status": order.shipping_status,
+            # vendor：運費由廠商付、廠商自己安排物流，不能用平台的綠界物流開單
+            "shipping_fee_payer": order.shipping_fee_payer,
             "cancel_reason": order.cancel_reason,
             "address_id": order.address_id,
             "shipping_carrier": (

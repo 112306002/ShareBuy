@@ -5,6 +5,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework import status
 from django.utils import timezone
+from api.shipping_fee import vendor_pays_shipping
 from api.error_messages import internal_error_message
 from api.models import Product, Campaigns, CampaignProduct, Vendor, ProductBundleItem, Application
 from ..constants import PRODUCT_CATEGORY_CHOICES
@@ -41,12 +42,12 @@ def get_products(request):
     if product_status:
         products = products.filter(status=product_status)
 
-    vendor_names = dict(
-        Vendor.objects.filter(vendor_id__in={p.vendor_id for p in products})
-        .values_list('vendor_id', 'company_name')
-    )
+    vendors = {
+        vendor.vendor_id: vendor
+        for vendor in Vendor.objects.filter(vendor_id__in={p.vendor_id for p in products})
+    }
     bundle_map = _bundle_items_map(products)
-    result = [_serialize_shop_product(p, vendor_names.get(p.vendor_id), bundle_map) for p in products]
+    result = [_serialize_shop_product(p, vendors.get(p.vendor_id), bundle_map) for p in products]
 
     return Response(result, status=status.HTTP_200_OK)
 
@@ -87,11 +88,13 @@ def _bundle_items_map(products):
     return result
 
 
-def _serialize_shop_product(p, vendor_name=None, bundle_map=None):
+def _serialize_shop_product(p, vendor=None, bundle_map=None):
     return {
         'Product_id': p.product_id,
         'Vendor_id': p.vendor_id,
-        'Vendor_name': vendor_name or p.vendor_id,
+        'Vendor_name': vendor.company_name if vendor else p.vendor_id,
+        # 廠商設定運費由廠商付：這家的商品消費者免運（見 api/shipping_fee.py）
+        'vendor_pays_shipping': vendor_pays_shipping(vendor),
         'Product_name': p.product_name,
         'description': p.description,
         'price': p.price,
@@ -143,7 +146,7 @@ def get_vendor_store(request):
             'Vendor_name': vendor.company_name,
             'joined_at': vendor.created_at,
         },
-        'products': [_serialize_shop_product(p, vendor.company_name, bundle_map) for p in products],
+        'products': [_serialize_shop_product(p, vendor, bundle_map) for p in products],
     }, status=status.HTTP_200_OK)
 
 ## 商品詳細資料
@@ -244,6 +247,7 @@ def get_product_detail(request):
         'Product_id': p.product_id,
         'Vendor_id': p.vendor_id,
         'Vendor_name': vendor.company_name if vendor else p.vendor_id,
+        'vendor_pays_shipping': vendor_pays_shipping(vendor),
         'Product_name': p.product_name,
         'description': p.description,
         # 商品簡介附件（廠商提供的說明圖、型錄 PDF），顯示在文字介紹下方

@@ -1081,7 +1081,8 @@ export default function OrderDetailPage({ onBack, orderId }) {
           <div className="flex items-center justify-between">
             <span className="text-muted">運費</span>
             <span className="font-mono font-bold text-ink">
-              {formatNTD(shippingFee)}
+              {/* 廠商付運費的訂單運費是 0，顯示免運 */}
+              {Number(shippingFee) > 0 ? formatNTD(shippingFee) : '免運'}
             </span>
           </div>
 

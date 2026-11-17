@@ -85,6 +85,9 @@ class VendorProfileUpdateSerializer(serializers.ModelSerializer):
             "bank_code",
             "bank_account",
             "bank_account_name",
+
+            # 出貨運費由誰付（consumer／vendor），見 api/shipping_fee.py
+            "shipping_fee_payer",
         ]
 
     def validate_bank_code(self, value):

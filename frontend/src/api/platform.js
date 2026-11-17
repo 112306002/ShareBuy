@@ -87,6 +87,11 @@ export const reviewAdminVendor = (data) => {
   return api.patch('/platform/vendor/review', data)
 }
 
+// 設定廠商的出貨運費由誰付：{ Admin_id, Vendor_id, shipping_fee_payer: 'consumer' | 'vendor' }
+export const setAdminVendorShippingFeePayer = (data) => {
+  return api.post('/platform/vendor/shippingFeePayer', data)
+}
+
 // ======================================================
 // 商品管理（admin 代操任一廠商的商品／組合商品）
 // ======================================================

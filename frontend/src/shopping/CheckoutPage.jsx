@@ -465,7 +465,15 @@ export default function CheckoutPage({
   const couponDiscount =
     rawItemsTotal - itemsTotal;
 
-  const shippingAmount = shippingMethod === "cvs" ? 65 : 130;
+  // 運費由誰付是廠商的設定：廠商付就免運（購物車一次只結帳一家廠商）。
+  // 金額要跟後端 api/shipping_fee.py 一致，實際金額以後端下單時算的為準
+  const vendorPaysShipping =
+    normalizedCartItems.length > 0 &&
+    normalizedCartItems.every((item) => item.vendorPaysShipping);
+
+  const shippingAmount = vendorPaysShipping
+    ? 0
+    : shippingMethod === "cvs" ? 65 : 130;
 
   const grandTotal =
     itemsTotal +
@@ -1052,9 +1060,9 @@ export default function CheckoutPage({
 
                   <span className="font-mono text-ink">
 
-                    {formatNTD(
-                      shippingAmount
-                    )}
+                    {vendorPaysShipping
+                      ? "免運（由廠商負擔）"
+                      : formatNTD(shippingAmount)}
 
                   </span>
 

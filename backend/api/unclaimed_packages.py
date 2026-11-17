@@ -295,7 +295,9 @@ def refund_unclaimed(record_id, admin):
 
     _audit(
         admin, 'unclaimed_refund', record,
-        f'未取貨退款 NT$ {refund_amount}（扣去程運費 NT$ {shipping_fee}）'
+        f'未取貨退款 NT$ {refund_amount}'
+        # 消費者不付運費之後新訂單的運費是 0，只有以前收過運費的舊訂單才有扣
+        + (f'（扣去程運費 NT$ {shipping_fee}）' if shipping_fee else '')
         + ('，綠界退刷完成' if result == 'refunded' else '，待人工退款'),
         vendor=vendor,
     )
@@ -364,8 +366,9 @@ def _notify_refunded(record, order, vendor):
             create_notification(
                 user=order.user, category='order', title='逾期未取訂單已退款',
                 body=(
-                    f'您逾期未取的訂單已退款 NT$ {record.refund_amount:,.0f}（已扣除運費 '
-                    f'NT$ {record.shipping_fee_deducted:,.0f}），會退回原信用卡。'
+                    f'您逾期未取的訂單已退款 NT$ {record.refund_amount:,.0f}'
+                    + (f'（已扣除運費 NT$ {record.shipping_fee_deducted:,.0f}）' if record.shipping_fee_deducted else '')
+                    + '，會退回原信用卡。'
                 ),
                 reference_type='order', reference_id=order.order_id,
             )
