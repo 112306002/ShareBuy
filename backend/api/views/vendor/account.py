@@ -540,6 +540,7 @@ def vendor_profile_get(request):
             "bank_code": vendor.bank_code,
             "bank_account_masked": mask_bank_account(vendor.bank_account),
             "bank_account_name": vendor.bank_account_name,
+            "shipping_fee_payer": vendor.shipping_fee_payer,
             "created_at": vendor.created_at,
         }
     }, status=status.HTTP_200_OK)

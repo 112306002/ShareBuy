@@ -694,6 +694,8 @@ function MainSystem() {
                 qty,
                 quantityPrices: item.quantityPrices || [],
                 imageUrl: item.imageUrl || "",
+                // 廠商設定運費由廠商付時免運，結帳頁的運費依這個顯示
+                vendorPaysShipping: Boolean(item.vendorPaysShipping),
                 buyNow: true,
               };
 

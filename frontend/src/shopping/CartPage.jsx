@@ -115,6 +115,8 @@ export default function CartPage({
             price: parseFloat(item.Unit_price),
             quantityPrices: item.quantity_prices || [],
             minOrderQuantity: item.min_order_quantity || 1,
+            // 廠商設定運費由廠商付時免運，結帳頁的運費依這個顯示
+            vendorPaysShipping: Boolean(item.vendor_pays_shipping),
             qty: item.Quantity,
             wish: wishedProductIds.has(String(item.Product_id)),
             removing: false,

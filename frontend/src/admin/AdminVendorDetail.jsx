@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { getAdminVendorDetail, reviewAdminVendor} from '../api/platform';
+import { getAdminVendorDetail, reviewAdminVendor, setAdminVendorShippingFeePayer } from '../api/platform';
 import {
   ArrowLeft, FileText, Wallet, ShieldAlert, CheckCircle,
   AlertTriangle, Building2, Megaphone, Calendar, Package
@@ -18,6 +18,26 @@ export default function AdminVendorDetail() {
   const [error, setError] = useState('');
 
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [savingShippingFeePayer, setSavingShippingFeePayer] = useState(false);
+
+  // 出貨運費由誰付：廠商付的話消費者免運、廠商自己安排物流（廠商在自己的設定頁也能改）
+  const handleShippingFeePayerChange = async (payer) => {
+    if (!vendor || payer === vendor.shippingFeePayer) return;
+    setSavingShippingFeePayer(true);
+    try {
+      await setAdminVendorShippingFeePayer({
+        Admin_id: Number(localStorage.getItem('admin_id')),
+        Vendor_id: vendor.id,
+        shipping_fee_payer: payer,
+      });
+      setVendor((previous) => ({ ...previous, shippingFeePayer: payer }));
+      toast.success(payer === 'vendor' ? '已改成廠商付運費，消費者下單免運' : '已改成消費者付運費');
+    } catch (err) {
+      toast.error(formatApiError(err.response?.data?.err) || '運費設定儲存失敗，請稍後再試。');
+    } finally {
+      setSavingShippingFeePayer(false);
+    }
+  };
   const [actionType, setActionType] = useState('');
 
   useEffect(() => {
@@ -36,6 +56,7 @@ export default function AdminVendorDetail() {
           email: data.vendor.Email,
           taxId: data.vendor.Tax_ID,
           status: data.vendor.Status,
+          shippingFeePayer: data.vendor.Shipping_fee_payer || 'consumer',
 
           createdAt: data.vendor.Created_at
             ? new Date(data.vendor.Created_at).toLocaleDateString('zh-TW')
@@ -251,6 +272,18 @@ export default function AdminVendorDetail() {
               <div className="flex justify-between items-center gap-3">
                 <span className="shrink-0 text-xs sm:text-sm font-bold text-muted">統一編號</span>
                 <span className="text-xs sm:text-sm font-bold text-ink">{vendor.taxId}</span>
+              </div>
+              <div className="flex justify-between items-center gap-3">
+                <span className="shrink-0 text-xs sm:text-sm font-bold text-muted">出貨運費</span>
+                <select
+                  value={vendor.shippingFeePayer}
+                  disabled={savingShippingFeePayer}
+                  onChange={(e) => handleShippingFeePayerChange(e.target.value)}
+                  className="min-w-0 rounded-lg border border-edge bg-white px-2 py-1 text-xs sm:text-sm font-bold text-ink outline-none focus:border-brand disabled:opacity-60"
+                >
+                  <option value="consumer">消費者付運費</option>
+                  <option value="vendor">廠商付運費（消費者免運）</option>
+                </select>
               </div>
               <div className="flex justify-between items-center pt-3 sm:pt-4 border-t border-edge border-dashed">
                 <span className="text-xs sm:text-sm font-bold text-muted">註冊日期</span>

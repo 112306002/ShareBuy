@@ -15,6 +15,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Store,
+  Truck,
 } from 'lucide-react'
 import { cn } from './lib/utils'
 import SecuritySettings from './SecuritySettings'
@@ -183,6 +184,9 @@ export default function Settings() {
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  // 出貨運費由誰付：consumer（消費者付）／vendor（廠商付、消費者免運，物流自己安排），平台也能改
+  const [shippingFeePayer, setShippingFeePayer] = useState('consumer')
+  const [savingShippingFeePayer, setSavingShippingFeePayer] = useState(false)
 
 
   useEffect(() => {
@@ -240,6 +244,7 @@ export default function Settings() {
             vendor.bank_account_name || '',
         })
         setSavedEmail(vendor.email || '')
+        setShippingFeePayer(vendor.shipping_fee_payer || 'consumer')
         setSavedBank({
           code: vendor.bank_code || '',
           name: vendor.bank_account_name || '',
@@ -393,6 +398,20 @@ export default function Settings() {
     }))
   }
 
+
+  const handleShippingFeePayerChange = async (payer) => {
+    if (payer === shippingFeePayer || savingShippingFeePayer) return
+    setSavingShippingFeePayer(true)
+    try {
+      await updateVendorProfile({ vendor_id: vendorId, shipping_fee_payer: payer })
+      setShippingFeePayer(payer)
+      toast.success(payer === 'vendor' ? '已改成廠商付運費，消費者下單免運' : '已改成消費者付運費')
+    } catch (err) {
+      toast.error(err?.response?.data?.err || '運費設定儲存失敗，請稍後再試')
+    } finally {
+      setSavingShippingFeePayer(false)
+    }
+  }
 
   const handleSaveProfile = async () => {
     try {
@@ -873,6 +892,54 @@ export default function Settings() {
             </>
           )}
 
+        </Card>
+
+
+        {/* ======================================================
+            出貨運費由誰付
+        ====================================================== */}
+
+        <Card id="settings-shipping-fee" className="space-y-4 sm:space-y-6">
+          <div className="flex flex-col gap-1 border-b border-edge/60 pb-3 sm:pb-4">
+            <h2 className="text-base sm:text-lg font-bold text-ink flex items-center gap-2">
+              <Truck size={18} className="sm:w-5 sm:h-5 text-brand" />
+              出貨運費
+            </h2>
+            <p className="text-[10px] sm:text-xs font-bold text-muted ml-6 sm:ml-7">
+              選擇消費者下單時要不要付運費；改了之後只影響之後的新訂單
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {[
+              {
+                value: 'consumer',
+                title: '消費者付運費',
+                description: '消費者結帳時付運費（宅配 130 元、超商 65 元），出貨可以用平台的綠界物流開單。',
+              },
+              {
+                value: 'vendor',
+                title: '廠商付運費（消費者免運）',
+                description: '消費者免運。請自行安排物流、自行負擔運費，出貨時在訂單填寫物流業者與單號。',
+              },
+            ].map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                disabled={savingShippingFeePayer}
+                onClick={() => handleShippingFeePayerChange(option.value)}
+                className={cn(
+                  'text-left rounded-xl border px-4 py-3 transition-all disabled:opacity-60',
+                  shippingFeePayer === option.value
+                    ? 'border-brand bg-brand-soft ring-2 ring-brand/20'
+                    : 'border-edge bg-white hover:border-brand/50'
+                )}
+              >
+                <div className="text-sm font-bold text-ink">{option.title}</div>
+                <div className="mt-1 text-[11px] sm:text-xs font-bold text-muted leading-relaxed">{option.description}</div>
+              </button>
+            ))}
+          </div>
         </Card>
 
 

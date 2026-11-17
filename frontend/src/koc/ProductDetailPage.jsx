@@ -121,6 +121,8 @@ export default function ProductDetailPage({
         imageUrl: product.image_url || "",
         status: product.status || "active",
         minOrderQuantity: Number(product.min_order_quantity) || 1,
+        // 廠商設定運費由廠商付：這個商品消費者免運
+        vendorPaysShipping: Boolean(product.vendor_pays_shipping),
       });
     }
   }, [product]);
@@ -155,6 +157,7 @@ export default function ProductDetailPage({
           description: data.description ?? prev.description,
           descriptionFiles: Array.isArray(data.description_files) ? data.description_files : [],
           minOrderQuantity: Number(data.min_order_quantity) || 1,
+          vendorPaysShipping: Boolean(data.vendor_pays_shipping),
         } : prev));
         // 沒有選項的商品，數量直接從最低購買數量起跳；有選項的不同選項可以合併計算，交給結帳時檢查
         if (!(Array.isArray(data.options) && data.options.length)) {
@@ -330,6 +333,7 @@ export default function ProductDetailPage({
       qty,
       quantityPrices,
       imageUrl: productDetail.imageUrl || "",
+      vendorPaysShipping: Boolean(productDetail.vendorPaysShipping),
       buyNow: true,
     });
   };
@@ -560,6 +564,12 @@ export default function ProductDetailPage({
                     })}
                   </div>
                 </div>
+              </div>
+            )}
+
+            {productDetail.vendorPaysShipping && (
+              <div className="mb-4 inline-flex items-center rounded-full bg-[#EAF6EA] px-3 py-1 text-[11px] md:text-xs font-bold text-[#3E8E3E]">
+                免運：運費由廠商負擔
               </div>
             )}
 

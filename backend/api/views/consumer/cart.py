@@ -4,6 +4,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework import status
+from api.shipping_fee import vendor_pays_shipping
 from api.models import Product, Cart, CartItem, CampaignProduct, User, Vendor
 from api.auth_tokens import current_user_id
 from api.product_options import active_options, selling_price
@@ -173,10 +174,8 @@ def view_cart(request):
     items = CartItem.objects.filter(cart=cart).select_related('product', 'option')
 
     vendor_ids = {item.product.vendor_id for item in items if item.product}
-    vendor_name_by_id = {
-        v.vendor_id: v.company_name
-        for v in Vendor.objects.filter(vendor_id__in=vendor_ids)
-    }
+    vendors_by_id = {v.vendor_id: v for v in Vendor.objects.filter(vendor_id__in=vendor_ids)}
+    vendor_name_by_id = {vendor_id: v.company_name for vendor_id, v in vendors_by_id.items()}
 
     # 一個商品只會綁一個活動：查出每個商品所屬活動的 status，
     # 購物車顯示「是否下架」時，商品本身 status 和活動 status 都要看，
@@ -203,6 +202,8 @@ def view_cart(request):
             'quantity_prices': item.product.quantity_prices or [],
             'Vendor_id': item.product.vendor_id,
             'Vendor_name': vendor_name_by_id.get(item.product.vendor_id, item.product.vendor_id),
+            # 廠商付運費的話這家的商品消費者免運，結帳頁的運費依這個顯示（見 api/shipping_fee.py）
+            'vendor_pays_shipping': vendor_pays_shipping(vendors_by_id.get(item.product.vendor_id)),
             # 選的商品選項（例如「藍色」）；選項被廠商拿掉就視為下架，要重新選
             'Option_id': item.option_id,
             'option_label': item.product.option_label,

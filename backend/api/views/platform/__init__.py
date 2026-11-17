@@ -194,6 +194,7 @@ from .vendors import (  # noqa: F401
     admin_vendor_list,
     admin_vendor_detail,
     admin_vendor_review,
+    admin_vendor_set_shipping_fee_payer,
 )
 
 from .coupons import (  # noqa: F401

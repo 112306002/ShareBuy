@@ -52,10 +52,9 @@ from .checkout import (  # noqa: F401
     verify_coupon,
     _verify_coupon,
     create_guest,
-    SHIPPING_FEE_HOME,
-    SHIPPING_FEE_CVS,
     create_order,
 )
+from api.shipping_fee import SHIPPING_FEE_HOME, SHIPPING_FEE_CVS  # noqa: F401
 
 from .orders import (  # noqa: F401
     _complete_order_with_finance,

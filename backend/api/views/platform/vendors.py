@@ -16,7 +16,10 @@ from api.models import (
 )
 
 from api.emails import send_vendor_approval_email
-from ._roles import REVIEW_ADMIN_ROLES, VENDOR_LIST_ADMIN_ROLES, admin_role_required, reject_unless_review_admin
+from api.shipping_fee import SHIPPING_FEE_PAYER_CHOICES, SHIPPING_FEE_PAYERS
+from ._roles import (
+    REVIEW_ADMIN_ROLES, VENDOR_LIST_ADMIN_ROLES, admin_role_required, reject_unless_review_admin, require_admin_role,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +62,7 @@ def admin_vendor_list(request):
             "Email": vendor.email,
             "Tax_ID": vendor.tax_id,
             "Status": vendor.status,
+            "Shipping_fee_payer": vendor.shipping_fee_payer,
             "Created_at": vendor.created_at,
         })
 
@@ -140,6 +144,7 @@ def admin_vendor_detail(request):
             "Email": vendor.email,
             "Tax_ID": vendor.tax_id,
             "Status": vendor.status,
+            "Shipping_fee_payer": vendor.shipping_fee_payer,
             "Created_at": vendor.created_at,
         },
         "wallet": wallet,
@@ -251,4 +256,48 @@ def admin_vendor_review(request):
             "Action_reason": audit_log.action_reason,
             "Created_at": audit_log.created_at,
         }
+    }, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# Platform Admin - 設定廠商的出貨運費由誰付
+# POST /platform/vendor/shippingFeePayer  {Admin_id, Vendor_id, shipping_fee_payer: consumer|vendor}
+# 廠商自己也能在設定頁改（vendor/profile/update），規則見 api/shipping_fee.py
+# ==============================================================================
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def admin_vendor_set_shipping_fee_payer(request):
+    # 能看廠商列表的角色（super_admin／reviewer／catalog）都能改：審核時談好的條件、上架時談的價格都會牽涉運費
+    admin_obj, err = require_admin_role(request, VENDOR_LIST_ADMIN_ROLES, source='data')
+    if err:
+        return err
+
+    payer = request.data.get('shipping_fee_payer')
+    if payer not in SHIPPING_FEE_PAYERS:
+        return Response({
+            "success": False,
+            "err": "shipping_fee_payer 只能是 consumer（消費者付）或 vendor（廠商付）"
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    vendor = Vendor.objects.filter(vendor_id=request.data.get('Vendor_id')).first()
+    if not vendor:
+        return Response({"success": False, "err": "Vendor not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    previous = vendor.shipping_fee_payer
+    if previous != payer:
+        vendor.shipping_fee_payer = payer
+        vendor.save(update_fields=['shipping_fee_payer'])
+        labels = dict(SHIPPING_FEE_PAYER_CHOICES)
+        AdminAuditLogs.objects.create(
+            admin_id=admin_obj,
+            action_type='update_vendor_shipping_fee_payer',
+            vendor=vendor,
+            action_reason=f'廠商「{vendor.company_name}」運費：{labels.get(previous, previous)} → {labels[payer]}',
+        )
+
+    return Response({
+        "success": True,
+        "err": "",
+        "shipping_fee_payer": vendor.shipping_fee_payer,
     }, status=status.HTTP_200_OK)

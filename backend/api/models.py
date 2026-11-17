@@ -4,6 +4,7 @@ from decimal import Decimal
 import uuid
 
 from api.encrypted_fields import EncryptedCharField
+from api.shipping_fee import SHIPPING_FEE_PAYER_CHOICES
 
 # ==============================================================================
 # 1. User / KOC / Campaigns / Order / OrderItem
@@ -328,6 +329,11 @@ class Order(models.Model):
     total_amount = models.DecimalField(max_digits=10, decimal_places=2)
     # total_amount 已內含運費，這個欄位只是額外記錄運費是多少，方便日後拆分顯示/對帳
     shipping_fee = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    # 下單當下運費由誰付（廠商設定的快照，見 api/shipping_fee.py）：vendor 代表消費者免運、
+    # 廠商自己安排物流，不能用平台的綠界物流開單；之後廠商改設定不影響這張訂單
+    shipping_fee_payer = models.CharField(
+        max_length=10, choices=SHIPPING_FEE_PAYER_CHOICES, default='consumer', db_column='shipping_fee_payer',
+    )
     order_status = models.CharField(max_length=50, default='pending')
     payment_status = models.CharField(max_length=50, default='unpaid')
     shipping_status = models.CharField(max_length=50, default='unshipped')
@@ -1163,6 +1169,10 @@ class Vendor(models.Model):
     return_receiver_name = models.CharField(max_length=50, blank=True, null=True)
     return_receiver_phone = models.CharField(max_length=20, blank=True, null=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', db_column='status',)
+    # 出貨運費由誰付，以廠商為單位、廠商和平台都可以設定（見 api/shipping_fee.py）
+    shipping_fee_payer = models.CharField(
+        max_length=10, choices=SHIPPING_FEE_PAYER_CHOICES, default='consumer', db_column='shipping_fee_payer',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     # 預設 True 是為了不影響這個欄位加進來之前就已經存在的廠商帳號；
     # 新註冊的廠商會在 vendor_register 裡明確設成 False，寄出驗證碼後才會被翻成 True。

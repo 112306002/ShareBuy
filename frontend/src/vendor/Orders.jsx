@@ -714,7 +714,14 @@ function OrderDetailModal({
                   </div>
                 )}
 
+                {order.shippingFeePayer === 'vendor' && !order.shipment?.ecpayLogisticsId && (
+                  <div className="sm:col-span-2 pt-2 text-[11px] sm:text-xs font-bold text-muted">
+                    這筆訂單運費由您負擔（消費者免運），請自行安排物流出貨，並在下方填寫物流業者與單號。
+                  </div>
+                )}
+
                 {order.shipment &&
+                  order.shippingFeePayer !== 'vendor' &&
                   !order.shipment?.ecpayLogisticsId &&
                   (order.shipment?.logisticsType === 'CVS' ||
                     order.shipment?.logisticsType === 'HOME') && (
@@ -1359,6 +1366,8 @@ export default function Orders() {
             cancelReason: order.cancel_reason,
             paymentStatus: order.payment_status,
             shippingStatus: order.shipping_status,
+            // vendor：運費由廠商付（消費者免運），要自己安排物流、填物流單號
+            shippingFeePayer: order.shipping_fee_payer || 'consumer',
             shippingCarrier: order.shipping_carrier || '',
             trackingNumber: order.tracking_number || '',
             shippedAt: order.shipped_at || null,
@@ -1550,6 +1559,7 @@ export default function Orders() {
         cancelReason: detail.cancel_reason,
         paymentStatus: detail.payment_status,
         shippingStatus: detail.shipping_status,
+        shippingFeePayer: detail.shipping_fee_payer || 'consumer',
         shippingCarrier: detail.shipping_carrier || '',
         trackingNumber: detail.tracking_number || '',
         shippedAt: detail.shipped_at || null,
