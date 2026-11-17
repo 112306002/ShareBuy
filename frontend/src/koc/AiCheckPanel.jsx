@@ -76,6 +76,9 @@ function AiCheckResult({ result }) {
   const analysis = result.ai_analysis;
   const semanticRisks = (analysis?.semantic_risks || []).filter(item => item.trim());
   const findingCount = (result.violations?.length || 0) + (result.gray_areas?.length || 0) + semanticRisks.length;
+  // AI 判定涉及醫療效能的說法是違規（一般商品、食品、化粧品都不能宣稱），跟灰色地帶分開顯示
+  const medicalClaims = (result.gray_areas || []).filter(g => g.medical);
+  const grayAreas = (result.gray_areas || []).filter(g => !g.medical);
   return (
     <div className="bg-mist border border-edge rounded-xl p-4 space-y-3 text-[13px] xl:text-sm">
       <div>
@@ -102,12 +105,23 @@ function AiCheckResult({ result }) {
         </div>
       )}
 
-      {result.gray_areas?.length > 0 && (
+      {medicalClaims.length > 0 && (
         <div>
-          <div className="font-bold text-[#8A6D1F] mb-1.5">灰色地帶（{result.gray_areas.length}）</div>
-          {result.gray_areas.map((g, i) => (
+          <div className="font-bold text-[#D93025] mb-1.5">涉及醫療效能（{medicalClaims.length}）</div>
+          {medicalClaims.map((g, i) => (
+            <div key={i} className="text-xs bg-[#FFF0F0] text-[#D93025] px-2.5 py-1.5 rounded-lg mb-1.5">
+              <span className="font-bold">「{g.phrase}」</span> — {g.reason}
+              {g.law_ref && <span className="block text-[11px] opacity-80 mt-0.5">{g.law_ref}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {grayAreas.length > 0 && (
+        <div>
+          <div className="font-bold text-[#8A6D1F] mb-1.5">灰色地帶（{grayAreas.length}）</div>
+          {grayAreas.map((g, i) => (
             <div key={i} className="text-xs bg-[#FDF6E3] text-[#6B5A2C] px-2.5 py-1.5 rounded-lg mb-1.5">
-              {g.medical && <span className="inline-block mr-1.5 rounded bg-[#D93025] px-1.5 py-0.5 text-[10px] font-bold text-white">涉及醫療效能</span>}
               <span className="font-bold text-[#8A6D1F]">「{g.phrase}」</span> — {g.reason}
             </div>
           ))}
