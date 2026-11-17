@@ -558,10 +558,22 @@ def resync_bundle_stock(component_ids=None, bundle_ids=None):
         Product.objects.filter(product_id=bundle_id).update(stock=max(available, 0))
 
 
+class StockShortageError(Exception):
+    """扣庫存時發現庫存不夠。shortages 是不足的商品名稱，格式同 find_stock_shortage。"""
+
+    def __init__(self, shortages):
+        super().__init__('、'.join(shortages))
+        self.shortages = shortages
+
+
 def deduct_stock_for_lines(lines):
     """
     下單扣庫存（要在 transaction.atomic() 裡呼叫）。
     lines: [(Product, 數量), ...]；組合商品會展開扣組成商品，再更新受影響組合的可售組數。
+
+    下單前的 find_stock_shortage 沒有上鎖，同時搶最後幾件時可能都通過檢查；
+    這裡鎖住商品後再確認一次，不夠就丟 StockShortageError，讓整筆訂單的交易回滾，
+    不會超賣（壓測重現過：庫存 50 件被下了 52 筆）。
     """
     from api.models import Product
 
@@ -573,13 +585,30 @@ def deduct_stock_for_lines(lines):
     if not demand:
         return
 
-    for product in Product.objects.select_for_update().filter(product_id__in=list(demand)):
-        # 跟原本一樣夾在 0，避免併發下單把庫存扣成負數
-        product.stock = max(0, product.stock - demand[product.product_id])
+    # 依主鍵順序上鎖，兩筆訂單同時買到相同的幾個商品時不會互相等待而死結
+    products = list(
+        Product.objects.select_for_update().filter(product_id__in=list(demand)).order_by('product_id')
+    )
+    options = list(
+        ProductOption.objects.select_for_update().filter(option_id__in=list(option_demand))
+        .select_related('product').order_by('option_id')
+    )
+
+    shortages = [p.product_name for p in products if p.stock < demand[p.product_id]]
+    shortages += [
+        f'{option.product.product_name}（{option.name}）'
+        for option in options
+        if option.stock < option_demand[option.option_id]
+    ]
+    if shortages:
+        raise StockShortageError(shortages)
+
+    for product in products:
+        product.stock -= demand[product.product_id]
         product.save(update_fields=['stock'])
 
-    for option in ProductOption.objects.select_for_update().filter(option_id__in=list(option_demand)):
-        option.stock = max(0, option.stock - option_demand[option.option_id])
+    for option in options:
+        option.stock -= option_demand[option.option_id]
         option.save(update_fields=['stock'])
 
     resync_bundle_stock(component_ids=demand.keys())
