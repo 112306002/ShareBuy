@@ -114,6 +114,7 @@ export default function CartPage({
             imageUrl: item.image_url || "",
             price: parseFloat(item.Unit_price),
             quantityPrices: item.quantity_prices || [],
+            minOrderQuantity: item.min_order_quantity || 1,
             qty: item.Quantity,
             wish: wishedProductIds.has(String(item.Product_id)),
             removing: false,
@@ -210,6 +211,16 @@ export default function CartPage({
       it.id,
       quantityUnitPrice(it.price, it.quantityPrices, selectedIds.has(it.id) ? totals[it.productId] : it.qty),
     ]));
+  }, [items, selectedIds]);
+
+  // 每筆訂單的最低購買數量：勾選要結帳的品項裡，同一個商品（不同選項合併）件數不夠的
+  const belowMinimum = useMemo(() => {
+    const selected = items.filter((it) => !it.removing && selectedIds.has(it.id));
+    const totals = productQuantityTotals(selected);
+    const byProduct = new Map(selected.map((it) => [it.productId, it]));
+    return [...byProduct.values()]
+      .filter((it) => totals[it.productId] < it.minOrderQuantity)
+      .map((it) => ({ ...it, selectedTotal: totals[it.productId] }));
   }, [items, selectedIds]);
 
   const subtotal = useMemo(
@@ -546,6 +557,16 @@ export default function CartPage({
               );
             })}
 
+            {belowMinimum.length > 0 && (
+              <div className="mb-3 rounded-xl border border-gold/40 bg-[#FDF6E3] px-4 py-3 text-xs md:text-sm font-bold text-[#8A6D1F]">
+                {belowMinimum.map((it) => (
+                  <div key={it.productId}>
+                    「{it.productName}」每筆訂單至少要買 {it.minOrderQuantity} 件，目前勾選 {it.selectedTotal} 件
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Footer / 結帳列 */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3 md:gap-6 pt-2 md:pt-4 md:relative fixed bottom-0 left-0 right-0 bg-cream/95 md:bg-transparent backdrop-blur-md md:backdrop-blur-none p-4 md:p-0 z-50 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] md:shadow-none border-t border-edge md:border-none">
               
@@ -567,7 +588,7 @@ export default function CartPage({
                 </div>
                 <button
                   type="button"
-                  disabled={selectedIds.size === 0}
+                  disabled={selectedIds.size === 0 || belowMinimum.length > 0}
                   onClick={() => onCheckout?.({ subtotal, couponDiscount, pointsDiscount, grandTotal, items: items.filter(it => selectedIds.has(it.id)) })}
                   className="rounded-xl md:rounded-full bg-brand px-6 md:px-8 py-3 md:py-3.5 text-xs md:text-sm font-bold tracking-widest text-white transition-all hover:bg-brand-dark hover:-translate-y-1 hover:shadow-md whitespace-nowrap active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0 disabled:hover:shadow-none"
                 >

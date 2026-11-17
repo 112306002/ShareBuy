@@ -504,6 +504,7 @@ def _vendor_product_getlist_impl(request):
             # 跟平台談好的收貨成本價（唯讀，由平台設定）；null 代表平台還沒設定
             "cost_price": float(product.cost_price) if product.cost_price is not None else None,
             "vendor_sku": product.vendor_sku,
+            "min_order_quantity": product.min_order_quantity,
             "category": product.category,
             "status": product.status,
             "image_urls": product_image_urls(product),

@@ -209,6 +209,8 @@ def view_cart(request):
             'option_label2': item.product.option_label2,
             'option_name': item.option.name if item.option else None,
             'stock': item.option.stock if item.option else item.product.stock,
+            # 每筆訂單最少要買幾件，同商品不同選項合併計算；結帳頁依勾選的件數提醒
+            'min_order_quantity': item.product.min_order_quantity,
             'product_status': (
                 'active' if is_active and (not item.option or item.option.is_active) else 'inactive'
             ),
