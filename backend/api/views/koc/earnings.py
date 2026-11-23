@@ -9,7 +9,7 @@ from api.models import User, KOC, KocWallet, Earnings, Payouts
 from ..constants import (
     EARNINGS_STATUS_CODE_MAP,
 )
-from .tax_forms import _get_unapproved_declared_amount, _get_undeclared_amount
+from .tax_forms import _get_pending_inspection_amount, _get_unapproved_declared_amount, _get_undeclared_amount
 
 
 
@@ -34,8 +34,10 @@ def get_revenue_total(request):
         }, status=http_status.HTTP_404_NOT_FOUND)
 
     # KocWallet.balance_available 是「訂單完成後直接入帳」的總額，不分申報進度。
-    # 這裡再依申報/審核狀態拆成三類給前端分開顯示，避免 KOC 以為錢隨時都能領：
-    #   未申報金額：還沒掛到任何勞報單上
+    # 這裡再依鑑賞期／申報/審核狀態拆成四類給前端分開顯示，避免 KOC 以為錢隨時都能領：
+    #   鑑賞期內：訂單已完成、分潤已入帳，但對應訂單還在鑑賞期（送達起算
+    #             RETURN_REQUEST_WINDOW_DAYS 天）內，還有被退貨收回的風險，不能申報
+    #   未申報金額：已過鑑賞期、還沒掛到任何勞報單上，可以申報
     #   已申報待確認：掛了勞報單，但那張單還沒審核通過
     #   確定撥款金額：掛的勞報單已審核通過，真正可以申請提領的部分
     try:
@@ -44,13 +46,17 @@ def get_revenue_total(request):
     except KocWallet.DoesNotExist:
         total_balance = 0
 
+    pending_inspection_amount = _get_pending_inspection_amount(koc)
     undeclared_amount = _get_undeclared_amount(koc)
     unapproved_amount = _get_unapproved_declared_amount(koc)
-    confirmed_amount = max(0, total_balance - undeclared_amount - unapproved_amount)
+    confirmed_amount = max(
+        0, total_balance - pending_inspection_amount - undeclared_amount - unapproved_amount
+    )
 
     return Response({
         "success": True,
         "err": "",
+        "pending_inspection_amount": pending_inspection_amount,
         "undeclared_amount": undeclared_amount,
         "unapproved_amount": unapproved_amount,
         "confirmed_amount": confirmed_amount,

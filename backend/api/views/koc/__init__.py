@@ -47,6 +47,7 @@ from .missions import (  # noqa: F401
 )
 
 from .tax_forms import (  # noqa: F401
+    _get_pending_inspection_amount,
     _get_undeclared_amount,
     _get_unapproved_declared_amount,
     _get_open_form,

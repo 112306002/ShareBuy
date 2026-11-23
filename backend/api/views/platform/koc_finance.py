@@ -33,7 +33,7 @@ from api.payout_signature import (
     store_signature_image,
     validate_signature_request,
 )
-from api.views.koc import _get_undeclared_amount, _get_unapproved_declared_amount
+from api.views.koc import _get_pending_inspection_amount, _get_undeclared_amount, _get_unapproved_declared_amount
 from api.auth_tokens import current_id
 from api.tax_form_files import file_response, serialize_tax_form_file
 from ._roles import FINANCE_ADMIN_ROLES, admin_role_required, require_admin_role
@@ -299,19 +299,27 @@ def _koc_payout_state(koc):
     """
     這位 KOC 現在能不能產生撥款（產生撥款與財務頁的摘要共用同一套規則）：
     - none：錢包沒有可撥的錢
-    - undeclared：還有分潤沒申報勞報單
+    - pending_inspection：有分潤的訂單還在退貨鑑賞期內，連申報勞報單都還不能做
+    - undeclared：已過鑑賞期，但還有分潤沒申報勞報單
     - unapproved：已申報但勞報單還沒審核通過（待審核或被退回）
     - too_small：都核准了，但金額未達最低撥款金額（跨行手續費 + 1）
     - ready：可以產生撥款
+
+    這裡是整個錢包（balance_available）一起判斷，不是只看這次要撥的那幾筆：只要
+    錢包裡還有任何一塊錢沒走完「過鑑賞期 → 申報 → 核准」，就不產生撥款，避免把
+    還在鑑賞期內、隨時可能被退貨收回的分潤也一起撥出去。
     """
     try:
         balance = koc.wallet.balance_available
     except KocWallet.DoesNotExist:
         balance = 0
+    pending_inspection = _get_pending_inspection_amount(koc)
     undeclared = _get_undeclared_amount(koc)
     unapproved = _get_unapproved_declared_amount(koc)
     if balance <= 0:
         state = 'none'
+    elif pending_inspection > 0:
+        state = 'pending_inspection'
     elif undeclared > 0:
         state = 'undeclared'
     elif unapproved > 0:
@@ -320,7 +328,13 @@ def _koc_payout_state(koc):
         state = 'too_small'
     else:
         state = 'ready'
-    return {'state': state, 'balance': balance, 'undeclared_amount': undeclared, 'unapproved_amount': unapproved}
+    return {
+        'state': state,
+        'balance': balance,
+        'pending_inspection_amount': pending_inspection,
+        'undeclared_amount': undeclared,
+        'unapproved_amount': unapproved,
+    }
 
 
 @api_view(['GET'])
@@ -331,7 +345,8 @@ def admin_koc_payout_summary(request):
     - ready：勞報單都核准、可以產生撥款的金額與人數（按「產生本期 KOC 撥款」就會變成待撥款）
     - reviewing：已交勞報單、等財務審核的金額（勞報單審核頁處理）
     - rejected：勞報單被退回、等 KOC 重新上傳的金額
-    - undeclared：還沒申報勞報單的分潤
+    - pending_inspection：訂單還在退貨鑑賞期內，還不能申報勞報單的分潤
+    - undeclared：已過鑑賞期，但還沒申報勞報單的分潤
     - too_small：都核准了但未達最低撥款金額（累積到下次）
     URL: /platform/koc/payouts/summary
     """
@@ -340,12 +355,15 @@ def admin_koc_payout_summary(request):
         return err
     _complete_due_orders()
 
-    totals = {key: {'amount': 0, 'count': 0} for key in ('ready', 'undeclared', 'too_small')}
+    totals = {key: {'amount': 0, 'count': 0} for key in ('ready', 'pending_inspection', 'undeclared', 'too_small')}
     for koc in KOC.objects.select_related('user', 'wallet'):
         payout_state = _koc_payout_state(koc)
         if payout_state['state'] in ('ready', 'too_small'):
             totals[payout_state['state']]['amount'] += payout_state['balance']
             totals[payout_state['state']]['count'] += 1
+        if payout_state['pending_inspection_amount'] > 0:
+            totals['pending_inspection']['amount'] += payout_state['pending_inspection_amount']
+            totals['pending_inspection']['count'] += 1
         if payout_state['undeclared_amount'] > 0:
             totals['undeclared']['amount'] += payout_state['undeclared_amount']
             totals['undeclared']['count'] += 1
@@ -399,13 +417,16 @@ def admin_generate_koc_payouts(request):
         if payout_state['state'] == 'none':
             continue
 
-        if payout_state['state'] in ('undeclared', 'unapproved'):
+        if payout_state['state'] in ('pending_inspection', 'undeclared', 'unapproved'):
             skipped.append({
                 'koc_id': koc.koc_id,
                 'koc_name': _koc_display_name(koc),
                 'reason': (
-                    '還有分潤沒申報勞報單' if payout_state['state'] == 'undeclared' else '勞報單還沒審核通過'
+                    '有分潤還在退貨鑑賞期內' if payout_state['state'] == 'pending_inspection'
+                    else '還有分潤沒申報勞報單' if payout_state['state'] == 'undeclared'
+                    else '勞報單還沒審核通過'
                 ),
+                'pending_inspection_amount': payout_state['pending_inspection_amount'],
                 'undeclared_amount': payout_state['undeclared_amount'],
                 'unapproved_amount': payout_state['unapproved_amount'],
             })

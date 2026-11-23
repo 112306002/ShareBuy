@@ -62,6 +62,7 @@ from .orders import (  # noqa: F401
     _last_sync_auto_complete_at,
     sync_auto_completed_orders,
     _sync_auto_completed_orders,
+    cron_complete_due_orders,
     view_order,
     create_transaction,
     CLIENT_PAYMENT_UPDATE_GONE,

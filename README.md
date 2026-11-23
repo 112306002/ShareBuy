@@ -156,11 +156,19 @@ npm run lint
 | 指令 | 用途 |
 |---|---|
 | `expire_return_shipments` | 退貨超過 7 天寄件期限仍未寄出，自動取消（7-ELEVEN 會先向綠界確認是否其實已寄出） |
+| `complete_due_orders` | 送達滿 7 天仍未確認收貨的訂單自動完成，建立廠商貨款與 KOC 分潤（跟上面「打開訂單頁面」的 lazy job 共用同一套邏輯，差別是這支不依賴使用者行為觸發，可以排程當保底） |
 | `mark_overdue_publishing` | 待發佈超過 7 天仍未交貼文連結的任務，標記為曾逾期（計入 KOC 失信紀錄） |
 | `cleanup_click_history` | 刪除超過 90 天的每日點擊資料（終身累積點擊數不受影響） |
 | `hash_admin_passwords` | 把舊的平台管理員明碼密碼改成雜湊 |
 
 執行方式：`python manage.py <指令名稱>`，每支指令都支援 `--dry-run`，可以先看會處理哪些資料。
+
+Render 的 Cron Job 要付費，`complete_due_orders` 另外多做了一層 HTTP 介面
+`POST /api/cron/completeDueOrders`，可以用免費的外部排程服務（例如 GitHub Actions
+排程、cron-job.org）定時呼叫，效果跟排程執行 management command 一樣。這個端點不走
+一般的身分驗證，改用 `X-Cron-Token` 這個 header 驗證，要跟後端環境變數
+`VENDOR_PAYOUT_CRON_TOKEN` 設成同一個值，沒設定或帶錯一律回 403。排程設定（例如
+GitHub Actions 的 workflow 檔案）之後再補。
 
 ## 出貨狀態怎麼更新
 

@@ -19,7 +19,7 @@ from api.models import (
     KocWallet, RemunerationForm, ReturnRequest,
 )
 from api.views.platform import (
-    calculate_order_commission, admin_review_tax_form,
+    calculate_order_commission, admin_review_tax_form, admin_generate_koc_payouts,
     reverse_earning_and_vendor_income_for_return,
 )
 from api.views.koc import get_revenue_total, get_remuneration_forms, get_tax_form_data, submit_tax_form_file
@@ -84,11 +84,11 @@ class TaxFormFlowDiagnosticTest(TestCase):
             resp.render()
         return json.loads(resp.content)
 
-    def _make_order(self, quantity):
+    def _make_order(self, quantity, delivered_at=None):
         order = Order.objects.create(
             user=self.consumer, total_amount=Decimal(str(1000 * quantity)), promotion_code='TFCODE1',
             order_status='completed', payment_status='paid', shipping_status='delivered',
-            delivered_at=timezone.now() - timedelta(days=10), completed_at=timezone.now(),
+            delivered_at=delivered_at or timezone.now() - timedelta(days=10), completed_at=timezone.now(),
         )
         OrderItem.objects.create(
             order=order, product=self.product, quantity=quantity,
@@ -288,6 +288,91 @@ class TaxFormFlowDiagnosticTest(TestCase):
 
         earning = Earnings.objects.get(order=order1)
         self.assertEqual(earning.status, 'cancelled')
+
+    def test_earning_within_inspection_window_is_not_declarable(self):
+        """
+        訂單剛送達、還在 7 天鑑賞期內的分潤，要算進「鑑賞期內」，不能算進「未申報」，
+        也不能被拿去申報勞務報酬單——這段期間還有被退貨收回的風險。
+        """
+        order = self._make_order(1, delivered_at=timezone.now() - timedelta(days=2))
+        r = calculate_order_commission(order)
+        self.assertTrue(r['created'])
+
+        res = self._get(get_revenue_total, {'user_id': self.koc_user.user_id})
+        self.assertEqual(res['pending_inspection_amount'], r['commission_amount'])
+        self.assertEqual(res['undeclared_amount'], 0)
+        self.assertEqual(res['unapproved_amount'], 0)
+        self.assertEqual(res['confirmed_amount'], 0)
+
+        # 預覽申報金額也應該是 0，因為沒有過鑑賞期的分潤可以申報
+        res = self._get(get_tax_form_data, {'User_id': self.koc_user.user_id})
+        self.assertEqual(res['amount'], 0)
+
+        # 送出申報應該被擋下來
+        res = self._submit_tax_form()
+        self.assertFalse(res['success'])
+        self.assertEqual(res['err'], '目前沒有可申報的分潤')
+
+    def test_only_past_window_earning_counted_as_undeclared(self):
+        """一筆剛送達（鑑賞期內）、一筆送達超過 7 天（已過鑑賞期）：未申報金額只算
+        後者，鑑賞期內金額只算前者，兩邊互不混淆。"""
+        order_recent = self._make_order(1, delivered_at=timezone.now() - timedelta(days=1))
+        r_recent = calculate_order_commission(order_recent)
+        order_old = self._make_order(2, delivered_at=timezone.now() - timedelta(days=10))
+        r_old = calculate_order_commission(order_old)
+
+        res = self._get(get_revenue_total, {'user_id': self.koc_user.user_id})
+        self.assertEqual(res['pending_inspection_amount'], r_recent['commission_amount'])
+        self.assertEqual(res['undeclared_amount'], r_old['commission_amount'])
+
+        # 送出申報只會把過了鑑賞期的那筆算進去
+        res = self._submit_tax_form()
+        self.assertTrue(res['success'])
+        self.assertEqual(res['amount'], r_old['commission_amount'])
+
+        # 剛送達那筆分潤還沒掛到任何勞報單上，繼續留在鑑賞期內
+        res = self._get(get_revenue_total, {'user_id': self.koc_user.user_id})
+        self.assertEqual(res['pending_inspection_amount'], r_recent['commission_amount'])
+        self.assertEqual(res['undeclared_amount'], 0)
+        self.assertEqual(res['unapproved_amount'], r_old['commission_amount'])
+
+    def test_payout_generation_skips_koc_with_pending_inspection_amount(self):
+        """
+        即使錢包裡有一筆分潤已經過鑑賞期、申報、核准，只要同一個錢包裡還有另一筆
+        剛送達、還在鑑賞期內、根本還沒機會申報的分潤，整包撥款都要先跳過——
+        不能把鑑賞期內隨時可能被退貨收回的錢也一起撥出去。
+        """
+        order_old = self._make_order(1, delivered_at=timezone.now() - timedelta(days=10))
+        r_old = calculate_order_commission(order_old)
+        res = self._submit_tax_form()
+        form_id = res['form_id']
+        res = self._post(admin_review_tax_form,
+                         {'form_id': form_id, 'admin_id': self.admin.admin_id, 'action': 'approve'})
+        self.assertTrue(res['success'])
+
+        # 核准後，又有一筆剛送達、還在鑑賞期內的訂單完成
+        order_recent = self._make_order(2, delivered_at=timezone.now() - timedelta(days=1))
+        r_recent = calculate_order_commission(order_recent)
+
+        wallet = KocWallet.objects.get(koc=self.koc)
+        balance_before = wallet.balance_available
+        self.assertEqual(balance_before, r_old['commission_amount'] + r_recent['commission_amount'])
+
+        req = RequestFactory().post('/x', data=json.dumps({'Admin_id': self.admin.admin_id}),
+                                    content_type='application/json')
+        resp = admin_generate_koc_payouts(req)
+        if hasattr(resp, 'render'):
+            resp.render()
+        res = json.loads(resp.content)
+        self.assertTrue(res['success'])
+
+        # 這位 KOC 應該被整包跳過，一筆撥款都不會產生
+        self.assertEqual(res['generated_count'], 0)
+        skipped = next(s for s in res['skipped'] if s['koc_id'] == self.koc.koc_id)
+        self.assertEqual(skipped['pending_inspection_amount'], r_recent['commission_amount'])
+
+        wallet.refresh_from_db()
+        self.assertEqual(wallet.balance_available, balance_before)
 
     def test_return_after_approval_flags_for_manual_review(self):
         """分潤已經掛在一張核准過的勞報單上才發生退貨：那張單是 KOC 已經簽名送出的
