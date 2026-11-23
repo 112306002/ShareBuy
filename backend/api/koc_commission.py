@@ -1,11 +1,15 @@
 """
 KOC 月結分潤。分潤方式是「活動」的設定（Campaigns.commission_mode）。
-廠商不能自訂分潤：新活動一律存平台的累進制（platform_commission_setting，
-級距見 constants.KOC_COMMISSION_TIERS：第 1–10 件 3%、第 11–50 件 5%、第 51 件起 7%）。
-下面 fixed / platform_tier 只是相容先前建立的活動。
+廠商、平台建立活動時二選一（resolve_commission_choice）：
+- 照平台預設（commission_setting='platform'）：存平台的累進制（platform_commission_setting，
+  級距見 constants.KOC_COMMISSION_TIERS：第 1–10 件 3%、第 11–50 件 5%、第 51 件起 7%）。
+- 自行設定（commission_setting='custom'）：存 fixed，整個活動固定一個分潤率，
+  範圍見 constants.KOC_CUSTOM_COMMISSION_MIN_PERCENT / MAX_PERCENT。
+活動一旦有 KOC 接案，分潤設定就鎖定不能再改（已接案的 KOC 是看這個條件接的）。
+platform_tier 只是相容先前建立的活動。
 
-1. fixed（舊：廠商自訂固定）：每筆分潤都用同一個分潤率。
-2. progressive（累進制，新活動都是這種）：
+1. fixed（自行設定）：每筆分潤都用同一個分潤率。
+2. progressive（照平台預設）：
    每一段件數各用各的分潤率，例如本月賣 18 件：前 10 件算 3%、後 8 件算 5%，
    前 10 件不會被回頭調高。
    - 哪幾件算前面：照分潤建立（＝訂單完成）的先後順序。
@@ -53,12 +57,88 @@ MODE_FIXED = 'fixed'
 MODE_PROGRESSIVE = 'progressive'
 
 
+SETTING_PLATFORM = 'platform'
+SETTING_CUSTOM = 'custom'
+
+
 def platform_commission_setting():
     """
-    新活動一律套用的平台分潤設定 (commission_mode, commission_tiers)，可以直接存進 Campaigns：
-    累進制，級距來自 constants.KOC_COMMISSION_TIERS。廠商不能自訂。
+    「照平台預設」的分潤設定 (commission_mode, commission_tiers)，可以直接存進 Campaigns：
+    累進制，級距來自 constants.KOC_COMMISSION_TIERS（存建立當時的級距，之後平台改級距不影響這個活動）。
     """
     return MODE_PROGRESSIVE, [[upper, format_commission_rate(Decimal(str(rate)))] for upper, rate in _tiers()]
+
+
+def custom_commission_setting(rate):
+    """「自行設定」的分潤設定：固定一個分潤率 → (MODE_FIXED, [[None, '8.5']])。"""
+    return MODE_FIXED, [[None, format_commission_rate(rate)]]
+
+
+def custom_commission_limits():
+    """自行設定分潤率的範圍（%）：(最小, 最大)。"""
+    from api.views.constants import KOC_CUSTOM_COMMISSION_MIN_PERCENT, KOC_CUSTOM_COMMISSION_MAX_PERCENT
+    return Decimal(str(KOC_CUSTOM_COMMISSION_MIN_PERCENT)), Decimal(str(KOC_CUSTOM_COMMISSION_MAX_PERCENT))
+
+
+class CommissionChoiceError(ValueError):
+    """分潤設定的輸入不合法；訊息可以直接顯示給使用者。"""
+
+
+def resolve_commission_choice(raw_setting, raw_rate):
+    """
+    把建立／編輯活動表單送來的分潤選擇轉成 (commission_mode, commission_tiers)。
+    raw_setting：'platform'（照平台預設）或 'custom'（自行設定）；沒送（None／空字串）回傳 None，
+    代表這次請求沒有指定分潤（舊前端），由呼叫端決定沿用原設定或用平台預設。
+    raw_rate：自行設定時的分潤率（%），最多兩位小數。
+    不合法時丟 CommissionChoiceError。
+    """
+    setting = str(raw_setting or '').strip().lower()
+    if not setting:
+        return None
+    if setting == SETTING_PLATFORM:
+        return platform_commission_setting()
+    if setting != SETTING_CUSTOM:
+        raise CommissionChoiceError('分潤設定只能選「照平台預設」或「自行設定」')
+
+    if raw_rate is None or str(raw_rate).strip() == '':
+        raise CommissionChoiceError('請填寫自行設定的分潤比例')
+    try:
+        rate = Decimal(str(raw_rate).strip())
+    except (ArithmeticError, ValueError):
+        raise CommissionChoiceError('分潤比例必須是數字')
+    if not rate.is_finite():
+        raise CommissionChoiceError('分潤比例必須是數字')
+    if rate != rate.quantize(Decimal('0.01')):
+        raise CommissionChoiceError('分潤比例最多到小數點後兩位')
+
+    minimum, maximum = custom_commission_limits()
+    if rate < minimum or rate > maximum:
+        raise CommissionChoiceError(
+            f'自行設定的分潤比例要在 {format_commission_rate(minimum)}%–{format_commission_rate(maximum)}% 之間'
+        )
+    return custom_commission_setting(rate)
+
+
+def commission_setting_of(campaign):
+    """活動目前是「自行設定」還是「照平台預設」：有存固定分潤率的是 custom，其餘都算 platform。"""
+    mode = getattr(campaign, 'commission_mode', None)
+    tiers = getattr(campaign, 'commission_tiers', None) or []
+    return SETTING_CUSTOM if mode == MODE_FIXED and tiers else SETTING_PLATFORM
+
+
+def same_commission_choice(campaign, mode, tiers):
+    """
+    新選的分潤設定跟活動目前的是否相同。
+    兩邊都是「照平台預設」就算相同（舊活動存的是當時的級距，不因為重新存檔被換成現在的級距）；
+    自行設定則要分潤率一樣。
+    """
+    new_setting = SETTING_CUSTOM if mode == MODE_FIXED else SETTING_PLATFORM
+    if commission_setting_of(campaign) != new_setting:
+        return False
+    if new_setting == SETTING_PLATFORM:
+        return True
+    current_rate = Decimal(str(campaign.commission_tiers[0][1]))
+    return current_rate == Decimal(str(tiers[0][1]))
 
 
 def get_commission_plan(campaign):
@@ -344,8 +424,12 @@ def campaign_commission_summary(campaign):
     base_rate 是第一層的分潤率（固定制就是那個分潤率）。
     """
     plan = get_commission_plan(campaign)
+    setting = commission_setting_of(campaign)
     return {
         "mode": plan["mode"],
+        # platform 照平台預設／custom 自行設定（建立活動表單帶回用）
+        "setting": setting,
+        "custom_rate": format_commission_rate(plan["tiers"][0][1]) if setting == SETTING_CUSTOM else None,
         "label": commission_label(plan),
         "base_rate": format_commission_rate(plan["tiers"][0][1]),
         "tiers": describe_commission_plan(plan),
@@ -353,8 +437,15 @@ def campaign_commission_summary(campaign):
 
 
 def platform_commission_summary():
-    """目前平台分潤規則的顯示資料（格式同 campaign_commission_summary），給建立活動的表單顯示。"""
-    return campaign_commission_summary(None)
+    """
+    目前平台分潤規則的顯示資料（格式同 campaign_commission_summary），給建立活動的表單顯示；
+    另外附上自行設定分潤率的範圍 custom_min_rate / custom_max_rate。
+    """
+    summary = campaign_commission_summary(None)
+    minimum, maximum = custom_commission_limits()
+    summary["custom_min_rate"] = format_commission_rate(minimum)
+    summary["custom_max_rate"] = format_commission_rate(maximum)
+    return summary
 
 
 def get_mission_tier_progress(mission, month=None):

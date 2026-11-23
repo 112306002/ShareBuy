@@ -10,6 +10,13 @@ import { formatApiError, getErrorMessage } from '../errorMessage';
 import { vendorAuthHeaders } from '../vendorSession'
 import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
 import DescriptionFilesEditor from '../DescriptionFilesEditor'
+import CommissionChoiceField, {
+  COMMISSION_SETTING_PLATFORM,
+  DEFAULT_CUSTOM_COMMISSION_RANGE,
+  commissionChoiceFromApi,
+  commissionChoicePayload,
+  customCommissionRateError,
+} from '../CommissionChoiceField'
 
 
 // 取得今天的日期字串 (YYYY-MM-DD)，用於防呆與排程判斷
@@ -123,7 +130,7 @@ const newBundleRow = () => ({
   quantity: '1'
 })
 
-function CampaignWizard({ open, onClose, onComplete, initialData, existingProducts, existingBundles = [], onBundleCreated }) {
+function CampaignWizard({ open, onClose, onComplete, initialData, existingProducts, existingBundles = [], onBundleCreated, commissionRange = DEFAULT_CUSTOM_COMMISSION_RANGE }) {
   const { toast } = useToast()
   const [step, setStep] = useState(0)
   const [prodMode, setProdMode] = useState('existing')
@@ -160,6 +167,11 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
     discountType: 'percentage',
     discountValue: '',
+
+    // KOC 分潤：platform 照平台預設／custom 自行設定（customCommissionRate 是 %）；有 KOC 接案後鎖定
+    commissionSetting: COMMISSION_SETTING_PLATFORM,
+    customCommissionRate: '',
+    commissionSettingLocked: false,
 
     status: 'draft',
     couponUsed: false,
@@ -259,6 +271,10 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
   const set = k => e => setForm(f => ({ ...f, [k]: e.target.value }))
 
   const locked = Boolean(form.couponUsed)
+
+  const commissionChoiceError = form.commissionSettingLocked
+    ? ''
+    : customCommissionRateError(form.commissionSetting, form.customCommissionRate, commissionRange)
 
   const isEditingPublished =
     Boolean(initialData) && initialData.status !== 'draft'
@@ -605,6 +621,8 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       end_date: form.recruitEndDate || null,
       recruit_limit: null,
       product_description_files: form.prodDescriptionFiles || [],
+      // 分潤選擇：自行設定但比例還沒填好時先不送（草稿沿用原本的設定）
+      ...(commissionChoiceError ? {} : commissionChoicePayload(form)),
       status: 'draft'
     }
 
@@ -658,6 +676,8 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
       recruit_limit: null,
       // 商品簡介附件：新舊商品都帶在最外層，後端寫回活動綁定的商品
       product_description_files: form.prodDescriptionFiles || [],
+      // KOC 分潤選擇；已有 KOC 接案時不送，後端維持原本的設定
+      ...commissionChoicePayload(form),
       status: campaignStatus
     }
 
@@ -1198,6 +1218,15 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
         {step === 3 && (
           <div className="space-y-4">
+            <div className="bg-white border border-edge rounded-2xl p-4 sm:p-5">
+              <CommissionChoiceField
+                setting={form.commissionSetting}
+                customRate={form.customCommissionRate}
+                locked={form.commissionSettingLocked}
+                onChange={choice => setForm(previous => ({ ...previous, ...choice }))}
+                range={commissionRange}
+              />
+            </div>
             {!isEditingPublished && campaignTerms && (
               <div className="bg-white border border-edge rounded-2xl p-4 sm:p-5 space-y-3">
                 <div className="text-sm font-black text-ink">{campaignTerms.title}</div>
@@ -1290,7 +1319,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
             : <Button 
                 variant="brand" 
                 onClick={finish} 
-                disabled={isSaving || !form.name || (!isEditingPublished && !termsAgreed)} 
+                disabled={isSaving || !form.name || (!isEditingPublished && !termsAgreed) || Boolean(commissionChoiceError)} 
                 className="gap-2 px-8 w-full sm:w-auto"
               >
                 {isEditingPublished
@@ -1311,6 +1340,8 @@ export default function Campaigns() {
   const confirm = useConfirm()
   const [kocList, setKocList] = useState([])
   const [view, setView] = useState('grid')
+  // 「自行設定分潤」可以填的範圍（後端 custom_commission_range）
+  const [commissionRange, setCommissionRange] = useState(DEFAULT_CUSTOM_COMMISSION_RANGE)
   // 審核名單裡目前展開接案紀錄的是哪一列（申請的 id），再點一次收起來
   const [historyRowId, setHistoryRowId] = useState(null)
   // 已結案的活動獨立放在下方一區，可以收合
@@ -1595,6 +1626,9 @@ export default function Campaigns() {
           }
         : {}),
 
+      // KOC 分潤選擇（commission_setting / custom_commission_rate / commission_setting_locked）
+      ...commissionChoiceFromApi(campaign),
+
       status: campaign.status || 'draft',
       couponUsed: Boolean(campaign.coupon_used),
       kocCount: 0,
@@ -1619,6 +1653,7 @@ export default function Campaigns() {
       }
       const response = await getVendorCampaigns(vendorId)
       setItems((response.data.campaigns || []).map(mapCampaignFromApi))
+      if (response.data.custom_commission_range) setCommissionRange(response.data.custom_commission_range)
     } catch (error) {
       if (!silent) setError(getErrorMessage(error, '任務資料載入失敗'))
     } finally {
@@ -1903,6 +1938,7 @@ export default function Campaigns() {
         existingProducts={existingProducts}
         existingBundles={existingBundles}
         onBundleCreated={() => setProductsVersion(version => version + 1)}
+        commissionRange={commissionRange}
       />
 
       {/* 任務詳細資料 Modal */}

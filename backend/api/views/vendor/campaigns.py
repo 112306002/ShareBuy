@@ -21,9 +21,13 @@ from api.views.constants import (
     sync_expired_promoting_missions,
 )
 from api.koc_commission import (
+    CommissionChoiceError,
     campaign_commission_summary,
+    commission_setting_of,
     platform_commission_setting,
     platform_commission_summary,
+    resolve_commission_choice,
+    same_commission_choice,
 )
 from api.models import (
     Vendor, Product, Campaigns, CampaignProduct, Application, KOCMissionNew,
@@ -55,6 +59,42 @@ def _commission_base_rate(commission_tiers):
     return Decimal(str(commission_tiers[0][1]))
 
 
+def _commission_choice_from_request(request):
+    """
+    建立／編輯活動時的 KOC 分潤選擇（廠商端、平台端共用）：
+      commission_setting      'platform' 照平台預設／'custom' 自行設定
+      custom_commission_rate  自行設定時的分潤率（%）
+    回傳 ((commission_mode, commission_tiers) 或 None, 錯誤 Response 或 None)。
+    沒帶 commission_setting（舊前端）回傳 (None, None)，由呼叫端決定沿用原設定或用平台預設。
+    舊欄位 commission_mode / commission_tiers / koc_commission_rate 一律不吃。
+    """
+    try:
+        choice = resolve_commission_choice(
+            request.data.get("commission_setting"),
+            request.data.get("custom_commission_rate"),
+        )
+    except CommissionChoiceError as error:
+        return None, Response({
+            "success": False,
+            "err": {"custom_commission_rate": str(error)}
+        }, status=status.HTTP_400_BAD_REQUEST)
+    return choice, None
+
+
+def _campaign_has_koc(campaign):
+    """已經有 KOC 接案（建立了任務）的活動，分潤設定鎖定不能再改。"""
+    return KOCMissionNew.objects.filter(application__campaign=campaign).exists()
+
+
+COMMISSION_LOCKED_ERROR = "此活動已有 KOC 接案，分潤設定無法再修改"
+
+
+def _custom_commission_range():
+    from api.koc_commission import custom_commission_limits, format_commission_rate
+    minimum, maximum = custom_commission_limits()
+    return {"min": format_commission_rate(minimum), "max": format_commission_rate(maximum)}
+
+
 # ──────────────────────────────────────────────
 # 活動草稿
 # ──────────────────────────────────────────────
@@ -66,7 +106,7 @@ def _commission_base_rate(commission_tiers):
 # 資料表欄位不能是空值的部分，存草稿時補預設值：
 # - start_date 沒填 → 今天；end_date 沒填 → 同 start_date
 # - discount_value 沒填 → 0（前端讀回草稿時把 0 當成沒填）
-# - 分潤一律用平台設定（platform_commission_setting），廠商不能自訂
+# - 分潤照表單的選擇（照平台預設／自行設定）；沒選時沿用草稿原本的設定，新草稿用平台預設
 # - 沒選商品，或新商品資料沒填完整 → 先不綁商品（不會建立半套商品出現在商城）
 
 
@@ -175,8 +215,17 @@ def _save_campaign_draft(request, campaign=None, platform=False):
             "err": "Vendor not found"
         }, status=status.HTTP_404_NOT_FOUND)
 
-    # KOC 分潤由平台統一決定（跟正式建立活動一樣），草稿也不吃請求裡的分潤設定
-    commission_mode, commission_tiers = platform_commission_setting()
+    # KOC 分潤：照表單選的（照平台預設／自行設定）；沒選時沿用草稿原本的設定，新草稿用平台預設。
+    # 草稿不會有 KOC 接案，不用檢查鎖定。
+    commission_choice, err = _commission_choice_from_request(request)
+    if err:
+        return err
+    if commission_choice is not None:
+        commission_mode, commission_tiers = commission_choice
+    elif campaign is not None and campaign.commission_tiers:
+        commission_mode, commission_tiers = campaign.commission_mode, campaign.commission_tiers
+    else:
+        commission_mode, commission_tiers = platform_commission_setting()
 
     start_date = data.get("start_date") or timezone.localdate()
     end_date = data.get("end_date") or start_date
@@ -323,8 +372,11 @@ def _vendor_campaign_create_impl(request, platform=False):
             "err": "Vendor not found"
         }, status=status.HTTP_404_NOT_FOUND)
 
-    # KOC 分潤由平台統一決定（累進制），廠商不能自訂；請求裡帶的分潤設定一律忽略
-    commission_mode, commission_tiers = platform_commission_setting()
+    # KOC 分潤：照表單選的（照平台預設／自行設定）；沒選（舊前端）就用平台預設
+    commission_choice, err = _commission_choice_from_request(request)
+    if err:
+        return err
+    commission_mode, commission_tiers = commission_choice or platform_commission_setting()
 
     start_datetime = timezone.make_aware(
         datetime.combine(
@@ -637,7 +689,18 @@ def _vendor_campaign_update_impl(request, platform=False):
                 "err": "活動已上線，如需更換商品請聯繫平台"
             }, status=status.HTTP_400_BAD_REQUEST)
 
-    # KOC 分潤由平台統一決定，編輯活動時不會改動分潤設定。
+    # KOC 分潤：有帶新的選擇而且跟原本不同才改；已有 KOC 接案的活動鎖定不能改。
+    # 沒帶（舊前端）或選的跟原本一樣就維持原設定（照平台預設的舊活動不會被換成現在的級距）。
+    commission_choice, err = _commission_choice_from_request(request)
+    if err:
+        return err
+    if commission_choice is not None and same_commission_choice(campaign, *commission_choice):
+        commission_choice = None
+    if commission_choice is not None and _campaign_has_koc(campaign):
+        return Response({
+            "success": False,
+            "err": COMMISSION_LOCKED_ERROR
+        }, status=status.HTTP_400_BAD_REQUEST)
 
     if coupon_used and campaign_product:
         locked_field_changed = (
@@ -823,6 +886,8 @@ def _vendor_campaign_update_impl(request, platform=False):
             campaign.start_date = start_datetime
             campaign.end_date = end_datetime
             campaign.status = data["status"]
+            if commission_choice is not None:
+                campaign.commission_mode, campaign.commission_tiers = commission_choice
             campaign.save()
 
             # 第一層的分潤率（舊活動沿用平台級距的基本分潤率），給舊畫面顯示用
@@ -1258,6 +1323,11 @@ def _vendor_campaign_getlist_impl(request):
             # label（一句話說明）、tiers（各層件數與分潤率）
             "commission": commission,
             "commission_locked": campaign.campaign_id in commission_locked_campaign_ids,
+            # 建立活動表單帶回分潤選擇用（廠商端也看得到：只是廠商自己填的選擇，
+            # 不含平台預設級距的數字，所以不在 hide_platform_finance 的隱藏欄位裡）
+            "commission_setting": commission["setting"],
+            "custom_commission_rate": commission["custom_rate"],
+            "commission_setting_locked": campaign.campaign_id in commission_locked_campaign_ids,
             "products": products,
             "recruit_limit": campaign.recruit_limit,
             "review_mode": campaign.review_mode,
@@ -1271,8 +1341,10 @@ def _vendor_campaign_getlist_impl(request):
         "success": True,
         "err": "",
         "campaigns": campaign_list,
-        # 平台統一的 KOC 分潤規則（建立活動的表單顯示用，廠商不能修改）
+        # 平台預設的 KOC 分潤規則（平台端建立活動表單顯示用；廠商端出口會拿掉）
         "platform_commission": platform_commission_summary(),
+        # 「自行設定分潤」可以填的範圍（%）；廠商端表單也要用，所以另外放、不會被拿掉
+        "custom_commission_range": _custom_commission_range(),
     }, status=status.HTTP_200_OK)
 
 

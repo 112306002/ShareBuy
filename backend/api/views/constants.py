@@ -703,6 +703,11 @@ KOC_COMMISSION_TIERS = [
 # 第一層的分潤率，僅供舊畫面顯示用。
 KOC_COMMISSION_RATE_PERCENT = KOC_COMMISSION_TIERS[0][1]
 
+# 建立活動時選「自行設定分潤」可以填的分潤率範圍（%，最多兩位小數）。
+# 自行設定的活動整個活動固定用這一個分潤率（commission_mode='fixed'），不分級距。
+KOC_CUSTOM_COMMISSION_MIN_PERCENT = 1
+KOC_CUSTOM_COMMISSION_MAX_PERCENT = 50
+
 # 消費者可以申請退貨退款的期限（天數），從 Order.delivered_at 起算。
 # 廠商貨款（VendorReceivable）在這段期間內維持 pending；期限結束且沒有未完成退貨案件後，
 # 才能轉為 eligible 並納入貨款月結。

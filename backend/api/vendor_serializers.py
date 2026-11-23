@@ -387,8 +387,9 @@ class VendorCampaignCreateSerializer(serializers.Serializer):
         min_value=0
     )
 
-    # KOC 分潤由平台統一決定（見 koc_commission.platform_commission_setting），
-    # 廠商不能自訂，所以這裡沒有分潤欄位；舊前端帶來的分潤欄位會被忽略。
+    # KOC 分潤（commission_setting：platform 照平台預設／custom 自行設定，
+    # custom_commission_rate：自行設定的 %）不在這裡驗證，由 views/vendor/campaigns.py 的
+    # _commission_choice_from_request 處理；舊前端帶來的 commission_mode 等舊欄位會被忽略。
 
     promo_days = serializers.IntegerField(
         min_value=1,
@@ -534,8 +535,9 @@ class VendorCampaignUpdateSerializer(serializers.Serializer):
         min_value=0
     )
 
-    # KOC 分潤由平台統一決定（見 koc_commission.platform_commission_setting），
-    # 廠商不能自訂，所以這裡沒有分潤欄位；舊前端帶來的分潤欄位會被忽略。
+    # KOC 分潤（commission_setting：platform 照平台預設／custom 自行設定，
+    # custom_commission_rate：自行設定的 %）不在這裡驗證，由 views/vendor/campaigns.py 的
+    # _commission_choice_from_request 處理；舊前端帶來的 commission_mode 等舊欄位會被忽略。
 
     promo_days = serializers.IntegerField(
         min_value=1,
