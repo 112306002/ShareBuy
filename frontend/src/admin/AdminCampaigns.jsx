@@ -10,7 +10,13 @@ import {
   delistAdminCampaign, relistAdminCampaign,
 } from '../api/platform'
 import { useToast } from '../vendor/components/ui/Toast'
-import { commissionModeHint, commissionTiersText } from '../commissionText'
+import CommissionChoiceField, {
+  COMMISSION_SETTING_CUSTOM,
+  COMMISSION_SETTING_PLATFORM,
+  commissionChoiceFromApi,
+  commissionChoicePayload,
+  customCommissionRateError,
+} from '../CommissionChoiceField'
 import { useConfirm } from '../vendor/components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
 import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
@@ -148,8 +154,8 @@ const newBundleRow = () => ({
   quantity: '1'
 })
 
-// ── KOC 分潤：平台統一的累進制，不能自訂 ──
-// 後端沒回傳時用的預設顯示；實際以後端 platform_commission 為準
+// ── KOC 分潤：建立活動時選「照平台預設」（累進制）或「自行設定」固定 % ──
+// 平台預設規則：後端沒回傳時用的預設顯示；實際以後端 platform_commission 為準
 const DEFAULT_PLATFORM_COMMISSION = {
   mode: 'progressive',
   label: '累進制 3%–7%',
@@ -198,9 +204,12 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
     discountType: 'percentage',
     discountValue: '',
     kocCommissionRate: '',
-    // 分潤方式：fixed 固定、progressive 階層式累進
-    // 既有活動的分潤設定（後端的 commission）；新活動用平台設定
+    // 既有活動的分潤設定（後端的 commission）；新活動是 null
     commission: null,
+    // 分潤選擇：platform 照平台預設／custom 自行設定（customCommissionRate 是 %）
+    commissionSetting: COMMISSION_SETTING_PLATFORM,
+    customCommissionRate: '',
+    commissionSettingLocked: false,
 
     status: 'draft',
     couponUsed: false,
@@ -317,8 +326,22 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
   // 就以優惠價為基準去算折扣後金額，而不是用原價。
   const originalPrice = channelDiscountedPrice ?? listPrice
   const discountValue = Number(form.discountValue) || 0
-  // KOC 分潤由平台統一決定：既有活動顯示它建立時存的設定，新活動顯示目前的平台設定
-  const shownCommission = form.commission || platformCommission
+  // KOC 分潤：自行設定就用填的比例；照平台預設時，既有活動顯示它建立時存的級距，新活動顯示目前的平台級距
+  const customCommissionRange = {
+    min: Number(platformCommission?.custom_min_rate ?? 1),
+    max: Number(platformCommission?.custom_max_rate ?? 50),
+  }
+  const commissionChoiceError = customCommissionRateError(
+    form.commissionSetting, form.customCommissionRate, customCommissionRange
+  )
+  const shownCommission =
+    form.commissionSetting === COMMISSION_SETTING_CUSTOM
+      ? {
+          mode: 'fixed',
+          label: `固定 ${form.customCommissionRate || 0}%`,
+          tiers: [{ name: '固定分潤', min_quantity: 1, max_quantity: null, rate: String(form.customCommissionRate || 0) }],
+        }
+      : (form.commission && form.commission.setting !== COMMISSION_SETTING_CUSTOM ? form.commission : platformCommission)
   const commissionRates = (shownCommission.tiers || []).map(tier => Number(tier.rate) || 0)
   const commissionRate = commissionRates[0] || 0
   const maxCommissionRate = commissionRates[commissionRates.length - 1] || 0
@@ -685,7 +708,8 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
 
       discount_type: form.discountType,
       discount_value: Number(form.discountValue),
-      // 分潤方式由廠商決定；已有 KOC 接案時設定已鎖定，不送，後端會維持原本的設定
+      // KOC 分潤選擇；已有 KOC 接案時設定已鎖定，不送，後端會維持原本的設定
+      ...commissionChoicePayload(form),
 
       promo_days: Number(form.promoDays),
       start_date: form.startDate,
@@ -1317,21 +1341,19 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
               </div>
             </div>
 
-            <div className="flex flex-col gap-2 w-full">
-              <label className="text-xs font-bold text-muted uppercase tracking-wider">KOC 分潤方式</label>
-
-              <div className="w-full bg-cream border border-edge rounded-xl px-4 py-3">
-                <div className="text-sm font-bold text-ink">{shownCommission.label || '—'}</div>
-                {commissionTiersText(shownCommission) && (
-                  <div className="mt-1 text-xs font-bold text-muted">{commissionTiersText(shownCommission)}</div>
-                )}
-                <div className="mt-1 text-[11px] font-medium text-muted">{commissionModeHint(shownCommission)}</div>
-                <div className="mt-2 flex items-start gap-1.5 text-[11px] font-bold text-muted">
-                  <Lock size={12} className="shrink-0 mt-0.5" />
-                  KOC 分潤由平台統一設定並全部由平台負擔，無法修改
-                </div>
-              </div>
-            </div>
+            <CommissionChoiceField
+              setting={form.commissionSetting}
+              customRate={form.customCommissionRate}
+              locked={form.commissionSettingLocked}
+              onChange={choice => setForm(previous => ({ ...previous, ...choice }))}
+              platformCommission={
+                // 照平台預設的既有活動顯示它建立時存的級距
+                form.commission && form.commission.setting !== COMMISSION_SETTING_CUSTOM
+                  ? form.commission
+                  : platformCommission
+              }
+              range={customCommissionRange}
+            />
 
             <div className="bg-mist border border-edge rounded-xl p-4 sm:p-5 mt-4 space-y-3">
               <div className="flex justify-between items-center text-sm">
@@ -1435,7 +1457,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
                 disabled={
                   (step === 0 && (!form.name || !form.startDate || !form.recruitEndDate)) ||
                   (step === 1 && (!form.prodName || hasScheduleConflict || Boolean(bundleError) || (prodMode === 'new' && Boolean(newProductCostError)))) ||
-                  (step === 3 && (form.discountValue === '' || Number(form.discountValue) <= 0 || (form.discountType === 'percentage' && Number(form.discountValue) > 100) || (form.discountType === 'fixed' && Number(form.discountValue) > originalPrice))) ||
+                  (step === 3 && (form.discountValue === '' || Number(form.discountValue) <= 0 || (form.discountType === 'percentage' && Number(form.discountValue) > 100) || (form.discountType === 'fixed' && Number(form.discountValue) > originalPrice) || (!form.commissionSettingLocked && Boolean(commissionChoiceError)))) ||
                   isSaving
                 }
                 className="gap-1.5 px-8 w-full sm:w-auto"
@@ -1445,7 +1467,7 @@ function CampaignWizard({ open, onClose, onComplete, initialData, existingProduc
             : <Button 
                 variant="brand" 
                 onClick={finish} 
-                disabled={isSaving || !form.name} 
+                disabled={isSaving || !form.name || (!form.commissionSettingLocked && Boolean(commissionChoiceError))} 
                 className="gap-2 px-8 w-full sm:w-auto"
               >
                 {isEditingPublished
@@ -1659,8 +1681,9 @@ export default function AdminCampaigns() {
       ...(campaign.status === 'pending_discount' && !(Number(product.discount_value) > 0)
         ? { discountValue: '' }
         : {}),
-      // 分潤方式（後端的 commission：mode / label / tiers）與編輯表單用的欄位
+      // 分潤方式（後端的 commission：mode / setting / label / tiers）與編輯表單用的分潤選擇
       commission: campaign.commission || null,
+      ...commissionChoiceFromApi(campaign),
 
       prodId: product.product_id || '',
       isBundle: Boolean(product.is_bundle),

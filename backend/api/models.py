@@ -228,11 +228,12 @@ class Campaigns(models.Model):
     # 格式與驗證同商品簡介附件（api/product_description_files.py）；勾選直接使用商品簡介時不使用
     promo_copy_files = models.JSONField(default=list, blank=True, db_column='promo_copy_files')
 
-    # KOC 分潤方式（計算邏輯見 api/koc_commission.py）。廠商不能自訂：新活動建立時
-    # 一律寫入平台累進制（progressive，3%／5%／7%），下面其他選項只為相容先前的活動。
+    # KOC 分潤方式（計算邏輯見 api/koc_commission.py）。廠商、平台建立活動時二選一：
+    # 照平台預設 → 寫入平台累進制（progressive，3%／5%／7%）；自行設定 → 寫入 fixed（一個固定 %）。
+    # 有 KOC 接案後鎖定不能改。改的只是註解，欄位沒變，不需要 migration。
     #   platform_tier 舊活動：平台統一級距，整月套用同一個分潤率（constants.KOC_COMMISSION_TIERS）
-    #   fixed         廠商自訂：固定一個分潤率
-    #   progressive   廠商自訂：階層式累進，每一段件數各用各的分潤率
+    #   fixed         自行設定：固定一個分潤率
+    #   progressive   照平台預設：階層式累進，每一段件數各用各的分潤率
     # 預設 platform_tier 是為了讓這個欄位加進來之前就存在的活動維持原本的算法；
     # 新建立的活動一律由 vendor_campaign_create 明確寫入 fixed 或 progressive。
     COMMISSION_MODE_CHOICES = [
