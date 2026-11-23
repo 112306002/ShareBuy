@@ -1,0 +1,29 @@
+name: 自動完成到期訂單
+
+# 取代 Render 付費才有的 Cron Job：每天呼叫一次後端的 /cron/completeDueOrders，
+# 把送達超過 7 天、消費者還沒確認收貨的訂單自動完成（建立 KOC 分潤與廠商貨款）。
+# 密鑰存在 GitHub Secrets 的 CRON_TOKEN，要跟後端環境變數 VENDOR_PAYOUT_CRON_TOKEN
+# 設成同一個值，否則後端一律回 403。
+
+on:
+  schedule:
+    # 每天 UTC 18:00（台灣時間凌晨 2 點）
+    - cron: '0 18 * * *'
+  workflow_dispatch: {}  # 可以在 GitHub Actions 頁面手動觸發，方便測試
+
+jobs:
+  complete-due-orders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 呼叫後端自動完成端點
+        run: |
+          http_status=$(curl -s -o response.txt -w "%{http_code}" -X POST \
+            -H "X-Cron-Token: ${{ secrets.CRON_TOKEN }}" \
+            https://sharebuy-backend.onrender.com/api/cron/completeDueOrders)
+          echo "HTTP status: $http_status"
+          cat response.txt
+          if [ "$http_status" -ne 200 ]; then
+            echo "::error::呼叫失敗，HTTP 狀態碼 $http_status"
+            exit 1
+          fi
