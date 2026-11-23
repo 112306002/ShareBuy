@@ -124,6 +124,39 @@ def _sync_auto_completed_orders():
     return completed_count
 
 
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def cron_complete_due_orders(request):
+    """
+    給免費的外部排程服務（GitHub Actions、cron-job.org 之類）定時呼叫，取代 Render
+    要付費才有的 Cron Job：強制跑一次 sync_auto_completed_orders，把送達超過
+    RETURN_REQUEST_WINDOW_DAYS 天、消費者還沒確認收貨的訂單自動完成（建立 KOC 分潤
+    與廠商貨款）。跟 management command `complete_due_orders`是同一套邏輯，只是多一層
+    給外部排程打的 HTTP 介面，兩種排程方式擇一設定即可，重複呼叫也不會重複處理。
+
+    這個路徑刻意不用 vendor/platform/consumer/koc/user 開頭，AuthTokenMiddleware
+    不會要求任何身分 token（見 api/auth_tokens.py 的 RULES），改用 X-Cron-Token
+    這個 header 自己驗證，跟 admin_generate_koc_payouts 的 cron 模式一致。
+    URL: POST /api/cron/completeDueOrders
+    """
+    from django.conf import settings
+
+    cron_token = request.headers.get('X-Cron-Token')
+    expected_token = getattr(settings, 'VENDOR_PAYOUT_CRON_TOKEN', None)
+    if not expected_token or cron_token != expected_token:
+        return Response({
+            'success': False,
+            'err': '未授權：需要有效的 X-Cron-Token',
+        }, status=status.HTTP_403_FORBIDDEN)
+
+    completed_count = sync_auto_completed_orders(force=True)
+    return Response({
+        'success': True,
+        'err': '',
+        'completed_count': completed_count,
+    }, status=status.HTTP_200_OK)
+
+
 # ── 查看訂單 ──
 @api_view(['GET'])
 @permission_classes([AllowAny])

@@ -163,6 +163,13 @@ npm run lint
 
 執行方式：`python manage.py <指令名稱>`，每支指令都支援 `--dry-run`，可以先看會處理哪些資料。
 
+Render 的 Cron Job 要付費，`complete_due_orders` 另外多做了一層 HTTP 介面
+`POST /api/cron/completeDueOrders`，可以用免費的外部排程服務（例如 GitHub Actions
+排程、cron-job.org）定時呼叫，效果跟排程執行 management command 一樣。這個端點不走
+一般的身分驗證，改用 `X-Cron-Token` 這個 header 驗證，要跟後端環境變數
+`VENDOR_PAYOUT_CRON_TOKEN` 設成同一個值，沒設定或帶錯一律回 403。排程設定（例如
+GitHub Actions 的 workflow 檔案）之後再補。
+
 ## 出貨狀態怎麼更新
 
 訂單的出貨狀態（`Order.shipping_status`）只會往前走：待出貨 → 備貨中 → 已出貨 → 已送達。消費者、KOC、廠商三邊看的都是這個欄位。

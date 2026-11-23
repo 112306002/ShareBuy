@@ -110,6 +110,13 @@ _DEFAULT_ADGUARD_API_URL = (
 ADGUARD_API_URL = os.getenv('ADGUARD_API_URL', _DEFAULT_ADGUARD_API_URL).rstrip('/')
 AI_CHECK_SHARED_SECRET = os.getenv('AI_CHECK_SHARED_SECRET', '')
 
+# 給免費的外部排程服務（GitHub Actions、cron-job.org 之類，Render 本身的 Cron Job
+# 要付費）定時呼叫自動化端點用的共用密鑰，帶在 X-Cron-Token header 裡驗證身分。
+# 同一組密鑰給所有「排程觸發」的端點共用（見 api/views/consumer/orders.py 的
+# cron_complete_due_orders、api/views/platform/koc_finance.py 的
+# admin_generate_koc_payouts）。沒設定時這些端點一律拒絕，不會默默放行。
+VENDOR_PAYOUT_CRON_TOKEN = os.getenv('VENDOR_PAYOUT_CRON_TOKEN', '')
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.mysql',

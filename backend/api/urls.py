@@ -119,6 +119,7 @@ from .views.consumer import (
     create_guest,
     create_order,
     view_order,
+    cron_complete_due_orders,
     create_transaction,
     update_payment,
     payment_result,
@@ -492,6 +493,10 @@ urlpatterns = [
     path("shipping/ecpay/status/callback/", shipping.ecpay_logistics_status_callback,),
     path("shipping/ecpay/return/callback/", shipping.ecpay_return_logistics_status_callback,),
     path("vendor/order/createLogistics", vendor.vendor_order_create_logistics,),
-    path("vendor/order/queryLogistics", vendor.vendor_order_query_logistics,)
+    path("vendor/order/queryLogistics", vendor.vendor_order_query_logistics,),
+
+    # 給免費外部排程服務呼叫的自動化端點（見 api/views/consumer/orders.py），路徑刻意
+    # 不用任何角色前綴，不走 AuthTokenMiddleware 的身分驗證，改用自己的 X-Cron-Token 檢查
+    path('cron/completeDueOrders', cron_complete_due_orders, name='cron-complete-due-orders'),
 
 ]
