@@ -10,13 +10,14 @@ import { formatApiError, getErrorMessage } from '../errorMessage';
 import { vendorAuthHeaders } from '../vendorSession'
 import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
 import DescriptionFilesEditor from '../DescriptionFilesEditor'
-import CommissionChoiceField, {
+import CommissionChoiceField from '../CommissionChoiceField'
+import {
   COMMISSION_SETTING_PLATFORM,
   DEFAULT_CUSTOM_COMMISSION_RANGE,
   commissionChoiceFromApi,
   commissionChoicePayload,
   customCommissionRateError,
-} from '../CommissionChoiceField'
+} from '../commissionChoice'
 
 
 // 取得今天的日期字串 (YYYY-MM-DD)，用於防呆與排程判斷
