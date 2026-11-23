@@ -1274,8 +1274,18 @@ class TaxFormTests(TestCase):
     def make_undeclared_earning(self, amount=2000):
         # Earnings.kocmission 只是為了讓這筆分潤看起來來自哪個案件，彙總邏輯本身
         # 只看 user + remuneration_form__isnull，跟案件無關。
+        # 要掛一筆送達超過 7 天的訂單——申報勞報單只看已過鑑賞期（送達起算
+        # RETURN_REQUEST_WINDOW_DAYS 天）的分潤，沒有 order 或 order 還在鑑賞期內的
+        # 分潤不會被算進「未申報」，見 api/views/koc/tax_forms.py 的 _declarable_earnings_qs。
         mission = self.make_mission(stage="completed")
-        return Earnings.objects.create(user=self.user, kocmission=mission, amount=amount, status="withdrawable")
+        order = Order.objects.create(
+            user=self.user, total_amount=Decimal("1000"), order_status="completed",
+            payment_status="paid", shipping_status="delivered",
+            delivered_at=timezone.now() - timedelta(days=10),
+        )
+        return Earnings.objects.create(
+            user=self.user, kocmission=mission, order=order, amount=amount, status="withdrawable",
+        )
 
     def submit_file(self, name="signed.pdf", content=b"%PDF-1.4 signed tax form", user_id=None):
         return self.client.post(

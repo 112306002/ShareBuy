@@ -1,10 +1,13 @@
 """
 財務頁 KOC 分潤：摘要（可產生撥款／勞報單審核中／被退回／尚未申報）與「產生本期 KOC 撥款」按鈕。
 """
+from datetime import timedelta
+from decimal import Decimal
+
 from django.test import TestCase
 from django.utils import timezone
 
-from api.models import KOC, Admins, Earnings, KocWallet, Payouts, RemunerationForm, User
+from api.models import KOC, Admins, Earnings, KocWallet, Order, Payouts, RemunerationForm, User
 from api.test_auth_helpers import AuthClient
 
 
@@ -22,7 +25,14 @@ class KocPayoutSummaryTest(TestCase):
                                                    cloud_link_url='https://drive.google.com/x', submitted_at=timezone.now())
             Earnings.objects.create(user=user, amount=balance - undeclared, status='withdrawable', remuneration_form=form)
         if undeclared:
-            Earnings.objects.create(user=user, amount=undeclared, status='withdrawable')
+            # 要掛一筆送達超過 7 天的訂單，不然會被當成還在鑑賞期內（pending_inspection），
+            # 不會算進「未申報」，見 api/views/koc/tax_forms.py 的 _declarable_earnings_qs。
+            order = Order.objects.create(
+                user=user, total_amount=Decimal(str(undeclared)), order_status='completed',
+                payment_status='paid', shipping_status='delivered',
+                delivered_at=timezone.now() - timedelta(days=10),
+            )
+            Earnings.objects.create(user=user, order=order, amount=undeclared, status='withdrawable')
         return koc
 
     def test_summary_and_generate(self):
