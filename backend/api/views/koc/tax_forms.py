@@ -1,5 +1,6 @@
 """勞務報酬單：未申報金額、申報資料、上傳與下載勞報單檔案"""
 import logging
+from datetime import timedelta
 
 from api.account_security import require_password
 from api.bank_accounts import (
@@ -8,7 +9,7 @@ from api.bank_accounts import (
 )
 from django.utils import timezone
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from rest_framework import serializers
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
@@ -17,6 +18,7 @@ from rest_framework import status as http_status
 from api.models import KOC, Earnings, RemunerationForm, RemunerationFormFile
 from ..constants import (
     REMUNERATION_SERVICE_CONTENT,
+    RETURN_REQUEST_WINDOW_DAYS,
 )
 from api.tax_form_files import (
     TaxFormFileError,
@@ -29,16 +31,50 @@ from api.tax_form_files import (
 logger = logging.getLogger(__name__)
 
 
-def _get_undeclared_amount(koc):
+def _undeclared_earnings_qs(koc):
     """
-    這個 KOC 目前有多少分潤還沒被納入任何一張勞務報酬單。
-    只算 withdrawable（已經計入 KocWallet.balance_available）的分潤——pending 是改制前
-    的舊資料殘留，現在的分潤建立時一律直接是 withdrawable，不會再有新的 pending。
-    不過濾的話，舊的 pending 分潤會被算進申報金額，但它根本沒進可提領餘額，審核通過後
-    用 balance_available 反推確定撥款金額時就會對不起來（申報的比實際能撥款的多）。
+    這個 KOC 還沒掛到任何勞務報酬單上的分潤。只算 withdrawable（已經計入
+    KocWallet.balance_available）的分潤——pending 是改制前的舊資料殘留，現在的分潤
+    建立時一律直接是 withdrawable，不會再有新的 pending。不過濾的話，舊的 pending
+    分潤會被算進申報金額，但它根本沒進可提領餘額，審核通過後用 balance_available
+    反推確定撥款金額時就會對不起來（申報的比實際能撥款的多）。
     """
     return Earnings.objects.filter(
         user=koc.user, remuneration_form__isnull=True, status='withdrawable'
+    )
+
+
+def _inspection_window_cutoff():
+    """訂單送達時間早於這個時點，鑑賞期（RETURN_REQUEST_WINDOW_DAYS 天）就已經過了。"""
+    return timezone.now() - timedelta(days=RETURN_REQUEST_WINDOW_DAYS)
+
+
+def _declarable_earnings_qs(koc):
+    """
+    這個 KOC 可以拿去申報勞務報酬單的分潤：還沒掛到任何勞報單、withdrawable，
+    且對應訂單已經過了鑑賞期（送達起算 RETURN_REQUEST_WINDOW_DAYS 天）。鑑賞期內
+    還有被消費者退貨、分潤被收回的風險，不能讓 KOC 先申報、簽名送出去才發現這筆
+    錢其實保不住——delivered_at 沒填的（理論上不會發生，完成訂單前一定要先送達）
+    保守當作鑑賞期還沒過，一律不給申報。
+    """
+    return _undeclared_earnings_qs(koc).filter(
+        order__delivered_at__isnull=False,
+        order__delivered_at__lte=_inspection_window_cutoff(),
+    )
+
+
+def _get_undeclared_amount(koc):
+    """已過鑑賞期、可以申報的分潤加總（見 _declarable_earnings_qs）。"""
+    return _declarable_earnings_qs(koc).aggregate(total=Sum('amount'))['total'] or 0
+
+
+def _get_pending_inspection_amount(koc):
+    """
+    訂單已完成、分潤已入帳，但對應訂單還在鑑賞期（送達起算 RETURN_REQUEST_WINDOW_DAYS
+    天）內，還有被退貨收回的風險，所以還不能申報勞務報酬單。
+    """
+    return _undeclared_earnings_qs(koc).filter(
+        Q(order__delivered_at__isnull=True) | Q(order__delivered_at__gt=_inspection_window_cutoff())
     ).aggregate(total=Sum('amount'))['total'] or 0
 
 
@@ -79,10 +115,10 @@ def get_tax_form_data(request):
     URL: /koc/mission/taxFormData?User_id=xxx&form_id=1（form_id 可省略）
 
     帶 form_id：查看某一張「已經送出過」的勞報單當時申報的金額與時間。
-    不帶 form_id：預覽「現在馬上申報／重新提交的話」會是多少錢——目前所有還沒申報過的
-    分潤加總，若剛好有一張被退回、待重新提交的單，會一併加上那張單的金額（跟
-    submit_tax_form_file 重新提交時的合併邏輯一致），給 KOC 在正式送出檔案前
-    先把單子印出來看金額用。
+    不帶 form_id：預覽「現在馬上申報／重新提交的話」會是多少錢——目前所有還沒申報過、
+    且已經過了鑑賞期（可申報，見 _get_undeclared_amount）的分潤加總，若剛好有一張
+    被退回、待重新提交的單，會一併加上那張單的金額（跟 submit_tax_form_file 重新
+    提交時的合併邏輯一致），給 KOC 在正式送出檔案前先把單子印出來看金額用。
 
     只回傳系統裡目前有的資料；身分證字號、代扣稅額、二代健保費、執行業務代號
     這些系統沒有收集或不計算的欄位，前端會顯示成空白手填欄位。
@@ -139,14 +175,16 @@ def get_tax_form_data(request):
 def submit_tax_form_file(request):
     """
     KOC 申報勞務報酬單：上傳簽好的勞報單檔案（multipart：User_id、file），
-    把「目前所有還沒申報過的分潤」加總成一筆金額，開一張新的單。
+    把「目前所有已過鑑賞期、還沒申報過的分潤」（見 _declarable_earnings_qs）加總成
+    一筆金額，開一張新的單。還在鑑賞期內的分潤有被退貨收回的風險，不會被算進來。
     URL: /koc/mission/submitTaxFormFile
 
     檔案存在 R2 私有空間，每次提交都新增一筆 RemunerationFormFile（舊的保留）。
     同時間只能有一張進行中的單：如果上一張還在審核中，不能再開新的；如果上一張被
     退回，只能在同一張單上重新提交（換檔案、重新送審）——這時候會順便把退回期間
-    新累積的未申報分潤一起併進這張單，金額可能因此變大。回傳的 amount_changed
-    會標示金額是否因此變動，前端要提醒 KOC 金額變了的話記得重新列印、簽名。
+    新累積、且已過鑑賞期的未申報分潤一起併進這張單，金額可能因此變大。回傳的
+    amount_changed 會標示金額是否因此變動，前端要提醒 KOC 金額變了的話記得重新
+    列印、簽名。
     """
     user_id = request.data.get('User_id')
     if not user_id:
@@ -166,9 +204,7 @@ def submit_tax_form_file(request):
     if open_form and open_form.status == 'pending_review':
         return Response({'success': False, 'err': '您已有一張審核中的勞務報酬單，請等候審核結果'}, status=http_status.HTTP_400_BAD_REQUEST)
     # 先擋掉一定會失敗的申報，避免白白把檔案傳上 R2
-    if not open_form and not Earnings.objects.filter(
-        user=koc.user, remuneration_form__isnull=True, status='withdrawable'
-    ).exists():
+    if not open_form and not _declarable_earnings_qs(koc).exists():
         return Response({'success': False, 'err': '目前沒有可申報的分潤'}, status=http_status.HTTP_400_BAD_REQUEST)
 
     bank_changed = False
@@ -226,9 +262,7 @@ def submit_tax_form_file(request):
             form = RemunerationForm.objects.select_for_update().get(pk=open_form.pk)
             previous_amount = form.amount
 
-            newly_undeclared = Earnings.objects.select_for_update().filter(
-                user=koc.user, remuneration_form__isnull=True, status='withdrawable'
-            )
+            newly_undeclared = _declarable_earnings_qs(koc).select_for_update()
             additional = newly_undeclared.aggregate(total=Sum('amount'))['total'] or 0
 
             if additional > 0:
@@ -253,9 +287,7 @@ def submit_tax_form_file(request):
         with transaction.atomic():
             # 用 select_for_update 鎖住還沒申報過的分潤，避免跟同一時間另一次
             # 申報請求重複計入同一筆分潤
-            undeclared_earnings = Earnings.objects.select_for_update().filter(
-                user=koc.user, remuneration_form__isnull=True, status='withdrawable'
-            )
+            undeclared_earnings = _declarable_earnings_qs(koc).select_for_update()
             total = undeclared_earnings.aggregate(total=Sum('amount'))['total'] or 0
 
             if total <= 0:

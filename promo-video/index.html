@@ -126,7 +126,10 @@ const ads=[];
 
 // ---------- subtitles ----------
 const SUBS=[[0.6,4.8,'今天又滑過幾則廣告？',"How many ads did you scroll past today?"],[5.6,11.8,'你真正會買的，是朋友說好用的那個',"What you actually buy is what a friend says works"],[12.6,16.8,'品牌，找不到真實的聲音',"Brands can't find genuine voices"],
-  [17.6,21.8,'小創作者，接不到合作',"Small creators can't land collaborations"],[22.6,25.9,'消費者，不知道該相信誰',"Shoppers don't know who to trust"],[26.7,30.8,'如果把三個人連在一起呢？',"What if we connected all three?"],[36.6,39.5,'Discover｜發現你喜歡的品牌',"*Discover* the brands you love"]];
+  [17.6,21.8,'小創作者，接不到合作',"Small creators can't land collaborations"],[22.6,25.9,'消費者，不知道該相信誰',"Shoppers don't know who to trust"],[26.7,30.8,'如果把三個人連在一起呢？',"What if we connected all three?"],[36.6,39.5,'Discover｜故事，從一次購物開始',"*Discover* — it all starts with one purchase"]];
+// 字標那段在動畫時間軸上是停格（35.5 秒），所以這兩句改用「輸出秒數」計時（render 的第二個參數）
+const OUT_SUBS=[[21.0,24.5,'ShareBuy，用真心推薦把三方連在一起',"ShareBuy connects all three through genuine recommendations"],
+  [24.7,28.3,'品牌找到真實聲音，消費者買得安心，分享的人也有回饋',"Brands find real voices, shoppers buy with confidence, and sharers get rewarded"]];
 
 // ---------- frame ----------
 function setLine(el,pts,drawP=1,op=1){
@@ -149,7 +152,7 @@ function mainState(t){
   return [xf(S.CART,540,780,lerp(1,0.55,k),0,lerp(0,40,k)),1];
 }
 let mainOp=1;
-window.render=function(t){
+window.render=function(t,tOut){   // t＝動畫時間軸；tOut＝輸出秒數（OUT_SUBS 用）
   $('turb').setAttribute('seed',1+Math.floor(t*8)%5);
 
   // main line
@@ -206,8 +209,13 @@ window.render=function(t){
   // subtitle
   // 字幕：[開始秒, 結束秒, 中文, 英文]；英文的 *字* 會變成金色斜體
   const sub=$('sub'), en=$('subEn');let shown=false;
-  for(const [a,b,txt,txtEn] of SUBS){ if(t>=a&&t<b){const fi=easeOut(prog(t,a,a+0.4)),fo=1-prog(t,b-0.3,b);
+  const subList=SUBS.map(s=>[...s,t]).concat(OUT_SUBS.map(s=>[...s,tOut]));
+  for(const [a,b,txt,txtEn,tt] of subList){ if(tt>=a&&tt<b){const fi=easeOut(prog(tt,a,a+0.4)),fo=1-prog(tt,b-0.3,b);
       if(sub.textContent!==txt){sub.textContent=txt;en.textContent='';
+        const len=[...txt].reduce((n,c)=>n+(c.charCodeAt(0)<128?0.55:1),0);          // 太長自動縮小（英數字算半格）
+        sub.setAttribute('font-size',Math.min(54,Math.floor(980/len)-3));
+        const lenEn=(txtEn||'').replace(/\*/g,'').length;
+        en.setAttribute('font-size',Math.min(32,Math.floor(980/(lenEn*0.5+1))));
         (txtEn||'').split(/(\*[^*]+\*)/).filter(Boolean).forEach(seg=>{const ts=document.createElementNS(NS,'tspan');
           if(seg.startsWith('*')){ts.textContent=seg.slice(1,-1);ts.setAttribute('fill','#A8803A');ts.setAttribute('font-style','italic');}else ts.textContent=seg;
           en.appendChild(ts);});}
@@ -227,7 +235,7 @@ if(!location.search.includes('render')){
   const fit=()=>{const k=Math.min(innerWidth/1080,innerHeight/1920);svg.style.width=1080*k+'px';svg.style.height=1920*k+'px';svg.style.margin='0 auto';};
   addEventListener('resize',fit);fit();
   const t0=performance.now();
-  (function loop(now){render(toOrig(((now-t0)/1000)%31));requestAnimationFrame(loop);})(t0);
+  (function loop(now){const s=((now-t0)/1000)%31;render(toOrig(s),s);requestAnimationFrame(loop);})(t0);
 }
 </script>
 </body></html>

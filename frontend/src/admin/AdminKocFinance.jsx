@@ -609,8 +609,8 @@ export default function AdminKocFinance() {
 
             <SummaryCard
               title="尚未申報／被退回"
-              value={(kocSummary?.undeclared?.amount ?? 0) + (kocSummary?.rejected?.amount ?? 0)}
-              hint={`還沒交勞報單 ${money(kocSummary?.undeclared?.amount ?? 0)}・勞報單被退回 ${money(kocSummary?.rejected?.amount ?? 0)}，要等 KOC 申報或重新上傳`}
+              value={(kocSummary?.pending_inspection?.amount ?? 0) + (kocSummary?.undeclared?.amount ?? 0) + (kocSummary?.rejected?.amount ?? 0)}
+              hint={`分潤保留中 ${money(kocSummary?.pending_inspection?.amount ?? 0)}・還沒交勞報單 ${money(kocSummary?.undeclared?.amount ?? 0)}・勞報單被退回 ${money(kocSummary?.rejected?.amount ?? 0)}，要等鑑賞期過、KOC 申報或重新上傳`}
               icon={ReceiptText}
             />
           </div>
@@ -629,7 +629,8 @@ export default function AdminKocFinance() {
                     <span className="font-bold text-ink">{item.koc_name || item.koc_id}</span>
                     <span className="text-muted">
                       {item.reason}
-                      {item.undeclared_amount ? `・未申報 ${money(item.undeclared_amount)}` : ''}
+                      {item.pending_inspection_amount ? `・分潤保留中 ${money(item.pending_inspection_amount)}` : ''}
+                      {item.undeclared_amount ? `・待申報 ${money(item.undeclared_amount)}` : ''}
                       {item.unapproved_amount ? `・未核准 ${money(item.unapproved_amount)}` : ''}
                       {item.amount ? `・${money(item.amount)}` : ''}
                     </span>

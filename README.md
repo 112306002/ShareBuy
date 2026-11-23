@@ -156,6 +156,7 @@ npm run lint
 | 指令 | 用途 |
 |---|---|
 | `expire_return_shipments` | 退貨超過 7 天寄件期限仍未寄出，自動取消（7-ELEVEN 會先向綠界確認是否其實已寄出） |
+| `complete_due_orders` | 送達滿 7 天仍未確認收貨的訂單自動完成，建立廠商貨款與 KOC 分潤（跟上面「打開訂單頁面」的 lazy job 共用同一套邏輯，差別是這支不依賴使用者行為觸發，可以排程當保底） |
 | `mark_overdue_publishing` | 待發佈超過 7 天仍未交貼文連結的任務，標記為曾逾期（計入 KOC 失信紀錄） |
 | `cleanup_click_history` | 刪除超過 90 天的每日點擊資料（終身累積點擊數不受影響） |
 | `hash_admin_passwords` | 把舊的平台管理員明碼密碼改成雜湊 |

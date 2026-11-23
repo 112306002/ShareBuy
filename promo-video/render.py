@@ -14,7 +14,9 @@ with sync_playwright() as p:
     pg.goto('file://'+os.path.abspath(page)+'?render'); pg.wait_for_function('window.ready===true'); pg.evaluate('document.fonts.ready')
     n=round((b-a)*30)
     for i in range(n):
-        pg.evaluate(f'render({tmap(a+i/30):.5f})'); ff.stdin.write(pg.screenshot(type='jpeg',quality=92))
+        # 第二個參數＝輸出秒數（index.html 的 OUT_SUBS 用）
+        pg.evaluate(f'render({tmap(a+i/30):.5f},{a+i/30:.5f})'); ff.stdin.write(pg.screenshot(type='jpeg',quality=92))
     br.close()
 ff.stdin.close()
 if ff.wait()==0: os.rename(tmp,out); print('ok',out,n)
+else: sys.exit('ffmpeg 輸出失敗：'+out)

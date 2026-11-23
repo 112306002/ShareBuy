@@ -6,8 +6,9 @@ import TaxFormModal from './TaxFormModal';
 export default function EarningsPage({ onDetail, onTaxFormRecords, onPayoutRecords }) {
   const user_id = localStorage.getItem('userId'); // 每次渲染重新讀取，避免登入前就被凍結
   const [loading, setLoading] = useState(true);
-  // 分潤依申報/審核進度分三類；確定撥款金額才是平台下次撥款作業會真的匯出去的錢。
+  // 分潤依鑑賞期／申報/審核進度分四類；確定撥款金額才是平台下次撥款作業會真的匯出去的錢。
   const [confirmedAmount, setConfirmedAmount] = useState(0);
+  const [pendingInspectionAmount, setPendingInspectionAmount] = useState(0);
   const [undeclaredAmount, setUndeclaredAmount] = useState(0);
   const [unapprovedAmount, setUnapprovedAmount] = useState(0);
   // 目前「進行中」的勞報單（審核中，或被退回還沒重新送出），跟 koc.py 的
@@ -24,6 +25,7 @@ export default function EarningsPage({ onDetail, onTaxFormRecords, onPayoutRecor
       ]);
       if (totalRes.data.success) {
         setConfirmedAmount(totalRes.data.confirmed_amount || 0);
+        setPendingInspectionAmount(totalRes.data.pending_inspection_amount || 0);
         setUndeclaredAmount(totalRes.data.undeclared_amount || 0);
         setUnapprovedAmount(totalRes.data.unapproved_amount || 0);
       }
@@ -77,12 +79,17 @@ export default function EarningsPage({ onDetail, onTaxFormRecords, onPayoutRecor
                 <span className="text-xs md:text-sm font-bold tracking-widest text-muted">我的分潤</span>
               </div>
 
-              {/* 分潤依申報/審核進度分三類，避免 KOC 以為所有分潤都已經確定撥款 */}
-              <div className="grid grid-cols-3 gap-2 md:gap-4 mb-4 md:mb-6">
+              {/* 分潤依鑑賞期／申報/審核進度分四類，避免 KOC 以為所有分潤都已經確定撥款 */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-4 mb-4 md:mb-6">
                 <div className="bg-mist border border-edge rounded-xl md:rounded-2xl px-2 py-3 md:px-4 md:py-5 text-center">
-                  <p className="text-[9px] md:text-xs font-bold text-muted mb-1 md:mb-2">未申報金額</p>
+                  <p className="text-[9px] md:text-xs font-bold text-muted mb-1 md:mb-2">分潤保留中</p>
+                  <p className="text-sm md:text-xl font-black text-ink">NT$ {pendingInspectionAmount.toLocaleString()}</p>
+                  <p className="text-[8px] md:text-[10px] text-muted leading-relaxed mt-1 md:mt-2">訂單尚在7天鑑賞期，過後才能申報</p>
+                </div>
+                <div className="bg-mist border border-edge rounded-xl md:rounded-2xl px-2 py-3 md:px-4 md:py-5 text-center">
+                  <p className="text-[9px] md:text-xs font-bold text-muted mb-1 md:mb-2">待申報金額</p>
                   <p className="text-sm md:text-xl font-black text-ink">NT$ {undeclaredAmount.toLocaleString()}</p>
-                  <p className="text-[8px] md:text-[10px] text-muted leading-relaxed mt-1 md:mt-2">尚未填寫勞報單</p>
+                  <p className="text-[8px] md:text-[10px] text-muted leading-relaxed mt-1 md:mt-2">已過鑑賞期，尚未填寫勞報單</p>
                 </div>
                 <div className="bg-mist border border-edge rounded-xl md:rounded-2xl px-2 py-3 md:px-4 md:py-5 text-center">
                   <p className="text-[9px] md:text-xs font-bold text-muted mb-1 md:mb-2">已申報待確認</p>
@@ -107,7 +114,13 @@ export default function EarningsPage({ onDetail, onTaxFormRecords, onPayoutRecor
                   className="w-full mb-2 flex items-center justify-center gap-2 bg-brand text-white px-6 py-3.5 md:py-4 rounded-xl md:rounded-2xl text-xs md:text-sm font-bold tracking-widest hover:bg-brand-dark hover:-translate-y-1 transition-all active:translate-y-0 shadow-md disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:translate-y-0"
                 >
                   <FileSignature size={16} className="md:w-[18px] md:h-[18px]" />
-                  {isResubmit ? '重新提交勞務報酬單' : canDeclare ? '填寫勞務報酬單' : '目前沒有可申報的分潤'}
+                  {isResubmit
+                    ? '重新提交勞務報酬單'
+                    : canDeclare
+                      ? '填寫勞務報酬單'
+                      : pendingInspectionAmount > 0
+                        ? '分潤尚在鑑賞期，過後才能申報'
+                        : '目前沒有可申報的分潤'}
                 </button>
               )}
               {isResubmit && openForm.reject_reason && (
@@ -148,7 +161,7 @@ export default function EarningsPage({ onDetail, onTaxFormRecords, onPayoutRecor
 
           {/* 輔助說明小提示 */}
           <p className="text-[10px] md:text-xs font-bold text-muted text-left md:text-center mt-6 md:mt-8 px-2">
-            ※ 使用您優惠碼的訂單完成後，分潤會立即入帳；請記得申報勞務報酬單，審核通過後會於下次撥款作業自動撥款，不需要自行申請提領。
+            ※ 使用您優惠碼的訂單完成後，分潤會立即入帳；但訂單送達後 7 天內仍在鑑賞期，須等鑑賞期過後才能申報勞務報酬單。審核通過後會於下次撥款作業自動撥款，不需要自行申請提領。
           </p>
 
         </div>

@@ -56,6 +56,17 @@
     <g id="people"></g>
   </g>
 
+  <!-- 身分標籤（手機框左上角外面）：消費者 → KOC → 朋友 → KOC -->
+  <g id="role">
+    <g filter="url(#ink)" fill="none" stroke="#6E64AF" stroke-linecap="round" stroke-linejoin="round">
+      <path id="rolePill" stroke-width="5" pathLength="1"/>
+      <path id="roleHead" stroke-width="4.5" pathLength="1"/>
+      <path id="roleBody" stroke-width="4.5" pathLength="1"/>
+    </g>
+    <text id="roleZh" y="245" font-size="36" font-weight="700" fill="#504785" letter-spacing="2" opacity="0"></text>
+    <text id="roleEn" y="244" font-size="24" font-weight="500" fill="#6B6780" letter-spacing="0.5" opacity="0"></text>
+  </g>
+
   <!-- 貼文卡片角落的優惠碼（金色＝錢） -->
   <g id="cardTag" opacity="0">
     <rect x="-80" y="-25" width="160" height="50" rx="25" fill="#F5EAD0" stroke="#A8803A" stroke-width="3"/>
@@ -93,31 +104,39 @@
 <script>
 // ================= 要改的地方 =================
 // 各鏡頭的開始秒數（改長短就改這裡，後面的時間都用它們推算；sound.py 開頭的同名常數要一起改）
-const T9=0, T10=13.6, T10A=17.8, T10B=30.9, T11=34.5, T13A=48.1, T13=61.9, T14=67.9, T15=72.9, T16=77.9, TB=84.9, T17=88.4, T18=97.2;
-const DURATION=T18+16;      // 約 113.2 秒
+const T9=0, T10=13.6, T10A=17.8, T10B=33.85, T11=37.45, T13A=54.05, T13=67.85, T14=73.85, T15=78.85, T16=83.85, TB=90.85, T17=94.35, T18=103.15;
+const DURATION=T18+16;      // 約 119.2 秒
 
 // 發表會資訊（日期、地點確定後填這裡）
 const EVENT={title:'政大資管 2026 專題發表會', team:'第 3A 組', when:'12/7（一）　｜　政大商學院一樓'};
 const COUPON='SHARE88';   // 貼文卡片上的示範優惠碼
 
 // 字幕：[開始秒, 結束秒, 中文, 英文]；*字* 會變成金色斜體（中英文都適用）
-const SUBS=[[-1,0.4,'Discover｜發現你喜歡的品牌',"*Discover* the brands you love"],
+const SUBS=[[-1,0.4,'Discover｜故事，從一次購物開始',"*Discover* — it all starts with one purchase"],
   [1.0,T10-0.4,'某天，隨手買了一樣東西',"One day, you bought something on a whim"],                    // 鏡 9  UI：隨手買
   [T10+0.4,T10A+0.3,'用了一陣子，發現意外地好用',"After a while, it turned out surprisingly good"],         // 鏡 10 包裹打開、愛心越來越大 → 飄回手機
-  [T10A+0.6,T10A+7.4,'剛好看到 ShareBuy 的 KOC 計畫',"Then you came across ShareBuy's KOC program"],
-  [T10A+7.6,T10B-0.2,'想讓更多人知道它有多好',"You want more people to know how good it is"],  // 鏡 10a UI：KOC 介紹頁 → 立即免費申請 → 填表送出
+  [T10A+0.6,T10A+3.5,'剛好看到 ShareBuy 的 KOC 計畫',"Then you came across ShareBuy's KOC program"],
+  [T10A+3.7,T10A+8.0,'KOC，就是真的用過、願意分享的一般消費者',"A KOC is an everyday shopper who shares what they've really used"],
+  [T10A+8.2,T10B-0.2,'就像你，想讓更多人知道它有多好',"Just like you — you want more people to know how good it is"],  // 鏡 10a UI：KOC 介紹頁 → 立即免費申請 → 填表送出
   [T10B+0.2,T11-0.2,'於是，你成為了 ShareBuy 的 KOC',"And so, you became a ShareBuy KOC"],          // 鏡 10b UI：KOC 主畫面（紫線圈身分別 KOC）＋框外鈴鐺
-  [T11+0.4,T11+8.0,'接案列表裡，就有你買過的它',"The product you bought is right there in your task list"],                // 鏡 11 UI：接案申請（列表裡就是剛買的那個）
-  [T11+8.4,T13A-0.2,'申請後拿到你的專屬優惠碼',"Apply and get your own coupon code"],                  // 鏡 12 UI：優惠碼
-  [T13A+0.3,T13A+5.4,'寫好文案，AI 幫你檢查用語',"Write your post, and AI checks the wording"],        // 鏡 13a UI：文案撰寫區 → 貼上 → AI 文案檢測
+  [T11+0.4,T11+2.9,'現在，你可以幫品牌推薦商品',"Now you can recommend products for brands"],
+  [T11+3.1,T11+11.0,'而你用過的那個，也在等你推薦',"And the one you've used is waiting for you too"],                // 鏡 11 UI：接案申請（列表裡就是剛買的那個）
+  [T11+11.4,T13A-0.2,'申請通過後，就能拿到專屬優惠碼',"Once approved, you get your own coupon code"],                  // 鏡 12 UI：優惠碼
+  [T13A+0.3,T13A+5.4,'寫好推薦文案，AI 幫你檢查用語',"Write your recommendation, and AI checks the wording"],        // 鏡 13a UI：文案撰寫區 → 貼上 → AI 文案檢測
   [T13A+5.6,T13-0.2,'標出有風險的句子，也給修改建議',"It flags risky sentences and suggests better ones"],     // 鏡 13a UI：檢測結果 → 可以改用的說法 → 儲存草稿
   [T13+0.6,T14-0.2,'Share｜用你的方式分享到社群',"*Share* it on social media, your way"],          // 鏡 13 貼文卡片
-  [T14+0.6,T15-0.2,'貼上連結，開始推廣',"Paste the link and start promoting"],                  // 鏡 14 UI：上傳連結
+  [T14+0.6,T15-0.2,'把貼文連結傳回 ShareBuy，推廣成效就會開始記錄',"Send your post link back to ShareBuy, and your results start being tracked"],                  // 鏡 14 UI：上傳連結
   [T15+0.6,T16-0.2,'一則推薦，傳到朋友手上',"One recommendation reaches a friend"],              // 鏡 15 飛到朋友手機
   [T16+0.6,TB-0.2,'朋友用你的優惠碼下單',"Your friend orders with your coupon code"],                 // 鏡 16 UI：朋友結帳
   [TB+0.4,T17-0.1,'每一則推薦，都來自真的用過的人',"Every recommendation comes from someone who really used it"],       // 加分：朋友也喜歡，繞成一圈
   [T17+0.3,T18-0.2,'*Earn*｜真心推薦，也被回饋',"*Earn* — genuine recommendations, genuinely rewarded"],          // 鏡 17 UI：成效分析 → 我的收益
   [T18+0.6,T18+6.3,'我們做了一個讓推薦變真實的平台',"We built a platform that makes recommendations real"]]; // 鏡 18 團隊
+
+// 身分標籤：[開始, 結束, 中文, 英文]；只在手機螢幕出現時顯示（畫在框外左上角）
+const ROLES=[[1.0,T10B+0.45,'消費者','Shopper'],   // 鏡 9–10a：新帳號
+  [T10B+0.45,T16,'KOC',''],                          // 鏡 10b 起：和截圖裡的「身分別 KOC」同時換掉
+  [T16,T17,'朋友','Friend'],                          // 鏡 16：朋友的帳號
+  [T17,1e9,'KOC','']];                                // 鏡 17：回到 KOC
 
 // UI 錄屏時段：[開始, 結束]，前後各 0.3 秒從白色淡入／淡出
 const SCREENS=[[1.0,T10],[T10A+0.2,T13],[T14+0.9,T15],[T16+1.0,TB],[T17+2.6,T18]];  // 10a→10b→11→12 是同一段連續錄屏
@@ -127,11 +146,11 @@ const CLICKS=[
   // 鏡 9（對準錄屏 9-1、9-2，見 compose.py --map）：點商品 → 選紅色 → 選一入 → 立即訂購 → 選 iPASS → 前往付款
   {t:2.05,y:1005,side:'L'},{t:3.10,y:1005,side:'L'},{t:3.70,y:1093,side:'L'},{t:4.85,y:1175,side:'R'},{t:7.45,y:850,side:'L'},{t:9.65,y:954,side:'R'},
   // 鏡 10a（對準錄屏 10a、10b，見 compose.py --map）：看看怎麼開始 → 立即免費申請 → 確認送出申請
-  {t:T10A+1.02,y:863,side:'L'},{t:T10A+9.70,y:1018,side:'R'},{t:T10A+11.74,y:1051,side:'L'},
+  {t:T10A+1.02,y:863,side:'L'},{t:T10A+12.65,y:1018,side:'R'},{t:T10A+14.69,y:1051,side:'L'},
   // 鏡 10b 沒有點擊：KOC 主畫面截圖，紫線圈「身分別 KOC」畫在截圖裡（koc_badge.py）
   // 鏡 11–12（對準錄屏 11、12）：申請案件 → 勾兩個同意 → 確認並申請任務 → 上傳作品連結 → 複製推廣連結
-  {t:T11+2.60,y:1126,side:'R'},{t:T11+4.84,y:1039,side:'L'},{t:T11+5.34,y:1104,side:'L'},{t:T11+6.29,y:1177,side:'R'},
-  {t:T11+8.21,y:1128,side:'R'},{t:T11+9.24,y:791,side:'R'},
+  {t:T11+5.60,y:1126,side:'R'},{t:T11+7.84,y:1039,side:'L'},{t:T11+8.34,y:1104,side:'L'},{t:T11+9.29,y:1177,side:'R'},
+  {t:T11+11.21,y:1128,side:'R'},{t:T11+12.24,y:791,side:'R'},
   // 鏡 13a（對準錄屏 13a-1、13a-2）：文案撰寫區 → 貼上 → AI 文案檢測 → 儲存草稿
   {t:T13A+0.85,y:892,side:'L'},{t:T13A+1.43,y:532,side:'L'},{t:T13A+3.45,y:908,side:'R'},{t:T13A+12.60,y:1164,side:'R'},
   {t:T14+2.40,y:593,side:'L'},{t:T14+3.08,y:737,side:'R'},                          // 鏡 14（錄屏 14）：貼上連結 → 確認上傳作品連結
@@ -354,6 +373,23 @@ window.render=function(t){
   const so=screenOn(t);
   $('screen').setAttribute('opacity',so);
   if(location.search.includes('guide')) $('guide').setAttribute('opacity',so);
+
+  // 身分標籤：跟著螢幕淡入淡出；換身分時舊的先淡出，新的重新畫出來
+  const role=ROLES.find(r=>t>=r[0]&&t<r[1]);
+  if(role&&so>0){
+    const [ra,rb,zh,enR]=role, rp=easeOut(prog(t,ra,ra+0.5)), rfo=1-prog(t,rb-0.25,rb), rop=so*rfo;
+    const zEl=$('roleZh'), eEl=$('roleEn'), X0=270, CY=232, H=66;
+    if(zEl.textContent!==zh){zEl.textContent=zh;eEl.textContent=enR;}
+    zEl.setAttribute('x',X0+64); const zw=zEl.getComputedTextLength();
+    eEl.setAttribute('x',X0+64+zw+14); const ew=enR?eEl.getComputedTextLength()+14:0;
+    const W=64+zw+ew+28;
+    $('rolePill').setAttribute('d',phone(X0+W/2,CY,W,H,H/2,'top'));
+    $('roleHead').setAttribute('d',circleD(X0+36,CY-9,8));
+    $('roleBody').setAttribute('d',`M${X0+21} ${CY+19} Q${X0+36} ${CY-3} ${X0+51} ${CY+19}`);
+    setDraw($('rolePill'),rp,rop);setDraw($('roleHead'),easeOut(prog(t,ra+0.2,ra+0.5)),rop);setDraw($('roleBody'),easeOut(prog(t,ra+0.3,ra+0.6)),rop);
+    const top=rop*prog(t,ra+0.25,ra+0.6);
+    zEl.setAttribute('opacity',top);eEl.setAttribute('opacity',top);
+  } else {['rolePill','roleHead','roleBody'].forEach(id=>setDraw($(id),0));$('roleZh').setAttribute('opacity',0);$('roleEn').setAttribute('opacity',0);}
 
   // 鏡 10：包裹打開、冒出愛心 → 愛心越來越大、跳兩下 → 飄回手機
   const boxOn=t>=T10+0.9&&t<T10+3.5, bfade=1-prog(t,T10+3.2,T10+3.5);
