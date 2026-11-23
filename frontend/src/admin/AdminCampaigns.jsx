@@ -10,13 +10,14 @@ import {
   delistAdminCampaign, relistAdminCampaign,
 } from '../api/platform'
 import { useToast } from '../vendor/components/ui/Toast'
-import CommissionChoiceField, {
+import CommissionChoiceField from '../CommissionChoiceField'
+import {
   COMMISSION_SETTING_CUSTOM,
   COMMISSION_SETTING_PLATFORM,
   commissionChoiceFromApi,
   commissionChoicePayload,
   customCommissionRateError,
-} from '../CommissionChoiceField'
+} from '../commissionChoice'
 import { useConfirm } from '../vendor/components/ui/ConfirmDialog'
 import { formatApiError, getErrorMessage } from '../errorMessage';
 import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
