@@ -156,6 +156,39 @@ class ProductOptionsTest(ProductOptionsBase):
         res = self.client.get('/api/consumer/cart/view', {'User_id': self.buyer.user_id})
         self.assertEqual({i['option_name'] for i in res.json()['items']}, {'粉色', '黑色'})
 
+    def test_cart_auto_option_picks_first_in_stock(self):
+        """商品列表、我的最愛的「加入購物車」不開商品頁，Auto_option 自動挑第一個有貨的選項"""
+        # 選項順序：粉色 3 件、藍色 0 件、黑色 5 件
+        product = Product.objects.get(product_id=self._create().json()['product_id'])
+        self._put_on_sale(product)
+        cart = Cart.objects.create(user=self.buyer, status='active')
+        add = lambda **extra: self.client.post('/api/consumer/cart/item/add', {  # noqa: E731
+            'Cart_id': cart.cart_id, 'Product_id': product.product_id, 'Auto_option': True, **extra,
+        }, content_type='application/json')
+
+        res = add(Quantity=1)
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(res.json()['option_name'], '粉色')
+        # 粉色庫存不夠 4 件：跳過，加入夠的黑色
+        self.assertEqual(add(Quantity=4).json()['option_name'], '黑色')
+        # 有指定選項就照指定的
+        self.assertEqual(add(Quantity=1, Option_id=self._option(product, '黑色').option_id).json()['option_name'], '黑色')
+
+        # 全部賣完：擋下
+        ProductOption.objects.filter(product=product).update(stock=0)
+        res = add(Quantity=1)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('已售完', res.json()['err'])
+
+        # 沒有選項的商品帶 Auto_option 照常加入
+        plain = Product.objects.create(vendor_id='V00001', product_name='杯墊', price=100, stock=5, status='active')
+        self._put_on_sale(plain)
+        res = self.client.post('/api/consumer/cart/item/add', {
+            'Cart_id': cart.cart_id, 'Product_id': plain.product_id, 'Quantity': 1, 'Auto_option': True,
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertIsNone(res.json()['Option_id'])
+
     def test_order_checks_and_deducts_option_stock_and_cancel_restores(self):
         product = Product.objects.get(product_id=self._create().json()['product_id'])
         pink, blue = self._option(product, '粉色'), self._option(product, '藍色')
@@ -393,8 +426,12 @@ class OptionImageTest(ProductOptionsBase):
 
         # 訂單列表、訂單詳情、訂單聊天室都讀這支
         res = self.client.get('/api/consumer/order/view', {'Order_id': order_id})
-        images = {i['option_name']: i['image_url'] for i in res.json()[0]['items']}
+        items = res.json()[0]['items']
+        images = {i['option_name']: i['image_url'] for i in items}
         self.assertEqual(images, {'粉色': self.PINK_IMG, '藍色': self.BLUE_IMG})
+        # 付款完成後前端用商品＋選項比對，從購物車拿掉已購品項
+        self.assertEqual({i['option_name']: i['Option_id'] for i in items},
+                         {'粉色': self._option(product, '粉色').option_id, '藍色': self._option(product, '藍色').option_id})
 
 
 class OptionPriceTest(ProductOptionsBase):

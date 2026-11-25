@@ -1,5 +1,5 @@
 import { API_BASE_URL } from '../config';
-import { addProductToCart } from './cartApi';
+import { addProductToCart, addedToCartMessage } from './cartApi';
 import React, { useMemo, useState, useRef, useEffect } from "react";
 import KOCVideo from '../assets/KOC_ad.mp4';
 import { getErrorMessage } from '../errorMessage';
@@ -411,8 +411,10 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
 
     try {
       // 有最低購買數量的商品，一次加入最低件數
-      if (await addProductToCart(productId, product?.min_order_quantity || 1)) {
-        showToast("✓ 已成功加入購物車！");
+      // 有選項的商品自動加入第一個有貨的選項，提示寫出是哪一個
+      const added = await addProductToCart(productId, product?.min_order_quantity || 1);
+      if (added) {
+        showToast(addedToCartMessage(added));
         if (product) {
           trackAddToCart({ id: productId, name: product.Product_name, price: product.discounted_price || product.price });
         }
@@ -663,7 +665,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                       bundleItems={p.bundle_items || []}
                       gradient={p.gradient}
                       imageUrl={p.image_url}
-                      onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id, p))}
+                      onAdd={() => handleAdd(p.Product_id, p)}
                       onClick={() => onNavigate?.("product_detail", p)}
                     />
                   ))}
@@ -686,7 +688,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                       bundleItems={p.bundle_items || []}
                       gradient={p.gradient}
                       imageUrl={p.image_url}
-                      onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id, p))}
+                      onAdd={() => handleAdd(p.Product_id, p)}
                       onClick={() => onNavigate?.("product_detail", p)}
                     />
                   ))}
@@ -725,7 +727,7 @@ export default function ShopPage({ onNavigate, userRole = "guest", onAddToCart }
                     bundleItems={p.bundle_items || []}
                     gradient={p.gradient}
                     imageUrl={p.image_url}
-                    onAdd={() => (p.option_label ? onNavigate?.("product_detail", p) : handleAdd(p.Product_id, p))}
+                    onAdd={() => handleAdd(p.Product_id, p)}
                     onClick={() => onNavigate?.("product_detail", p)}
                   />
                 ))}

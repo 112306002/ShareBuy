@@ -94,6 +94,8 @@ def view_wishlist(request):
             'stock': w.product.stock,
             'option_label': w.product.option_label,
             'option_label2': w.product.option_label2,
+            # 收藏頁直接加入購物車時一次加入最低件數
+            'min_order_quantity': w.product.min_order_quantity,
             'product_status': 'active' if is_active else 'inactive',
         })
 
