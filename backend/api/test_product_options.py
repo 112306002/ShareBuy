@@ -284,6 +284,119 @@ class TwoLevelProductOptionsTest(ProductOptionsBase):
         self.assertEqual(blue_s.stock, 2)
 
 
+class OptionImageTest(ProductOptionsBase):
+    """
+    選項照片：選到選項時商品頁跳到對應照片。照片跟著第一層選項走，只能選商品自己的照片，
+    照片被刪掉後對應的選項照片會清掉。
+    """
+    PINK_IMG, BLUE_IMG = 'https://cdn.test/1.png', 'https://cdn.test/2.png'
+
+    def _detail_options(self, product_id):
+        # 商品頁只顯示上架中、有進行中活動的商品
+        Product.objects.filter(product_id=product_id).update(status='active')
+        product = Product.objects.get(product_id=product_id)
+        if not CampaignProduct.objects.filter(product=product).exists():
+            self._put_on_sale(product)
+        res = self.client.get('/api/consumer/product/detail', {'Product_id': product_id})
+        self.assertEqual(res.status_code, 200, res.content)
+        return {o['name']: o['image_url'] for o in res.json()['options']}
+
+    def test_options_store_and_show_their_image(self):
+        res = self._create(options=[
+            {'name': '粉色', 'stock': 3, 'image_url': self.PINK_IMG},
+            {'name': '藍色', 'stock': 1, 'image_url': self.BLUE_IMG},
+            {'name': '黑色', 'stock': 5},
+        ])
+        self.assertEqual(res.status_code, 201, res.content)
+        product_id = res.json()['product_id']
+        self.assertEqual(self._detail_options(product_id),
+                         {'粉色': self.PINK_IMG, '藍色': self.BLUE_IMG, '黑色': None})
+
+        listed = self.client.get('/api/vendor/product/getlist', {'vendor_id': 'V00001'}).json()['products'][0]
+        self.assertEqual(listed['options'][0]['image_url'], self.PINK_IMG)
+
+    def test_image_not_belonging_to_product_is_ignored(self):
+        res = self._create(options=[{'name': '粉色', 'stock': 3, 'image_url': 'https://evil.test/x.png'}])
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertIsNone(self._option(Product.objects.get(product_id=res.json()['product_id']), '粉色').image_url)
+
+    def test_removing_photo_clears_option_image(self):
+        product_id = self._create(options=[
+            {'name': '粉色', 'stock': 3, 'image_url': self.PINK_IMG},
+            {'name': '藍色', 'stock': 1, 'image_url': self.BLUE_IMG},
+        ]).json()['product_id']
+        product = Product.objects.get(product_id=product_id)
+        pink, blue = self._option(product, '粉色'), self._option(product, '藍色')
+
+        # 只改照片、沒送選項：藍色那張被刪掉，輸出時就不帶
+        res = self._platform_product('update', {
+            'vendor_id': 'V00001', 'product_id': product_id, 'image_urls': [self.PINK_IMG],
+        })
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self._detail_options(product_id), {'粉色': self.PINK_IMG, '藍色': None})
+
+        # 下次連選項一起存，資料庫裡也清掉
+        res = self._platform_product('update', {
+            'vendor_id': 'V00001', 'product_id': product_id, 'image_urls': [self.PINK_IMG], 'option_label': '顏色',
+            'options': [{'option_id': pink.option_id, 'name': '粉色', 'stock': 3, 'image_url': self.PINK_IMG},
+                        {'option_id': blue.option_id, 'name': '藍色', 'stock': 1, 'image_url': self.BLUE_IMG}],
+        })
+        self.assertEqual(res.status_code, 200, res.content)
+        blue.refresh_from_db()
+        self.assertIsNone(blue.image_url)
+
+    def test_two_level_combinations_share_first_level_image(self):
+        res = self._create(option_label2='尺寸', options=[
+            {'value1': '粉色', 'value2': 'S', 'stock': 2, 'image_url': self.PINK_IMG},
+            {'value1': '粉色', 'value2': 'M', 'stock': 1, 'image_url': self.PINK_IMG},
+            {'value1': '藍色', 'value2': 'S', 'stock': 4},
+        ])
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(self._detail_options(res.json()['product_id']),
+                         {'粉色 / S': self.PINK_IMG, '粉色 / M': self.PINK_IMG, '藍色 / S': None})
+
+        # 同一個顏色的組合用不同照片：擋下
+        res = self._create(option_label2='尺寸', options=[
+            {'value1': '粉色', 'value2': 'S', 'stock': 2, 'image_url': self.PINK_IMG},
+            {'value1': '粉色', 'value2': 'M', 'stock': 1, 'image_url': self.BLUE_IMG},
+        ])
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('同一張照片', res.json()['err'])
+
+    def test_cart_shows_option_image(self):
+        product = Product.objects.get(product_id=self._create(options=[
+            {'name': '粉色', 'stock': 3},
+            {'name': '藍色', 'stock': 3, 'image_url': self.BLUE_IMG},
+        ]).json()['product_id'])
+        self._put_on_sale(product)
+        cart = Cart.objects.create(user=self.buyer, status='active')
+        for name in ('粉色', '藍色'):
+            CartItem.objects.create(cart=cart, product=product, option=self._option(product, name),
+                                    quantity=1, unit_price=590, subtotal=590)
+
+        res = self.client.get('/api/consumer/cart/view', {'User_id': self.buyer.user_id})
+        images = {i['option_name']: i['image_url'] for i in res.json()['items']}
+        # 藍色有指定照片用它；粉色沒指定用封面
+        self.assertEqual(images, {'粉色': self.PINK_IMG, '藍色': self.BLUE_IMG})
+
+    def test_order_view_shows_option_image(self):
+        product = Product.objects.get(product_id=self._create(options=[
+            {'name': '粉色', 'stock': 3},
+            {'name': '藍色', 'stock': 3, 'image_url': self.BLUE_IMG},
+        ]).json()['product_id'])
+        res = self.client.post('/api/consumer/order/create', self._order_payload([
+            {'Product_id': product.product_id, 'Quantity': 1, 'Option_id': self._option(product, '粉色').option_id},
+            {'Product_id': product.product_id, 'Quantity': 1, 'Option_id': self._option(product, '藍色').option_id},
+        ]), content_type='application/json')
+        self.assertEqual(res.status_code, 201, res.content)
+        order_id = res.json()['orderId']
+
+        # 訂單列表、訂單詳情、訂單聊天室都讀這支
+        res = self.client.get('/api/consumer/order/view', {'Order_id': order_id})
+        images = {i['option_name']: i['image_url'] for i in res.json()[0]['items']}
+        self.assertEqual(images, {'粉色': self.PINK_IMG, '藍色': self.BLUE_IMG})
+
+
 class OptionPriceTest(ProductOptionsBase):
     """
     選項售價（選填）：有填用選項的售價，沒填用商品售價；購物車、下單都照實際售價算，

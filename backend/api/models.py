@@ -1007,6 +1007,9 @@ class ProductOption(models.Model):
     stock = models.IntegerField(default=0)
     # 廠商 ERP 裡這個選項的料號（選填）；ERP 訂單 API 會優先帶這個，沒有才帶商品的料號
     vendor_sku = models.CharField(max_length=64, blank=True, null=True, db_column='vendor_sku')
+    # 這個選項對應的商品照片（選填，必須是 Product.image_urls 其中一張）：商品頁選到這個選項就跳到這張。
+    # 照片跟著第一層選項走，兩層選項時同一個 value1 的組合都是同一張（見 api/product_options.py）
+    image_url = models.CharField(max_length=500, blank=True, null=True, db_column='image_url')
     sort_order = models.IntegerField(default=0)
     is_active = models.BooleanField(default=True)
 

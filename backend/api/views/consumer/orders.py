@@ -15,6 +15,7 @@ from ..platform import (
 from ..constants import restore_order_stock, RETURN_REQUEST_WINDOW_DAYS, is_order_auto_completable
 from payments.services import is_payment_effectively_failed, pick_relevant_payment, get_order_payment_status, mark_payment_refund_pending
 from api.auth_tokens import current_user_id
+from api.product_options import option_image_url
 from .returns import _check_order_ownership
 
 
@@ -215,7 +216,7 @@ def view_order(request):
     for item in (
         OrderItem.objects
         .filter(order_id__in=order_ids)
-        .select_related('product')
+        .select_related('product', 'option')
     ):
         items_by_order.setdefault(item.order_id, []).append(item)
         if item.product and item.product.vendor_id:
@@ -304,7 +305,8 @@ def view_order(request):
                     'Product_id': item.product_id,
                     'product_name': item.product.product_name,
                     'option_name': item.option_name,
-                    'image_url': item.product.image_url,
+                    # 選項有指定照片就顯示那張，沒有用商品封面（訂單列表、訂單聊天室都用這裡）
+                    'image_url': option_image_url(item.product, item.option),
                     'quantity': item.quantity,
                     'Unit_price': float(item.unit_price),
                     'subtotal': float(item.subtotal),

@@ -54,6 +54,12 @@ export default function ProductDetailPage({
   const values2 = twoLevel ? [...new Set(options.map(option => option.value2).filter(Boolean))] : [];
   const comboOf = (value1, value2) =>
     options.find(option => (option.value1 || option.name) === value1 && option.value2 === value2) || null;
+  // 選了選項就跳到廠商指定的照片（照片跟著第一層走）；沒指定的選項照片不動
+  const showImageOf = value1 => {
+    const imageUrl = options.find(option => (option.value1 || option.name) === value1 && option.image_url)?.image_url;
+    const index = imageUrl ? images.indexOf(imageUrl) : -1;
+    if (index >= 0) setActiveImage(index);
+  };
   const selectedOption = twoLevel
     ? comboOf(selectedValue1, selectedValue2)
     : options.find(option => option.option_id === selectedOptionId) || null;
@@ -332,7 +338,8 @@ export default function ProductDetailPage({
       price,
       qty,
       quantityPrices,
-      imageUrl: productDetail.imageUrl || "",
+      // 選項有指定照片就帶那張，結帳頁跟購物車一樣顯示選到的款式
+      imageUrl: (selectedOption?.image_url && images.includes(selectedOption.image_url) ? selectedOption.image_url : productDetail.imageUrl) || "",
       vendorPaysShipping: Boolean(productDetail.vendorPaysShipping),
       buyNow: true,
     });
@@ -509,7 +516,7 @@ export default function ProductDetailPage({
                       label={option.name}
                       active={option.option_id === selectedOptionId}
                       soldOut={option.stock <= 0}
-                      onClick={() => { setSelectedOptionId(option.option_id); setQuantity(1); }}
+                      onClick={() => { setSelectedOptionId(option.option_id); setQuantity(1); showImageOf(option.value1 || option.name); }}
                     />
                   ))}
                 </div>
@@ -538,6 +545,7 @@ export default function ProductDetailPage({
                             const combo = comboOf(value1, selectedValue2);
                             if (!combo || combo.stock <= 0) setSelectedValue2(null);
                             setQuantity(1);
+                            showImageOf(value1);
                           }}
                         />
                       );

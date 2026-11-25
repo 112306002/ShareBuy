@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Loader2, Plus, Upload, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Image as ImageIcon, Loader2, Plus, Upload, X } from 'lucide-react'
 import { cn } from '../lib/utils'
 
 // ======================================================
@@ -40,6 +40,7 @@ export const optionsFromApi = product => (product.options || []).map(option => (
   costPrice: option.cost_price != null ? String(option.cost_price) : '',
   stock: String(option.stock ?? ''),
   vendorSku: option.vendor_sku || '',
+  imageUrl: option.image_url || '',
 }))
 
 // 兩層各自的值用 { id, text } 記：改名時 id 不變，已經填的組合庫存、售價、料號會保留
@@ -49,7 +50,10 @@ const toValueList = texts => [...new Set(texts.filter(Boolean))].map(text => ({ 
 export const optionFormFromProduct = product => {
   const apiRows = product?.options || []
   const hasSecondLevel = Boolean(product?.optionLabel2)
-  const optionValues1 = toValueList(apiRows.map(row => row.value1))
+  // 選項照片跟著第一層的值走（兩層時同一個 value1 的組合都是同一張）
+  const optionValues1 = toValueList(apiRows.map(row => row.value1)).map(value => ({
+    ...value, imageUrl: apiRows.find(row => row.value1 === value.text && row.imageUrl)?.imageUrl || '',
+  }))
   const optionValues2 = hasSecondLevel ? toValueList(apiRows.map(row => row.value2)) : []
   const idOf = (list, text) => list.find(value => value.text === text)?.id || ''
   const options = apiRows.map(row => ({
@@ -159,6 +163,11 @@ export function validateQuantityPrices(form) {
 
 // 送給後端的照片與選項欄位；includeCost：平台端才送各選項成本價（廠商端送了後端也不會存）
 export function imagesOptionsPayload(form, { includeCost = false } = {}) {
+  // 第一層每個值選的照片；照片已經被移除的就不送
+  const imageOf = row => {
+    const url = (form.optionValues1 || []).find(value => value.id === row.v1Id)?.imageUrl || ''
+    return url && form.imageUrls.includes(url) ? url : null
+  }
   return {
     image_urls: form.imageUrls,
     image_url: form.imageUrls[0] || '',
@@ -177,6 +186,7 @@ export function imagesOptionsPayload(form, { includeCost = false } = {}) {
         ...(includeCost ? { cost_price: form.hasOptionCosts && option.costPrice !== '' ? option.costPrice : null } : {}),
         stock: Number(option.stock),
         vendor_sku: option.vendorSku.trim(),
+        image_url: imageOf(option),
       }))
       : [],
   }
@@ -339,9 +349,17 @@ export function ProductImagesField({ imageUrls, onChange, uploadImage }) {
 const fieldClass = 'w-full bg-white border border-edge rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-brand'
 
 // 某一層選項：名稱＋值的清單。每個值是一個輸入框，可以直接改名或刪除，「＋新增」加一個空的輸入框
-function OptionLevel({ title, label, onLabelChange, labelPlaceholder, values, onValuesChange, valuePlaceholder, onRemoveLevel }) {
+// images 有傳（第一層）時，每個值左邊多一個照片按鈕，可以從商品照片挑一張，商品頁選到這個值就跳到那張
+function OptionLevel({ title, label, onLabelChange, labelPlaceholder, values, onValuesChange, valuePlaceholder, onRemoveLevel, images }) {
   const lastInputRef = useRef(null)
   const [focusNew, setFocusNew] = useState(false)
+  const [pickingId, setPickingId] = useState(null)
+  const canPickImage = Boolean(images?.length)
+  const picking = canPickImage ? values.find(value => value.id === pickingId) : null
+  const setImage = (id, imageUrl) => {
+    onValuesChange(values.map(item => (item.id === id ? { ...item, imageUrl } : item)))
+    setPickingId(null)
+  }
 
   React.useEffect(() => {
     if (focusNew) {
@@ -376,8 +394,25 @@ function OptionLevel({ title, label, onLabelChange, labelPlaceholder, values, on
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        {values.map((value, index) => (
+        {values.map((value, index) => {
+          const imageUrl = value.imageUrl && images?.includes(value.imageUrl) ? value.imageUrl : ''
+          return (
           <div key={value.id} className="flex items-center gap-1.5">
+            {canPickImage && (
+              <button
+                type="button"
+                onClick={() => setPickingId(pickingId === value.id ? null : value.id)}
+                className={cn(
+                  'flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-mist text-muted hover:border-brand hover:text-brand',
+                  pickingId === value.id ? 'border-brand' : 'border-edge',
+                  !imageUrl && 'border-dashed'
+                )}
+                aria-label={`選擇${value.text.trim() || '這個選項'}的照片`}
+                title="選擇這個選項對應的照片"
+              >
+                {imageUrl ? <img src={imageUrl} alt="" className="h-full w-full object-cover" /> : <ImageIcon size={15} />}
+              </button>
+            )}
             <input
               ref={index === values.length - 1 ? lastInputRef : undefined}
               value={value.text}
@@ -397,8 +432,40 @@ function OptionLevel({ title, label, onLabelChange, labelPlaceholder, values, on
               <X size={15} />
             </button>
           </div>
-        ))}
+          )
+        })}
       </div>
+
+      {picking && (
+        <div className="rounded-xl border border-edge bg-mist p-3 space-y-2">
+          <div className="text-[11px] font-bold text-muted">
+            選擇「{picking.text.trim() || '這個選項'}」的照片，商品頁選到時會跳到這張
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {images.map((url, index) => (
+              <button
+                key={url}
+                type="button"
+                onClick={() => setImage(picking.id, url)}
+                className={cn(
+                  'h-14 w-14 overflow-hidden rounded-lg border-2 bg-white',
+                  picking.imageUrl === url ? 'border-brand' : 'border-transparent hover:border-edge'
+                )}
+                aria-label={`商品照片 ${index + 1}`}
+              >
+                <img src={url} alt="" className="h-full w-full object-cover" />
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setImage(picking.id, '')}
+              className="h-14 rounded-lg border border-dashed border-edge bg-white px-3 text-[11px] font-bold text-muted hover:text-ink"
+            >
+              不指定
+            </button>
+          </div>
+        </div>
+      )}
 
       <button
         type="button"
@@ -601,7 +668,13 @@ export function ProductSpecField({ form, setForm }) {
             values={form.optionValues1 || []}
             onValuesChange={next => updateValues({ optionValues1: next })}
             valuePlaceholder="例如：粉色"
+            images={form.imageUrls}
           />
+          {(form.imageUrls || []).length > 0 && (
+            <p className="text-[10px] sm:text-[11px] font-bold text-muted">
+              點{form.optionLabel.trim() || '選項'}左邊的方框可以指定對應的商品照片（選填），消費者選到時商品頁會跳到那張照片。
+            </p>
+          )}
 
           {form.hasSecondLevel ? (
             <OptionLevel

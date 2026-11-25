@@ -7,7 +7,7 @@ from rest_framework import status
 from api.shipping_fee import vendor_pays_shipping
 from api.models import Product, Cart, CartItem, CampaignProduct, User, Vendor
 from api.auth_tokens import current_user_id
-from api.product_options import active_options, selling_price
+from api.product_options import active_options, option_image_url, selling_price
 from ._shared import _has_active_campaign
 
 
@@ -194,7 +194,8 @@ def view_cart(request):
             'Cart_item_id': item.cart_item_id,
             'Product_id': item.product.product_id,
             'product_name': item.product.product_name,
-            'image_url': item.product.image_url,
+            # 選項有指定照片就顯示那張（例如粉色水壺），沒有用商品封面
+            'image_url': option_image_url(item.product, item.option),
             'Unit_price': item.unit_price,
             'Quantity': item.quantity,
             'subtotal': item.subtotal,
