@@ -347,8 +347,8 @@ function MainSystem() {
       const res = await fetch(`${API_BASE_URL}/api/consumer/cart/view?User_id=${userId}`);
       const data = await res.json();
       if (data.items) {
-        const uniqueProducts = new Set(data.items.map(item => item.Product_id));
-        setCartCount(uniqueProducts.size);
+        // 算品項數：同一個商品的不同選項（例如粉色、藍色）是不同品項，跟購物車頁的件數一致
+        setCartCount(data.items.length);
       }
     } catch (err) {
       console.error("購物車數量同步失敗", err);
@@ -847,7 +847,7 @@ function MainSystem() {
         <Route path="/favorites" element={
           <ShellLayout userRole={userRole} activeView={getSidebarActiveView()} onNavigate={handleNavigate}>
             <FavoritesPage
-              onAddToCart={() => setCartCount(c => c + 1)}
+              onAddToCart={() => syncCartCount()}
               onNavigate={handleNavigate}
             />
           </ShellLayout>
