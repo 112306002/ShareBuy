@@ -13,6 +13,9 @@
   （has_varied_option_prices）：固定金額折完可能讓三入比三個一入還貴。
 - 選項成本價（選填）：ProductOption.cost_price 只有平台上架人員能設定（parse_option_costs／apply_option_costs，
   平台端的商品新增／修改才會呼叫），沒填用商品的成本價（option_or_product_cost）。
+- 選項照片（選填）：ProductOption.image_url 是這個選項對應的商品照片，商品頁選到選項就跳到這張。
+  照片跟著第一層選項走：兩層選項時同一個 value1 的組合要是同一張（parse_options 檢查）。
+  只能選商品自己的照片；照片被刪掉後，對應的選項照片在存檔（apply_options）與輸出（serialize_options）時都會清掉。
 
 - 買多優惠（選填）：Product.quantity_prices 是「買 N 件起每件 X 元」的級距，同一筆訂單同商品不同選項的件數合計，
   超過最高級就用最高級的單價。這是促銷，優惠碼照原本的規則再折在這個單價上。
@@ -106,6 +109,7 @@ def parse_options(data):
         raise ProductOptionError('兩層選項的名稱不能一樣')
 
     options, names = [], set()
+    images_by_value1 = {}
     for row in raw:
         if not isinstance(row, dict):
             raise ProductOptionError('選項格式錯誤')
@@ -133,6 +137,9 @@ def parse_options(data):
                 raise ProductOptionError(f'選項「{name}」的售價要填整數')
             if price <= 0:
                 raise ProductOptionError(f'選項「{name}」的售價要大於 0')
+        image_url = str(row.get('image_url') or '').strip()[:500] or None
+        if images_by_value1.setdefault(value1, image_url) != image_url:
+            raise ProductOptionError(f'{label}「{value1}」的組合要用同一張照片')
         options.append({
             'option_id': row.get('option_id') or None,
             'name': name,
@@ -141,6 +148,7 @@ def parse_options(data):
             'price': price,
             'stock': stock,
             'vendor_sku': (str(row.get('vendor_sku') or '').strip() or None),
+            'image_url': image_url,
         })
     return label, options, label2
 
@@ -162,6 +170,8 @@ def apply_options(product, label, options, label2=None):
         raise ProductOptionError('這個商品已經放在組合商品裡，不能設定選項（組合不知道要扣哪個選項的庫存）')
 
     existing = {option.option_id: option for option in ProductOption.objects.filter(product=product)}
+    # 照片要先存好（apply_images 在這之前呼叫）；不是這個商品的照片就不記
+    product_images = set(product_image_urls(product))
     kept_ids = set()
     for index, row in enumerate(options):
         option = existing.get(_int_or_none(row['option_id']))
@@ -173,6 +183,8 @@ def apply_options(product, label, options, label2=None):
         option.price = row.get('price')
         option.stock = row['stock']
         option.vendor_sku = row['vendor_sku']
+        image_url = row.get('image_url')
+        option.image_url = image_url if image_url in product_images else None
         option.sort_order = index
         option.is_active = True
         option.save()
@@ -202,6 +214,7 @@ def active_options(product):
 
 def serialize_options(product, include_sku=False):
     rows = []
+    product_images = set(product_image_urls(product))
     for option in active_options(product):
         row = {
             'option_id': option.option_id,
@@ -213,6 +226,8 @@ def serialize_options(product, include_sku=False):
             'price': selling_price(product, option),
             'price_override': option.price,
             'stock': option.stock,
+            # 選項對應的商品照片；照片後來被刪掉的不回傳
+            'image_url': option.image_url if option.image_url in product_images else None,
         }
         if include_sku:
             # 廠商端、平台端的商品列表才帶料號與成本價（消費者看不到）
@@ -349,6 +364,13 @@ def product_image_urls(product):
     if product.image_urls:
         return list(product.image_urls)
     return [product.image_url] if product.image_url else []
+
+
+def option_image_url(product, option=None):
+    """購物車這類一個品項一張圖的地方：選項有指定照片（而且還是商品的照片）就用它，否則用封面。"""
+    if option is not None and option.image_url and option.image_url in product_image_urls(product):
+        return option.image_url
+    return product.image_url
 
 
 def item_display_name(item):
