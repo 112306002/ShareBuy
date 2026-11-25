@@ -2,6 +2,7 @@ import { API_BASE_URL } from '../config';
 import React, { useState, useEffect } from 'react';
 import { Heart, ShoppingBag, ArrowRight } from 'lucide-react';
 import { trackAddToCart } from '../analytics';
+import { addProductToCart, addedToCartMessage } from './cartApi';
 
 const GRADIENTS = [
   "linear-gradient(135deg,#D8D4CC,#C4BDB4)",
@@ -13,9 +14,16 @@ const GRADIENTS = [
 // 商品資料裡偶爾會有 "無" 這種佔位字串而非真正的網址，這種值要當成沒有圖片處理
 const isValidImageUrl = (url) => typeof url === 'string' && /^https?:\/\//.test(url);
 
-export default function FavoritesPage({ onNavigate }) {
+export default function FavoritesPage({ onNavigate, onAddToCart }) {
   const [favorites, setFavorites] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [toastMsg, setToastMsg] = useState("");
+
+  const showToast = (msg) => {
+    setToastMsg(msg);
+    window.clearTimeout(showToast._t);
+    showToast._t = window.setTimeout(() => setToastMsg(""), 3000);
+  };
 
   const userId = localStorage.getItem("userId");
   const token = localStorage.getItem("token");
@@ -39,7 +47,6 @@ export default function FavoritesPage({ onNavigate }) {
             gradient: GRADIENTS[i % GRADIENTS.length],
             imageUrl: isValidImageUrl(item.image_url) ? item.image_url : "",
             isDelisted: item.product_status !== "active",
-            hasOptions: Boolean(item.option_label),
             // 商品詳情頁需要的是原始商品欄位格式（Product_id / Product_name / price），
             // 跟這個畫面自己顯示用的格式不一樣，點進商品詳情時要傳這個而不是整個 item
             raw: {
@@ -48,6 +55,7 @@ export default function FavoritesPage({ onNavigate }) {
               price: item.price,
               image_url: item.image_url,
               stock: item.stock,
+              min_order_quantity: item.min_order_quantity,
             },
           })));
         }
@@ -83,43 +91,21 @@ export default function FavoritesPage({ onNavigate }) {
     }
   };
 
-  // 加入購物車
+  // 加入購物車：有選項（例如顏色）的商品自動加入第一個有貨的選項，提示寫出是哪一個
   const handleAddToCart = async (product) => {
     if (product.isDelisted) return;
-    // 有選項（例如顏色）的商品要到商品頁選好再加入
-    if (product.hasOptions) {
-      onNavigate?.('product_detail', product.raw);
-      return;
-    }
     try {
-      const cartRes = await fetch(`${API_BASE_URL}/api/consumer/cart/create`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ User_id: userId }),
-      });
-      const cartData = await cartRes.json();
-      const cartId = cartData.Cart_id;
-
-      const addRes = await fetch(`${API_BASE_URL}/api/consumer/cart/item/add`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          Cart_id: cartId,
-          Product_id: product.productId,
-          Quantity: 1,
-        }),
-      });
-      if (addRes.ok) {
+      const added = await addProductToCart(product.productId, product.raw?.min_order_quantity || 1);
+      if (added) {
+        showToast(addedToCartMessage(added));
         trackAddToCart({ id: product.productId, name: product.raw?.Product_name || product.name, price: product.raw?.price });
+        onAddToCart?.();
+      } else {
+        showToast("加入購物車失敗，請再試一次");
       }
     } catch (err) {
       console.error("加入購物車失敗", err);
+      showToast("網路錯誤，請稍後再試");
     }
   };
 
@@ -136,6 +122,9 @@ export default function FavoritesPage({ onNavigate }) {
 
   return (
     <div className="animate-in fade-in duration-500 max-w-6xl pb-12 md:pb-24 p-4 md:p-0 mx-auto text-ink">
+      <div className={`fixed bottom-6 md:bottom-10 left-1/2 z-[999] w-max max-w-[calc(100vw-2rem)] text-center -translate-x-1/2 rounded-xl md:rounded-full bg-ink px-5 md:px-6 py-3 text-xs md:text-sm font-bold tracking-wide text-white shadow-xl transition-all duration-300 ${toastMsg ? 'translate-y-0 opacity-100 scale-100' : 'pointer-events-none translate-y-10 opacity-0 scale-95'}`}>
+        {toastMsg}
+      </div>
 
       {/* 標題區塊 */}
       <div className="flex items-center justify-between mb-6 md:mb-10">

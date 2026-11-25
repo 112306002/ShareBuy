@@ -304,6 +304,8 @@ def view_order(request):
                     'Order_item_id': str(item.order_item_id),
                     'Product_id': item.product_id,
                     'product_name': item.product.product_name,
+                    # 付款完成後從購物車拿掉已購品項，要用商品＋選項比對（見前端 PaymentResultPage）
+                    'Option_id': item.option_id,
                     'option_name': item.option_name,
                     # 選項有指定照片就顯示那張，沒有用商品封面（訂單列表、訂單聊天室都用這裡）
                     'image_url': option_image_url(item.product, item.option),

@@ -130,12 +130,14 @@ export default function PaymentResultPage({ onCartCleared }) {
         const orderRes = await fetch(`${API_BASE_URL}/api/consumer/order/view?Order_id=${orderId}`);
         const orderList = await orderRes.json();
         const order = Array.isArray(orderList) ? orderList[0] : null;
-        const purchasedProductIds = new Set((order?.items || []).map((i) => i.Product_id));
-        if (purchasedProductIds.size === 0) return;
+        // 用「商品＋選項」比對：只買了粉色，購物車裡的藍色要留著
+        const keyOf = (productId, optionId) => `${productId}|${optionId ?? ''}`;
+        const purchasedKeys = new Set((order?.items || []).map((i) => keyOf(i.Product_id, i.Option_id)));
+        if (purchasedKeys.size === 0) return;
 
         const cartRes = await fetch(`${API_BASE_URL}/api/consumer/cart/view?User_id=${userId}`);
         const cartData = await cartRes.json();
-        const matchedItems = (cartData.items || []).filter((item) => purchasedProductIds.has(item.Product_id));
+        const matchedItems = (cartData.items || []).filter((item) => purchasedKeys.has(keyOf(item.Product_id, item.Option_id)));
 
         await Promise.all(
           matchedItems.map((item) =>

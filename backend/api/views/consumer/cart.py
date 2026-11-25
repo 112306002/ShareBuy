@@ -81,8 +81,14 @@ def add_cart_item(request):
             status=status.HTTP_404_NOT_FOUND
         )
 
-    # 有選項的商品（例如顏色）一定要選一個，同一個商品不同選項是不同的購物車品項
-    option, option_err = _resolve_product_option(product, request.data.get('Option_id'))
+    # 有選項的商品（例如顏色）一定要選一個，同一個商品不同選項是不同的購物車品項。
+    # 商品列表、我的最愛的「加入購物車」不開商品頁，帶 Auto_option 由這裡挑第一個有貨的選項
+    option_id = request.data.get('Option_id')
+    if not option_id and request.data.get('Auto_option'):
+        option_id, option_err = _first_available_option_id(product, quantity)
+        if option_err:
+            return option_err
+    option, option_err = _resolve_product_option(product, option_id)
     if option_err:
         return option_err
 
@@ -116,6 +122,25 @@ def add_cart_item(request):
     'Unit_price': item.unit_price,
     'subtotal': item.subtotal,
     }, status=status.HTTP_201_CREATED)
+
+
+def _first_available_option_id(product, quantity):
+    """
+    沒有指定選項時用的預設選項：依選項順序，第一個庫存夠的；都不夠就第一個還有貨的。
+    沒有選項的商品回傳 (None, None)；全部選項都賣完回傳錯誤 Response。
+    """
+    options = active_options(product)
+    if not options:
+        return None, None
+    try:
+        quantity = int(quantity)
+    except (TypeError, ValueError):
+        quantity = 1
+    option = (next((o for o in options if o.stock >= quantity), None)
+              or next((o for o in options if o.stock > 0), None))
+    if option is None:
+        return None, Response({'success': False, 'err': f'{product.product_name} 已售完'}, status=status.HTTP_400_BAD_REQUEST)
+    return option.option_id, None
 
 
 def _resolve_product_option(product, option_id):

@@ -1,7 +1,7 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Heart, ShoppingBag, Store, ChevronLeft, ChevronRight, MessageCircle, Lock } from 'lucide-react';
+import { ArrowLeft, Heart, ShoppingBag, Store, ChevronLeft, ChevronRight, MessageCircle, Lock, Truck } from 'lucide-react';
 import api from '../api/index';
 import { trackAddToCart } from '../analytics';
 import ProductBriefFiles from '../ProductBriefFiles';
@@ -504,6 +504,19 @@ export default function ProductDetailPage({
               </ul>
             )}
 
+            {/* 廠商設定運費由廠商付：跟價格放在一起，用站上的淡紫色系 */}
+            {productDetail.vendorPaysShipping && (
+              <div className="mb-4 md:mb-6 flex w-fit items-center gap-2.5 rounded-xl md:rounded-2xl border border-brand-pale bg-brand-softer py-2 pl-2 pr-4">
+                <span className="flex h-8 w-8 md:h-9 md:w-9 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand">
+                  <Truck size={16} className="md:w-[18px] md:h-[18px]" />
+                </span>
+                <span className="leading-tight">
+                  <span className="block text-xs md:text-sm font-bold text-ink">免運費</span>
+                  <span className="block text-[11px] md:text-xs text-muted mt-0.5">運費由廠商負擔，結帳不另收</span>
+                </span>
+              </div>
+            )}
+
             {hasOptions && !twoLevel && (
               <div className="mb-4 md:mb-6">
                 <label className="block text-[11px] md:text-xs font-bold text-muted mb-2 uppercase">
@@ -573,12 +586,6 @@ export default function ProductDetailPage({
                     })}
                   </div>
                 </div>
-              </div>
-            )}
-
-            {productDetail.vendorPaysShipping && (
-              <div className="mb-4 inline-flex items-center rounded-full bg-[#EAF6EA] px-3 py-1 text-[11px] md:text-xs font-bold text-[#3E8E3E]">
-                免運：運費由廠商負擔
               </div>
             )}
 
