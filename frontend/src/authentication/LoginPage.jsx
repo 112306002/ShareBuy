@@ -1,5 +1,5 @@
 import { API_BASE_URL } from '../config';
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Mail, Lock, User, ShieldCheck } from "lucide-react";
 import LogoIcon from '../assets/logo.jpg';
 import LogoText from '../assets/ShareBuy.png';
@@ -49,6 +49,55 @@ export default function LoginPage({
   const [regTerms, setRegTerms] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  // 兩份文件都要捲到最下面、按「我已閱讀」才算讀過，讀過才能勾選同意
+  const [readTerms, setReadTerms] = useState(false);
+  const [readPrivacy, setReadPrivacy] = useState(false);
+  const [termsScrolledEnd, setTermsScrolledEnd] = useState(false);
+  const [privacyScrolledEnd, setPrivacyScrolledEnd] = useState(false);
+  const termsBodyRef = useRef(null);
+  const privacyBodyRef = useRef(null);
+  const scrolledToEnd = (el) => Boolean(el) && el.scrollTop + el.clientHeight >= el.scrollHeight - 16;
+
+  // 內容短到不用捲（例如大螢幕）時，一打開就算看到底
+  useEffect(() => {
+    if (showTermsModal && scrolledToEnd(termsBodyRef.current)) setTermsScrolledEnd(true);
+  }, [showTermsModal]);
+  useEffect(() => {
+    if (showPrivacyModal && scrolledToEnd(privacyBodyRef.current)) setPrivacyScrolledEnd(true);
+  }, [showPrivacyModal]);
+
+  const handleTermsCheck = (checked) => {
+    if (!checked) {
+      setRegTerms(false);
+      return;
+    }
+    const unread = [!readTerms && "服務條款", !readPrivacy && "隱私權政策"].filter(Boolean);
+    if (unread.length) {
+      setRegError(`請先閱讀${unread.join("與")}，看完後點「我已閱讀」才能勾選同意`);
+      // 直接打開還沒讀的那一份
+      if (!readTerms) setShowTermsModal(true);
+      else setShowPrivacyModal(true);
+      return;
+    }
+    setRegError("");
+    setRegTerms(true);
+  };
+
+  const markRead = (which) => {
+    const nextTerms = which === "terms" || readTerms;
+    const nextPrivacy = which === "privacy" || readPrivacy;
+    setReadTerms(nextTerms);
+    setReadPrivacy(nextPrivacy);
+    setShowTermsModal(false);
+    setShowPrivacyModal(false);
+    if (nextTerms && nextPrivacy) {
+      setRegError((prev) => (prev.startsWith("請先閱讀") ? "" : prev));
+    } else if (regError.startsWith("請先閱讀")) {
+      // 從勾選提示一路讀過來的：接著打開另一份
+      if (!nextTerms) setShowTermsModal(true);
+      else setShowPrivacyModal(true);
+    }
+  };
   const [regError, setRegError] = useState("");
   const [regSubmitting, setRegSubmitting] = useState(false);
   const [regSuccess, setRegSuccess] = useState(false);
@@ -81,6 +130,10 @@ export default function LoginPage({
     setRegPw("");
     setRegConfirmPw("");
     setRegTerms(false);
+    setReadTerms(false);
+    setReadPrivacy(false);
+    setTermsScrolledEnd(false);
+    setPrivacyScrolledEnd(false);
     setRegSuccess(false);
   };
 
@@ -439,14 +492,22 @@ export default function LoginPage({
                   <input
                     type="checkbox"
                     checked={regTerms}
-                    onChange={(e) => setRegTerms(e.target.checked)}
+                    onChange={(e) => handleTermsCheck(e.target.checked)}
+                    aria-describedby="reg-terms-hint"
                     className="mt-0.5 h-3.5 w-3.5 md:h-4 md:w-4 rounded border-edge text-brand focus:ring-brand cursor-pointer"
                   />
                   <span className="text-[11px] md:text-xs font-bold leading-relaxed text-muted">
                     我同意平台的
                     <button type="button" onClick={() => setShowTermsModal(true)} className="underline decoration-edge underline-offset-2 md:underline-offset-4 text-ink mx-1 hover:text-brand hover:decoration-brand">服務條款</button>
+                    {readTerms && <span className="text-brand mr-1" aria-label="已閱讀">✓</span>}
                     與
                     <button type="button" onClick={() => setShowPrivacyModal(true)} className="underline decoration-edge underline-offset-2 md:underline-offset-4 text-ink mx-1 hover:text-brand hover:decoration-brand">隱私權政策</button>
+                    {readPrivacy && <span className="text-brand" aria-label="已閱讀">✓</span>}
+                    {!(readTerms && readPrivacy) && (
+                      <span id="reg-terms-hint" className="block mt-0.5 text-[10px] md:text-[11px] font-medium">
+                        請先點開兩份文件閱讀完畢，才能勾選同意
+                      </span>
+                    )}
                   </span>
                 </div>
 
@@ -567,7 +628,11 @@ export default function LoginPage({
         <div className="fixed inset-0 bg-ink/40 backdrop-blur-md flex items-center justify-center z-[1000] p-4 pt-12 md:p-6">
           <div className="bg-white rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-10 max-w-lg w-full shadow-2xl max-h-[85vh] md:max-h-[80vh] flex flex-col">
             <h3 className="text-xl md:text-2xl font-display font-bold text-ink mb-4 md:mb-6 shrink-0">服務條款</h3>
-            <div className="space-y-4 md:space-y-5 text-xs md:text-sm text-muted leading-relaxed font-medium overflow-y-auto pr-2 custom-scrollbar">
+            <div
+              ref={termsBodyRef}
+              onScroll={(e) => { if (scrolledToEnd(e.currentTarget)) setTermsScrolledEnd(true); }}
+              className="space-y-4 md:space-y-5 text-xs md:text-sm text-muted leading-relaxed font-medium overflow-y-auto pr-2 custom-scrollbar"
+            >
               <p><strong className="text-ink">第一條、總則</strong><br />
               歡迎使用本平台（以下稱「本服務」）。本服務條款（以下稱「本條款」）係規範使用者與本平台間之權利義務關係。使用者於完成註冊程序或開始使用本服務時，即視為已閱讀、瞭解並同意接受本條款之全部內容。若使用者不同意本條款之任一部分，應立即停止使用本服務。</p>
               
@@ -615,10 +680,18 @@ export default function LoginPage({
             <div className="pt-4 md:pt-6 shrink-0 border-t border-gray-100 mt-2">
               <button
                 type="button"
-                onClick={() => setShowTermsModal(false)}
-                className="w-full rounded-xl md:rounded-2xl bg-brand py-3.5 md:py-4 text-xs md:text-sm font-bold text-white transition-all hover:bg-brand-dark"
+                disabled={!termsScrolledEnd}
+                onClick={() => markRead("terms")}
+                className="w-full rounded-xl md:rounded-2xl bg-brand py-3.5 md:py-4 text-xs md:text-sm font-bold text-white transition-all hover:bg-brand-dark disabled:cursor-not-allowed disabled:bg-brand-light"
               >
-                我已閱讀
+                {termsScrolledEnd ? "我已閱讀" : "請捲動到最下方"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTermsModal(false)}
+                className="mt-2 w-full py-2 text-[11px] md:text-xs font-bold text-muted hover:text-ink"
+              >
+                稍後再看
               </button>
             </div>
           </div>
@@ -630,7 +703,11 @@ export default function LoginPage({
         <div className="fixed inset-0 bg-ink/40 backdrop-blur-md flex items-center justify-center z-[1000] p-4 pt-12 md:p-6">
           <div className="bg-white rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-10 max-w-lg w-full shadow-2xl max-h-[85vh] md:max-h-[80vh] flex flex-col">
             <h3 className="text-xl md:text-2xl font-display font-bold text-ink mb-4 md:mb-6 shrink-0">隱私權政策</h3>
-            <div className="space-y-4 md:space-y-5 text-xs md:text-sm text-muted leading-relaxed font-medium overflow-y-auto pr-2 custom-scrollbar">
+            <div
+              ref={privacyBodyRef}
+              onScroll={(e) => { if (scrolledToEnd(e.currentTarget)) setPrivacyScrolledEnd(true); }}
+              className="space-y-4 md:space-y-5 text-xs md:text-sm text-muted leading-relaxed font-medium overflow-y-auto pr-2 custom-scrollbar"
+            >
               <p>本平台（以下稱「本平台」）非常重視使用者之個人資料保護，依據中華民國個人資料保護法及相關法令規定，制定本隱私權政策，說明本平台蒐集、處理及利用使用者個人資料之方式，請使用者詳閱下列內容。</p>
               
               <p><strong className="text-ink">一、適用範圍</strong><br />
@@ -667,10 +744,18 @@ export default function LoginPage({
             <div className="pt-4 md:pt-6 shrink-0 border-t border-gray-100 mt-2">
               <button
                 type="button"
-                onClick={() => setShowPrivacyModal(false)}
-                className="w-full rounded-xl md:rounded-2xl bg-brand py-3.5 md:py-4 text-xs md:text-sm font-bold text-white transition-all hover:bg-brand-dark"
+                disabled={!privacyScrolledEnd}
+                onClick={() => markRead("privacy")}
+                className="w-full rounded-xl md:rounded-2xl bg-brand py-3.5 md:py-4 text-xs md:text-sm font-bold text-white transition-all hover:bg-brand-dark disabled:cursor-not-allowed disabled:bg-brand-light"
               >
-                我已閱讀
+                {privacyScrolledEnd ? "我已閱讀" : "請捲動到最下方"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPrivacyModal(false)}
+                className="mt-2 w-full py-2 text-[11px] md:text-xs font-bold text-muted hover:text-ink"
+              >
+                稍後再看
               </button>
             </div>
           </div>
