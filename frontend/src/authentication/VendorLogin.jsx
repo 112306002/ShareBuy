@@ -23,6 +23,8 @@ import LogoIcon from '../assets/logo.jpg'
 import LogoText from '../assets/ShareBuy.png'
 import { getErrorMessage } from '../errorMessage'
 import { saveVendorSession } from '../vendorSession'
+import Turnstile from './Turnstile'
+import { TURNSTILE_NOT_READY_MESSAGE, useTurnstile } from './useTurnstile'
 
 export default function VendorLogin() {
   const navigate = useNavigate()
@@ -30,6 +32,8 @@ export default function VendorLogin() {
   const [isLogin, setIsLogin] = useState(true)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const turnstile = useTurnstile()
+  const forgotTurnstile = useTurnstile()
 
   const [form, setForm] = useState({
     company_name: '',
@@ -128,13 +132,18 @@ export default function VendorLogin() {
       setForgotError('請輸入公司聯絡信箱')
       return
     }
+    if (!forgotTurnstile.ready) {
+      setForgotError(TURNSTILE_NOT_READY_MESSAGE)
+      return
+    }
     setForgotSubmitting(true)
     try {
-      await forgotVendorPassword({ email: forgotEmail.trim() })
+      await forgotVendorPassword({ email: forgotEmail.trim(), turnstileToken: forgotTurnstile.token })
       setForgotStep('reset')
     } catch (err) {
       setForgotError(getErrorMessage(err, '驗證碼寄送失敗，請稍後再試'))
     } finally {
+      forgotTurnstile.reset()
       setForgotSubmitting(false)
     }
   }
@@ -177,6 +186,15 @@ export default function VendorLogin() {
   const handleSubmit = async (event) => {
     event.preventDefault()
 
+    if (!turnstile.ready) {
+      setError(TURNSTILE_NOT_READY_MESSAGE)
+      return
+    }
+    if (!isLogin && form.password !== form.confirm_password) {
+      setError('兩次輸入的密碼不相符')
+      return
+    }
+
     try {
       setLoading(true)
       setError('')
@@ -185,23 +203,20 @@ export default function VendorLogin() {
         const response = await loginVendor({
           email: form.email.trim(),
           password: form.password,
+          turnstileToken: turnstile.token,
         })
 
         saveVendorSession(response.data.vendor_id, response.data.token)
 
         navigate('/vendor')
       } else {
-        if (form.password !== form.confirm_password) {
-          setError('兩次輸入的密碼不相符')
-          return
-        }
-
         const response = await registerVendor({
           company_name: form.company_name.trim(),
           contact_name: form.contact_name.trim(),
           email: form.email.trim(),
           password: form.password,
           tax_id: form.tax_id.trim(),
+          turnstileToken: turnstile.token,
         })
 
         if (response.data.requiresVerification) {
@@ -225,6 +240,7 @@ export default function VendorLogin() {
         setError(getErrorMessage(err, '操作失敗，請稍後再試'))
       }
     } finally {
+      turnstile.reset()
       setLoading(false)
     }
   }
@@ -451,6 +467,8 @@ export default function VendorLogin() {
               </div>
             )}
 
+            <Turnstile {...turnstile.props} className="" />
+
             <button
               type="submit"
               disabled={loading}
@@ -495,6 +513,7 @@ export default function VendorLogin() {
                     className="w-full bg-mist border border-edge rounded-xl md:rounded-2xl py-3 md:py-3.5 pl-10 md:pl-12 pr-4 text-sm outline-none focus:border-brand font-medium"
                   />
                 </div>
+                <Turnstile {...forgotTurnstile.props} />
                 {forgotError && <div className="mb-4 rounded-xl md:rounded-2xl border border-red-200 bg-red-50 p-3 md:p-4 text-xs md:text-sm font-bold text-red-700">{forgotError}</div>}
                 <div className="flex gap-2 md:gap-3">
                   <button type="button" onClick={closeForgotModal} className="flex-1 rounded-xl md:rounded-2xl border border-edge py-3 text-xs md:text-sm font-bold text-muted transition-colors hover:bg-mist disabled:opacity-50">取消</button>

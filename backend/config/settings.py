@@ -66,6 +66,9 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     # 登入、註冊、驗證碼 API 的次數限制（見 api/rate_limit.py）
     "api.rate_limit.RateLimitMiddleware",
+    # 登入、註冊、忘記密碼要過 Cloudflare Turnstile 機器人驗證（見 api/turnstile.py）
+    # 放在次數限制後面：被擋下的大量請求就不用再去問 Cloudflare
+    "api.turnstile.TurnstileMiddleware",
     # 廠商／平台管理員／消費者 API 要帶登入 token，且只能存取自己的資料（見 api/auth_tokens.py）
     "api.auth_tokens.AuthTokenMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -109,6 +112,9 @@ _DEFAULT_ADGUARD_API_URL = (
 )
 ADGUARD_API_URL = os.getenv('ADGUARD_API_URL', _DEFAULT_ADGUARD_API_URL).rstrip('/')
 AI_CHECK_SHARED_SECRET = os.getenv('AI_CHECK_SHARED_SECRET', '')
+
+# Cloudflare Turnstile 的 secret key；沒設定時不檢查機器人驗證（見 api/turnstile.py）
+TURNSTILE_SECRET_KEY = os.getenv('TURNSTILE_SECRET_KEY', '').strip()
 
 # 給免費的外部排程服務（GitHub Actions、cron-job.org 之類，Render 本身的 Cron Job
 # 要付費）定時呼叫自動化端點用的共用密鑰，帶在 X-Cron-Token header 裡驗證身分。
