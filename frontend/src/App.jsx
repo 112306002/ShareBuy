@@ -589,6 +589,11 @@ function MainSystem() {
     localStorage.removeItem('lastProductId');
     setUserRole('guest');
     setCartCount(0);
+    // 通知角標/客服未讀數是上個登入者的資料，只清 localStorage 不夠——
+    // App 只掛載一次，這兩個 state 不會自己重新同步，登出要手動歸零，
+    // 不然訪客模式會一直看到上一位使用者的通知內容。
+    setNotifications({ unreadCount: 0, orderUnreadCount: 0, kocUnreadCount: 0, order: [], koc: [] });
+    setSupportUnreadCount(0);
     navigate('/welcome', { replace: true });
   };
 
