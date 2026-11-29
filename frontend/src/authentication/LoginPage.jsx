@@ -4,6 +4,8 @@ import { ArrowLeft, Mail, Lock, User, ShieldCheck } from "lucide-react";
 import LogoIcon from '../assets/logo.jpg';
 import LogoText from '../assets/ShareBuy.png';
 import { formatApiError } from '../errorMessage';
+import Turnstile from './Turnstile';
+import { TURNSTILE_NOT_READY_MESSAGE, useTurnstile } from './useTurnstile';
 
 function InputField({ label, hint, icon: Icon, ...props }) {
   return (
@@ -41,6 +43,9 @@ export default function LoginPage({
   const [loginError, setLoginError] = useState("");
   const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [loginNeedsVerification, setLoginNeedsVerification] = useState(false);
+  const loginTurnstile = useTurnstile();
+  const regTurnstile = useTurnstile();
+  const forgotTurnstile = useTurnstile();
 
   const [regName, setRegName] = useState("");
   const [regEmail, setRegEmail] = useState("");
@@ -145,12 +150,16 @@ export default function LoginPage({
       setLoginError("請輸入電子郵件和密碼");
       return;
     }
+    if (!loginTurnstile.ready) {
+      setLoginError(TURNSTILE_NOT_READY_MESSAGE);
+      return;
+    }
     setLoginSubmitting(true);
     try {
       const res = await fetch(`${API_BASE_URL}/api/user/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: loginEmail.trim(), password: loginPw }),
+        body: JSON.stringify({ email: loginEmail.trim(), password: loginPw, turnstileToken: loginTurnstile.token }),
       });
       const data = await res.json();
       if (res.ok && data.success) {
@@ -165,6 +174,7 @@ export default function LoginPage({
     } catch (err) {
       setLoginError("網路錯誤，請確認後端是否正常運作");
     } finally {
+      loginTurnstile.reset();
       setLoginSubmitting(false);
     }
   };
@@ -184,6 +194,10 @@ export default function LoginPage({
       setRegError("請同意條款和條件");
       return;
     }
+    if (!regTurnstile.ready) {
+      setRegError(TURNSTILE_NOT_READY_MESSAGE);
+      return;
+    }
     setRegSubmitting(true);
     try {
       const isEmail = regEmail.trim().includes("@");
@@ -194,10 +208,11 @@ export default function LoginPage({
         phone: isEmail ? "" : regEmail.trim(),
         role: 2, 
       };
+      const requestBody = { ...body, turnstileToken: regTurnstile.token };
       const res = await fetch(`${API_BASE_URL}/api/user/signUp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(requestBody),
       });
       const data = await res.json();
       if (res.ok && data.success) {
@@ -219,6 +234,7 @@ export default function LoginPage({
     } catch (err) {
       setRegError("網路錯誤，請確認後端是否正常運作");
     } finally {
+      regTurnstile.reset();
       setRegSubmitting(false);
     }
   };
@@ -305,12 +321,16 @@ export default function LoginPage({
       setForgotError("請輸入電子郵件");
       return;
     }
+    if (!forgotTurnstile.ready) {
+      setForgotError(TURNSTILE_NOT_READY_MESSAGE);
+      return;
+    }
     setForgotSubmitting(true);
     try {
       const res = await fetch(`${API_BASE_URL}/api/user/password/forgot`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: forgotEmail.trim() }),
+        body: JSON.stringify({ email: forgotEmail.trim(), turnstileToken: forgotTurnstile.token }),
       });
       const data = await res.json();
       if (res.ok && data.success) {
@@ -321,6 +341,7 @@ export default function LoginPage({
     } catch (err) {
       setForgotError("網路錯誤，請確認後端是否正常運作");
     } finally {
+      forgotTurnstile.reset();
       setForgotSubmitting(false);
     }
   };
@@ -452,6 +473,8 @@ export default function LoginPage({
                   </button>
                 </div>
 
+                <Turnstile {...loginTurnstile.props} className="mt-4" />
+
                 {loginError && (
                   <div className="mb-5 md:mb-6 rounded-xl md:rounded-2xl bg-brand-softer/80 backdrop-blur-sm px-4 md:px-5 py-3 md:py-4 text-xs md:text-sm font-bold text-brand border border-brand/20">
                     {loginError}
@@ -511,6 +534,8 @@ export default function LoginPage({
                   </span>
                 </div>
 
+                <Turnstile {...regTurnstile.props} />
+
                 {regError && (
                   <div className="mb-5 md:mb-6 rounded-xl md:rounded-2xl bg-brand-softer/80 backdrop-blur-sm px-4 md:px-5 py-3 md:py-4 text-xs md:text-sm font-bold text-brand border border-brand/20">
                     {regError}
@@ -552,6 +577,7 @@ export default function LoginPage({
                 <h3 className="mb-2 text-xl md:text-2xl font-display font-bold text-ink">忘記密碼</h3>
                 <p className="mb-6 md:mb-8 text-xs md:text-sm text-muted font-medium">請輸入您的電子郵件，我們會寄送驗證碼給您。</p>
                 <InputField label="電子郵件" icon={Mail} placeholder="請輸入信箱" value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} />
+                <Turnstile {...forgotTurnstile.props} />
                 {forgotError && <div className="mb-4 rounded-xl bg-brand-softer px-4 py-3 text-xs md:text-sm text-brand font-bold">{forgotError}</div>}
                 <div className="flex gap-2 md:gap-3 mt-2 md:mt-4">
                   <button type="button" onClick={closeForgotModal} className="flex-1 rounded-xl md:rounded-2xl border border-edge py-3 md:py-4 text-xs md:text-sm font-bold text-muted transition-colors hover:bg-cream">取消</button>

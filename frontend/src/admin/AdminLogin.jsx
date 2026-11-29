@@ -5,6 +5,8 @@ import { ShieldCheck, Mail, Lock, ArrowRight, KeyRound, ArrowLeft } from 'lucide
 import LogoIcon from '../assets/logo.jpg';
 import LogoText from '../assets/ShareBuy.png';
 import { formatApiError } from '../errorMessage';
+import Turnstile from '../authentication/Turnstile';
+import { TURNSTILE_NOT_READY_MESSAGE, useTurnstile } from '../authentication/useTurnstile';
 import { ADMIN_LOGOUT_REASON_KEY } from './useAdminSessionTimeout';
 
 function InputField({ label, hint, icon: Icon, ...props }) {
@@ -35,6 +37,9 @@ export default function AdminLogin() {
   const [password, setPassword] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [loginError, setLoginError] = useState("");
+  const loginTurnstile = useTurnstile();
+  // 忘記密碼和驗證碼步驟的「重新寄送」共用
+  const resetTurnstile = useTurnstile();
   // 閒置或登入時間到被自動登出時，顯示原因（AdminApp 登出前寫進 sessionStorage）
   const [loginNotice, setLoginNotice] = useState(() => {
     try {
@@ -87,13 +92,17 @@ export default function AdminLogin() {
       setResetError("請輸入管理員信箱");
       return;
     }
+    if (!resetTurnstile.ready) {
+      setResetError(TURNSTILE_NOT_READY_MESSAGE);
+      return;
+    }
     setResetBusy(true);
     setResetError("");
     try {
       const res = await fetch(`${API_BASE_URL}/api/platform/password/forgot`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: resetEmail }),
+        body: JSON.stringify({ email: resetEmail, turnstileToken: resetTurnstile.token }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.success === false) {
@@ -107,6 +116,7 @@ export default function AdminLogin() {
       console.error("寄送驗證碼失敗", err);
       setResetError("連線失敗，請稍後再試");
     } finally {
+      resetTurnstile.reset();
       setResetBusy(false);
     }
   };
@@ -152,15 +162,22 @@ export default function AdminLogin() {
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    if (!loginTurnstile.ready) {
+      setLoginError(TURNSTILE_NOT_READY_MESSAGE);
+      return;
+    }
     setIsLoggingIn(true);
     setLoginError("");
     setLoginNotice("");
+    // token 只能用一次，送出後就換一個新的
+    const turnstileToken = loginTurnstile.token;
+    loginTurnstile.reset();
 
     try {
       const res = await fetch(`${API_BASE_URL}/api/platform/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ Email: email, Password: password }),
+        body: JSON.stringify({ Email: email, Password: password, turnstileToken }),
       });
       const data = await res.json();
 
@@ -302,6 +319,8 @@ export default function AdminLogin() {
                 </div>
               )}
 
+              <Turnstile {...loginTurnstile.props} className="" />
+
               {loginError && (
                 <div className="text-xs sm:text-sm font-bold text-brand bg-brand-soft border border-brand/20 rounded-xl px-4 py-3">
                   {loginError}
@@ -331,6 +350,8 @@ export default function AdminLogin() {
                 autoComplete="username"
                 required
               />
+
+              <Turnstile {...resetTurnstile.props} className="" />
 
               {resetError && (
                 <div className="text-xs sm:text-sm font-bold text-brand bg-brand-soft border border-brand/20 rounded-xl px-4 py-3">
@@ -386,6 +407,9 @@ export default function AdminLogin() {
                 autoComplete="one-time-code"
                 required
               />
+
+              {/* 重新寄送驗證碼也要過機器人驗證，可以重寄時才顯示 */}
+              {resendCooldown <= 0 && <Turnstile {...resetTurnstile.props} className="" />}
 
               <InputField
                 label="新密碼"
