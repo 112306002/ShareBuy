@@ -38,20 +38,20 @@ export default function WelcomePage({ onSelectSeller, onSelectKoc, onSkipToShop 
       <div className="w-full max-w-[1100px] min-h-screen sm:min-h-0 bg-white sm:rounded-[2rem] shadow-[0_30px_80px_rgba(80,71,133,0.18)] flex flex-col md:flex-row overflow-hidden">
 
         {/* 左側：品牌區（淡薰衣草底） */}
-        <div className="md:w-[46%] shrink-0 bg-brand-pale text-brand-dark rounded-b-[2.5rem] md:rounded-b-none md:rounded-r-[6rem] px-7 py-8 md:px-12 md:py-11 flex flex-col gap-7">
+        <div className="md:w-[46%] shrink-0 bg-brand-pale text-brand-dark rounded-b-[2.5rem] md:rounded-b-none md:rounded-r-[6rem] px-6 pt-6 pb-7 md:px-12 md:py-11 flex flex-col gap-4 md:gap-7">
           <div className="flex items-center gap-3">
-            <img src={LogoIcon} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-brand/25" />
-            <span className="font-wordmark text-[26px] leading-none">ShareBuy</span>
+            <img src={LogoIcon} alt="" className="h-8 w-8 md:h-10 md:w-10 rounded-full object-cover ring-2 ring-brand/25" />
+            <span className="font-wordmark text-[22px] md:text-[26px] leading-none">ShareBuy</span>
           </div>
 
           {/* 插圖（手機版）：跟電腦版同一組 logo + 三個功能標籤，縮小置中 */}
-          <div className="relative md:hidden mx-auto h-[150px] w-[290px]" aria-hidden="true">
-            <div className="absolute left-[80px] top-[8px] h-[134px] w-[134px] rounded-full bg-white flex items-center justify-center">
-              <img src={LogoIcon} alt="" className="h-[86px] w-[86px] rounded-full object-cover shadow-[0_10px_24px_rgba(63,56,112,0.2)]" />
+          <div className="relative md:hidden mx-auto h-[118px] w-[280px]" aria-hidden="true">
+            <div className="absolute left-[86px] top-[4px] h-[110px] w-[110px] rounded-full bg-white flex items-center justify-center">
+              <img src={LogoIcon} alt="" className="h-[70px] w-[70px] rounded-full object-cover shadow-[0_10px_24px_rgba(63,56,112,0.2)]" />
             </div>
-            <FeatureTag small icon={Heart} className="left-0 top-[26px]">分享好物</FeatureTag>
-            <FeatureTag small icon={Ticket} className="right-0 top-[2px]">專屬優惠碼</FeatureTag>
-            <FeatureTag small icon={Coins} gold className="right-[14px] bottom-[10px]">分潤回饋</FeatureTag>
+            <FeatureTag small icon={Heart} className="left-0 top-[20px]">分享好物</FeatureTag>
+            <FeatureTag small icon={Ticket} className="right-0 top-0">專屬優惠碼</FeatureTag>
+            <FeatureTag small icon={Coins} gold className="right-[16px] bottom-[4px]">分潤回饋</FeatureTag>
           </div>
 
           {/* 插圖（電腦版）：logo + 三個功能標籤 */}
@@ -65,11 +65,11 @@ export default function WelcomePage({ onSelectSeller, onSelectKoc, onSkipToShop 
           </div>
 
           <div>
-            <h1 className="font-wordmark text-[44px] md:text-[54px] leading-[1.04]">
+            <h1 className="font-wordmark text-[34px] min-[380px]:text-[38px] md:text-[54px] leading-[1.06]">
               Discover. Share.<br />
               <em className="text-gold">Earn.</em>
             </h1>
-            <p className="mt-4 max-w-sm text-sm md:text-[15px] leading-relaxed text-brand-dark/80">
+            <p className="mt-2 md:mt-4 max-w-sm text-[13px] md:text-[15px] leading-relaxed text-brand-dark/80">
               無論您是尋求曝光的品牌商家、具備影響力的 KOC，還是熱愛探索好物的消費者，ShareBuy 都能為您創造全新價值。
             </p>
           </div>
@@ -78,16 +78,16 @@ export default function WelcomePage({ onSelectSeller, onSelectKoc, onSkipToShop 
         </div>
 
         {/* 右側：選擇身份 */}
-        <div className="flex-1 min-w-0 px-7 py-10 md:px-16 md:py-14 flex flex-col justify-center">
-          <h2 className="font-display text-2xl md:text-[30px] font-bold text-ink">選擇您的身份</h2>
-          <p className="mt-2 mb-7 text-sm text-muted">加入平台，解鎖完整功能</p>
+        <div className="flex-1 min-w-0 px-6 pt-6 pb-8 md:px-16 md:py-14 flex flex-col justify-center">
+          <h2 className="font-display text-[22px] md:text-[30px] font-bold text-ink">選擇您的身份</h2>
+          <p className="mt-1 md:mt-2 mb-4 md:mb-7 text-sm text-muted">加入平台，解鎖完整功能</p>
 
           <div className="flex flex-col gap-3.5">
             <RoleOption icon={Store} title="我是廠商" desc="發布任務 / 管理商品金流" onClick={onSelectSeller} />
             <RoleOption icon={Sparkles} title="我是 KOC" desc="接案推廣 / 賺取專屬收益" onClick={onSelectKoc} />
           </div>
 
-          <div className="my-7 flex items-center gap-3.5 text-xs text-muted">
+          <div className="my-5 md:my-7 flex items-center gap-3.5 text-xs text-muted">
             <span className="h-px flex-1 bg-edge" />或<span className="h-px flex-1 bg-edge" />
           </div>
 
