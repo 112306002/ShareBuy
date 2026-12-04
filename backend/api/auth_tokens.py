@@ -35,6 +35,8 @@ PUBLIC_PATHS = {
     'vendor/auth/register', 'vendor/auth/login', 'vendor/auth/verifyEmail', 'vendor/auth/resendVerification',
     'vendor/auth/password/forgot', 'vendor/auth/password/reset',
     'platform/login', 'platform/password/forgot', 'platform/password/reset',
+    # 管理員登入第二步（email 驗證碼），靠第一步發的 challenge 認人（見 api/admin_mfa.py）
+    'platform/login/verify', 'platform/login/resend',
     'user/signUp', 'user/login', 'user/password/forgot', 'user/password/reset',
     'user/verifyEmail', 'user/resendVerification',
     # 商城公開頁面：商品、分類、店家頁

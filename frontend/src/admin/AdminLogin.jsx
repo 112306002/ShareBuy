@@ -51,8 +51,15 @@ export default function AdminLogin() {
     }
   });
 
-  // 'login' | 'forgot'（輸入信箱） | 'reset'（輸入驗證碼與新密碼）
+  // 'login' | 'mfa'（登入第二步：email 驗證碼） | 'forgot'（輸入信箱） | 'reset'（輸入驗證碼與新密碼）
   const [mode, setMode] = useState("login");
+  // 登入第二步：密碼正確後後端寄驗證碼，回傳一次性的 challenge（見後端 api/admin_mfa.py）
+  const [mfaChallenge, setMfaChallenge] = useState("");
+  const [mfaMaskedEmail, setMfaMaskedEmail] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaError, setMfaError] = useState("");
+  const [mfaInfo, setMfaInfo] = useState("");
   const [resetEmail, setResetEmail] = useState("");
   const [resetCode, setResetCode] = useState("");
   const [resetNewPw, setResetNewPw] = useState("");
@@ -77,7 +84,17 @@ export default function AdminLogin() {
     setMode("forgot");
   };
 
+  const clearMfa = () => {
+    setMfaChallenge("");
+    setMfaMaskedEmail("");
+    setMfaCode("");
+    setMfaError("");
+    setMfaInfo("");
+  };
+
   const backToLogin = () => {
+    clearMfa();
+    setResendCooldown(0);
     setResetCode("");
     setResetNewPw("");
     setResetConfirmPw("");
@@ -187,19 +204,109 @@ export default function AdminLogin() {
         return;
       }
 
-      // 後端簽發的登入 token，之後每個平台 API 都會帶上（見 authSession.js）
-      localStorage.setItem('admin_token', data.token);
-      localStorage.setItem('admin_email', data.Email);
-      localStorage.setItem('admin_id', String(data.Admin_id));
-      localStorage.setItem('admin_role', data.Role);
-      // 撥款電子簽核視窗的簽署聲明會帶出管理員姓名
-      localStorage.setItem('admin_name', data.Name || '');
+      // 後端沒開兩步驟驗證（ADMIN_MFA_ENABLED）時，密碼正確就直接拿到 token
+      if (!data.mfa_required) {
+        completeLogin(data);
+        return;
+      }
 
-      navigate('/admin');
+      // 密碼正確，後端已寄出驗證碼：進入第二步
+      setMfaChallenge(data.challenge);
+      setMfaMaskedEmail(data.masked_email || "");
+      setMfaCode("");
+      setMfaError("");
+      setMfaInfo("");
+      setResendCooldown(data.resend_cooldown || 60);
+      setPassword("");
+      setMode("mfa");
+      setIsLoggingIn(false);
     } catch (err) {
       console.error("登入失敗", err);
       setLoginError("連線失敗，請稍後再試");
       setIsLoggingIn(false);
+    }
+  };
+
+  const completeLogin = (data) => {
+    // 後端簽發的登入 token，之後每個平台 API 都會帶上（見 authSession.js）
+    localStorage.setItem('admin_token', data.token);
+    localStorage.setItem('admin_email', data.Email);
+    localStorage.setItem('admin_id', String(data.Admin_id));
+    localStorage.setItem('admin_role', data.Role);
+    // 撥款電子簽核視窗的簽署聲明會帶出管理員姓名
+    localStorage.setItem('admin_name', data.Name || '');
+
+    navigate('/admin');
+  };
+
+  // challenge 作廢（錯太多次、過期、重寄次數用完）：回到第一步重新輸入密碼
+  const restartLogin = (message) => {
+    backToLogin();
+    setLoginError(message);
+  };
+
+  const submitMfa = async (e) => {
+    e.preventDefault();
+    setMfaError("");
+    if (!/^\d{6}$/.test(mfaCode)) {
+      setMfaError("請輸入信中的 6 位數驗證碼");
+      return;
+    }
+    setMfaBusy(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/platform/login/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challenge: mfaChallenge, code: mfaCode }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        const message = formatApiError(data.err) || "驗證失敗，請稍後再試";
+        if (data.restart) {
+          restartLogin(message);
+        } else {
+          setMfaError(message);
+          setMfaCode("");
+        }
+        return;
+      }
+      completeLogin(data);
+    } catch (err) {
+      console.error("登入驗證失敗", err);
+      setMfaError("連線失敗，請稍後再試");
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const resendMfaCode = async () => {
+    setMfaBusy(true);
+    setMfaError("");
+    setMfaInfo("");
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/platform/login/resend`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challenge: mfaChallenge }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        const message = formatApiError(data.err) || "驗證碼寄送失敗，請稍後再試";
+        if (data.restart) {
+          restartLogin(message);
+        } else {
+          setMfaError(message);
+        }
+        return;
+      }
+      setMfaCode("");
+      setMfaInfo("新的驗證碼已寄出，舊的驗證碼已失效");
+      setResendCooldown(data.resend_cooldown || 60);
+    } catch (err) {
+      console.error("重新寄送登入驗證碼失敗", err);
+      setMfaError("連線失敗，請稍後再試");
+    } finally {
+      setMfaBusy(false);
     }
   };
 
@@ -270,10 +377,13 @@ export default function AdminLogin() {
               />
             </div>
             <h2 className="text-2xl sm:text-3xl font-display font-black text-ink mb-2 sm:mb-3">
-              {mode === "login" ? "系統授權登入" : "重設管理員密碼"}
+              {mode === "login" && "系統授權登入"}
+              {mode === "mfa" && "登入驗證"}
+              {(mode === "forgot" || mode === "reset") && "重設管理員密碼"}
             </h2>
             <p className="text-muted font-bold text-xs sm:text-sm tracking-wide">
               {mode === "login" && "請輸入您的管理員專屬憑證以繼續"}
+              {mode === "mfa" && `驗證碼已寄到 ${mfaMaskedEmail || "您的管理員信箱"}，10 分鐘內有效`}
               {mode === "forgot" && "輸入管理員信箱，我們會寄送 6 位數驗證碼給您"}
               {mode === "reset" && "輸入信中的驗證碼並設定新密碼"}
             </p>
@@ -334,6 +444,67 @@ export default function AdminLogin() {
               >
                 {isLoggingIn ? '驗證憑證中...' : '進入後台系統'} 
                 {!isLoggingIn && <ArrowRight size={16} />}
+              </button>
+            </form>
+          )}
+
+          {mode === "mfa" && (
+            <form onSubmit={submitMfa} className="space-y-3 sm:space-y-4">
+              <InputField
+                label="登入驗證碼"
+                hint={
+                  <button
+                    type="button"
+                    onClick={resendMfaCode}
+                    disabled={resendCooldown > 0 || mfaBusy}
+                    className="font-bold text-brand disabled:text-muted disabled:cursor-not-allowed"
+                  >
+                    {resendCooldown > 0 ? `${resendCooldown} 秒後可重新寄送` : '重新寄送'}
+                  </button>
+                }
+                icon={KeyRound}
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="6 位數字"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ''))}
+                autoComplete="one-time-code"
+                autoFocus
+                required
+              />
+
+              {mfaInfo && (
+                <div className="text-xs sm:text-sm font-bold text-[#3F6B3A] bg-[#EEF4EC] border border-[#3F6B3A]/20 rounded-xl px-4 py-3">
+                  {mfaInfo}
+                </div>
+              )}
+
+              {mfaError && (
+                <div className="text-xs sm:text-sm font-bold text-brand bg-brand-soft border border-brand/20 rounded-xl px-4 py-3">
+                  {mfaError}
+                </div>
+              )}
+
+              <p className="text-[11px] sm:text-xs font-medium text-muted leading-relaxed">
+                如果您沒有登入卻收到驗證碼信，代表密碼可能已外洩，請立即重設密碼並通知超級管理員。
+              </p>
+
+              <button
+                type="submit"
+                disabled={mfaBusy}
+                className="mt-6 sm:mt-8 w-full rounded-xl sm:rounded-2xl bg-brand py-4 sm:py-[18px] text-xs sm:text-sm font-bold tracking-[0.1em] text-white shadow-[0_8px_20px_rgba(26,26,24,0.15)] transition-all hover:bg-brand-dark flex items-center justify-center gap-2 disabled:opacity-70"
+              >
+                {mfaBusy ? '驗證中...' : '驗證並登入'}
+                {!mfaBusy && <ArrowRight size={16} />}
+              </button>
+
+              <button
+                type="button"
+                onClick={backToLogin}
+                className="w-full flex items-center justify-center gap-1.5 text-xs sm:text-sm font-bold text-muted hover:text-ink transition-colors py-2"
+              >
+                <ArrowLeft size={14} /> 返回登入
               </button>
             </form>
           )}

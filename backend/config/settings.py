@@ -222,6 +222,11 @@ USE_TZ = True
 STATIC_URL = "static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# 平台管理員登入的兩步驟驗證（email 驗證碼，見 api/admin_mfa.py）。
+# 預設關閉：要先確認正式環境寄得出信（設定 SENDGRID_API_KEY），否則打開後
+# 管理員收不到驗證碼，會全部登不進後台。
+ADMIN_MFA_ENABLED = os.getenv("ADMIN_MFA_ENABLED", "False").lower() in ["true", "1", "t"]
+
 # ==============================================================================
 # Email
 # 正式環境（Render）用 SendGrid HTTP API 寄信：Render 免費方案的防火牆會擋掉

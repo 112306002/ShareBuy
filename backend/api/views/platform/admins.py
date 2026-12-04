@@ -13,16 +13,15 @@ from api.models import (
     AdminAuditLogs,
 )
 
-from api.views.admin_auth import record_admin_login
 from ._roles import ALL_ADMIN_ROLES, admin_role_required, normalize_admin_role, require_admin_role
 
 
 
-# ── 平台管理員登入 ──
+# ── 平台管理員登入（第一步：帳號密碼）──
+# 第二步驗證碼見 api/admin_mfa.py
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def admin_login(request):
-    from django.utils import timezone
     email = request.data.get('Email')
     password = request.data.get('Password')
 
@@ -46,7 +45,11 @@ def admin_login(request):
             status=status.HTTP_401_UNAUTHORIZED
         )
 
-    from api.auth_tokens import is_admin_disabled, issue_admin_token
+    from django.conf import settings
+
+    # 在函式裡 import：api.admin_mfa 會 import api.views，放最上面會循環 import
+    from api.admin_mfa import login_success_response, start_login_challenge
+    from api.auth_tokens import is_admin_disabled
 
     if is_admin_disabled(admin):
         return Response(
@@ -54,22 +57,10 @@ def admin_login(request):
             status=status.HTTP_403_FORBIDDEN
         )
 
-    admin.last_login_at = timezone.now()
-    admin.save(update_fields=['last_login_at'])
-    # 給「登入與安全性」頁面用；寫入失敗不影響登入（函式內部自己吞例外）
-    record_admin_login(admin, request)
-
-    return Response({
-        'success': True,
-        # 之後每個平台 API 都要帶 Authorization: Bearer <token>（見 api/auth_tokens.py）
-        'token': issue_admin_token(admin),
-        'Admin_id': admin.admin_id,
-        'Name': admin.name,
-        'Email': admin.email,
-        'Role': admin.role,
-        'Status': admin.status,
-        'Last_login_at': admin.last_login_at,
-    }, status=status.HTTP_200_OK)
+    # 兩步驟驗證打開時，密碼正確還不能登入：寄 email 驗證碼，輸入正確（platform/login/verify）才發 token
+    if settings.ADMIN_MFA_ENABLED:
+        return start_login_challenge(admin, request)
+    return login_success_response(admin, request)
 
 
 # ── 新增管理員帳號（只有 super_admin 可以） ──

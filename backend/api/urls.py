@@ -141,6 +141,7 @@ from .views import shipping
 from .views import support
 from .views import order_chat
 from . import erp_api
+from .admin_mfa import admin_login_resend, admin_login_verify
 from .views import inquiry
 from .views import notifications as notification_views
 from .views import vendor_reports
@@ -246,6 +247,8 @@ urlpatterns = [
     path('user/resendVerification', resend_verification_code, name='user-resend-verification'),
     # platform
     path('platform/login', admin_login, name='platform-login'),
+    path('platform/login/verify', admin_login_verify, name='platform-login-verify'),
+    path('platform/login/resend', admin_login_resend, name='platform-login-resend'),
     path('platform/password/forgot', admin_forgot_password, name='platform-password-forgot'),
     path('platform/password/reset', admin_reset_password, name='platform-password-reset'),
     path('platform/security/info', admin_security_info, name='platform-security-info'),

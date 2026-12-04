@@ -263,6 +263,34 @@ def send_admin_password_reset_email(admin, code):
         fail_silently=False,
     )
 
+def send_admin_login_code_email(admin, code, ip_address, login_time):
+    """
+    平台管理員登入的第二步驗證碼。附上登入的 IP 和時間，
+    收到不是自己操作的信時，管理員才知道密碼已經外洩。
+
+    寄信失敗必須讓呼叫端知道（fail_silently=False），否則管理員永遠等不到驗證碼。
+    """
+    subject = "【KOC Platform 管理後台】登入驗證碼"
+    message = (
+        f"{admin.name or admin.email} 您好，\n\n"
+        f"您的管理後台登入驗證碼為：{code}\n\n"
+        f"登入時間：{login_time}\n"
+        f"登入 IP：{ip_address or '未知'}\n\n"
+        "此驗證碼將於 10 分鐘後失效，輸入錯誤 5 次也會失效。\n\n"
+        "如果這不是您本人的登入，代表您的密碼可能已經外洩：請不要把驗證碼告訴任何人，"
+        "並立即到登入頁用「忘記密碼」重設密碼，同時通知超級管理員。\n\n"
+        "KOC Platform 團隊"
+    )
+
+    send_mail(
+        subject=subject,
+        message=message,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[admin.email],
+        fail_silently=False,
+    )
+
+
 def send_return_problem_report_email(return_request, recipients):
     """
     廠商確認收到退貨、但回報商品有問題時，通知平台客服到後台判斷要退款還是拒絕。
