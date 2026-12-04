@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  AlarmClock, ArrowRight, Loader2, RefreshCw, Store, Ban, UserCheck,
+  AlarmClock, ArrowRight, Store, Ban, UserCheck,
 } from 'lucide-react'
 import { getReviewDashboard } from '../api/platform'
 import { getErrorMessage } from '../errorMessage'
+import CollapsibleDesk from './CollapsibleDesk'
 
 // ======================================================
 // 審核工作台：審核員登入後首頁最上方的待辦清單
@@ -42,7 +43,7 @@ export default function ReviewDesk() {
       const response = await getReviewDashboard()
       setData(response.data)
     } catch (err) {
-      setError(getErrorMessage(err, '待辦工作台載入失敗'))
+      setError(getErrorMessage(err, '審核工作台載入失敗'))
     } finally {
       setLoading(false)
     }
@@ -116,33 +117,8 @@ export default function ReviewDesk() {
   const totalPending = sections.reduce((sum, section) => sum + (counts[section.key] || 0), 0)
 
   return (
-    <section className="bg-white border border-edge rounded-[1.5rem] p-4 sm:p-6 shadow-sm">
-      <div className="flex items-start justify-between gap-3 mb-4 sm:mb-5">
-        <div>
-          <h2 className="text-base sm:text-lg font-display font-bold text-ink">待辦工作台</h2>
-          <p className="text-[11px] sm:text-xs text-muted mt-1">
-            {loading
-              ? '待辦事項載入中...'
-              : totalPending === 0
-                ? '目前沒有待處理的事項 🎉'
-                : `共有 ${totalPending} 件待處理事項，點卡片前往處理`}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={load}
-          disabled={loading}
-          className="p-2 rounded-xl border border-edge text-muted hover:text-ink disabled:opacity-50"
-          title="重新整理"
-        >
-          {loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-        </button>
-      </div>
-
-      {error ? (
-        <p className="py-8 text-center text-xs font-bold text-red-600">{error}</p>
-      ) : (
-        // 四類待辦等寬排列：手機一欄、平板兩欄（2×2）、寬螢幕一排四個；同一排的框高度一致
+    <CollapsibleDesk deskKey="review" title="審核工作台" total={totalPending} loading={loading} error={error} onRefresh={load}>
+        {/* 四類待辦等寬排列：手機一欄、平板兩欄（2×2）、寬螢幕一排四個；同一排的框高度一致 */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
           {sections.map(section => {
             const Icon = section.icon
@@ -197,7 +173,6 @@ export default function ReviewDesk() {
             )
           })}
         </div>
-      )}
-    </section>
+    </CollapsibleDesk>
   )
 }

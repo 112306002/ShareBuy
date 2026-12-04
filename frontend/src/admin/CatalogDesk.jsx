@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowRight, Loader2, Megaphone, Package, RefreshCw } from 'lucide-react'
+import { ArrowRight, Megaphone, Package } from 'lucide-react'
 import { getCatalogDashboard } from '../api/platform'
 import { getErrorMessage } from '../errorMessage'
 import { formatCurrency } from '../vendor/lib/utils'
 import usePolling, { CATALOG_SYNC_INTERVAL_MS } from '../usePolling'
 import ProductPriceModal from './ProductPriceModal'
+import CollapsibleDesk from './CollapsibleDesk'
 
 // ======================================================
 // 上架工作台：上架人員登入後首頁最上方的待辦（跨所有廠商）
@@ -50,32 +51,17 @@ export default function CatalogDesk() {
   const total = (counts.pending_price || 0) + (counts.pending_discount || 0)
 
   return (
-    <section className="bg-white border border-edge rounded-[1.5rem] p-4 sm:p-6 shadow-sm">
-      <div className="flex items-start justify-between gap-3 mb-4 sm:mb-5">
-        <div>
-          <h2 className="text-base sm:text-lg font-display font-bold text-ink">上架工作台</h2>
-          <p className="text-[11px] sm:text-xs text-muted mt-1">
-            {loading
-              ? '待辦事項載入中...'
-              : total === 0
-                ? '目前沒有待定價的商品或待設定折扣的活動 🎉'
-                : `共有 ${total} 件待處理（所有廠商）`}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => load()}
-          disabled={loading}
-          className="p-2 rounded-xl border border-edge text-muted hover:text-ink disabled:opacity-50"
-          title="重新整理"
-        >
-          {loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-        </button>
-      </div>
-
-      {error ? (
-        <p className="py-8 text-center text-xs font-bold text-red-600">{error}</p>
-      ) : (
+    <>
+      <CollapsibleDesk
+        deskKey="catalog"
+        title="上架工作台"
+        total={total}
+        loading={loading}
+        error={error}
+        emptyText="目前沒有待定價的商品或待設定折扣的活動 🎉"
+        pendingText={`共有 ${total} 件待處理（所有廠商）`}
+        onRefresh={() => load()}
+      >
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
           <div className={`flex min-w-0 flex-col rounded-2xl border p-4 ${counts.pending_price ? 'border-brand/30 bg-brand-soft/40' : 'border-edge bg-mist'}`}>
             <button type="button" onClick={() => navigate(pendingProductsPath(pendingPrice[0]?.vendor_id))} className="text-left group">
@@ -157,14 +143,15 @@ export default function CatalogDesk() {
             )}
           </div>
         </div>
-      )}
+      </CollapsibleDesk>
 
+      {/* 定價視窗放在工作台外面：工作台收合時也不會把開著的視窗一起拿掉 */}
       <ProductPriceModal
         product={pricingProduct}
         adminId={adminId}
         onClose={() => setPricingProduct(null)}
         onDone={() => { setPricingProduct(null); load({ silent: true }) }}
       />
-    </section>
+    </>
   )
 }

@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, ArrowRight, Banknote, FileWarning, Headset, Loader2, PackageCheck, RefreshCw } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Banknote, FileWarning, Headset, PackageCheck } from 'lucide-react'
 import { getSupportDashboard } from '../api/platform'
 import { getErrorMessage } from '../errorMessage'
+import CollapsibleDesk from './CollapsibleDesk'
 
 // ======================================================
 // 客服工作台：平台客服首頁最上方的待辦清單，點卡片直接到對應頁面處理。
@@ -43,28 +44,7 @@ export default function SupportDesk() {
   const total = SECTIONS.reduce((sum, section) => sum + (counts[section.key] || 0), 0)
 
   return (
-    <section className="bg-white border border-edge rounded-[1.5rem] p-4 sm:p-6 shadow-sm">
-      <div className="flex items-start justify-between gap-3 mb-4 sm:mb-5">
-        <div>
-          <h2 className="text-base sm:text-lg font-display font-bold text-ink">客服工作台</h2>
-          <p className="text-[11px] sm:text-xs text-muted mt-1">
-            {loading ? '待辦事項載入中...' : total === 0 ? '目前沒有待處理的事項 🎉' : `共有 ${total} 件待處理事項，點卡片前往處理`}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={load}
-          disabled={loading}
-          className="p-2 rounded-xl border border-edge text-muted hover:text-ink disabled:opacity-50"
-          title="重新整理"
-        >
-          {loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-        </button>
-      </div>
-
-      {error ? (
-        <p className="py-8 text-center text-xs font-bold text-red-600">{error}</p>
-      ) : (
+    <CollapsibleDesk deskKey="support" title="客服工作台" total={total} loading={loading} error={error} onRefresh={load}>
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
           {SECTIONS.map(section => {
             const Icon = section.icon
@@ -93,7 +73,6 @@ export default function SupportDesk() {
             )
           })}
         </div>
-      )}
-    </section>
+    </CollapsibleDesk>
   )
 }
