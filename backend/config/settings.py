@@ -302,11 +302,24 @@ ECPAY_LOGISTICS_RETURN_HOME_URL = os.getenv(
 )
 
 # 綠界電子發票（B2C 銷售發票、折讓；B2B 手續費發票）。
-# 預設是綠界公開的測試商店（2000132），正式上線要換成平台自己的發票帳號。
-ECPAY_INVOICE_MERCHANT_ID = os.getenv("ECPAY_INVOICE_MERCHANT_ID", "2000132")
-ECPAY_INVOICE_HASH_KEY = os.getenv("ECPAY_INVOICE_HASH_KEY", "ejCk326UnaZWKisg")
-ECPAY_INVOICE_HASH_IV = os.getenv("ECPAY_INVOICE_HASH_IV", "q9jcZX8Ib9LM8wYk")
+# 預設是綠界公開的測試商店（2000132），只能搭配測試環境（einvoice-stage）使用。
+# ECPAY_INVOICE_BASE_URL 換成正式環境時，三個金鑰都必須另外設定，否則啟動失敗，
+# 避免正式環境默默用公開的測試金鑰開發票。
 ECPAY_INVOICE_BASE_URL = os.getenv("ECPAY_INVOICE_BASE_URL", "https://einvoice-stage.ecpay.com.tw").rstrip("/")
+ECPAY_INVOICE_IS_STAGE = "-stage." in ECPAY_INVOICE_BASE_URL
+_ECPAY_INVOICE_TEST_CREDENTIALS = {
+    "ECPAY_INVOICE_MERCHANT_ID": "2000132",
+    "ECPAY_INVOICE_HASH_KEY": "ejCk326UnaZWKisg",
+    "ECPAY_INVOICE_HASH_IV": "q9jcZX8Ib9LM8wYk",
+}
+_missing_invoice_credentials = [name for name in _ECPAY_INVOICE_TEST_CREDENTIALS if not os.getenv(name, "").strip()]
+if _missing_invoice_credentials and not ECPAY_INVOICE_IS_STAGE:
+    raise ImproperlyConfigured(
+        f"綠界電子發票使用正式環境（{ECPAY_INVOICE_BASE_URL}）時必須設定：{', '.join(_missing_invoice_credentials)}"
+    )
+ECPAY_INVOICE_MERCHANT_ID = os.getenv("ECPAY_INVOICE_MERCHANT_ID", "").strip() or _ECPAY_INVOICE_TEST_CREDENTIALS["ECPAY_INVOICE_MERCHANT_ID"]
+ECPAY_INVOICE_HASH_KEY = os.getenv("ECPAY_INVOICE_HASH_KEY", "").strip() or _ECPAY_INVOICE_TEST_CREDENTIALS["ECPAY_INVOICE_HASH_KEY"]
+ECPAY_INVOICE_HASH_IV = os.getenv("ECPAY_INVOICE_HASH_IV", "").strip() or _ECPAY_INVOICE_TEST_CREDENTIALS["ECPAY_INVOICE_HASH_IV"]
 # 關掉時不呼叫綠界（例如本機沒網路、跑測試），發票狀態會記成 failed 等之後重開
 ECPAY_INVOICE_ENABLED = os.getenv("ECPAY_INVOICE_ENABLED", "true").lower() in ["true", "1", "t"]
 

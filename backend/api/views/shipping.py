@@ -1,5 +1,6 @@
 import json
 import hashlib
+import hmac
 import time
 import re
 from datetime import datetime, timedelta
@@ -286,6 +287,14 @@ def generate_ecpay_check_mac_value(params):
     return hashlib.md5(
         encoded.encode("utf-8")
     ).hexdigest().upper()
+
+
+def ecpay_check_mac_matches(received_check_mac, params):
+    """比對綠界帶來的 CheckMacValue。用 compare_digest 做 timing-safe 比較，不要用 == / !="""
+    if not received_check_mac:
+        return False
+    expected = generate_ecpay_check_mac_value(params)
+    return hmac.compare_digest(str(received_check_mac).upper(), expected.upper())
 
 
 # ── 綠界正向物流（出貨）狀態 → 平台出貨狀態 ──
@@ -722,17 +731,7 @@ def ecpay_logistics_status_callback(request):
     )
 
     # 驗證綠界 CheckMacValue
-    expected_check_mac = (
-        generate_ecpay_check_mac_value(
-            received
-        )
-    )
-
-    if (
-        not received_check_mac
-        or received_check_mac.upper()
-        != expected_check_mac.upper()
-    ):
+    if not ecpay_check_mac_matches(received_check_mac, received):
         print(
             "ECPay callback CheckMacValue 驗證失敗"
         )
@@ -901,16 +900,7 @@ def query_ecpay_logistics_status_raw(logistics_id, timeout=30):
     )
 
     if received_check_mac:
-        expected_check_mac = (
-            generate_ecpay_check_mac_value(
-                response_data
-            )
-        )
-
-        if (
-            received_check_mac.upper()
-            != expected_check_mac.upper()
-        ):
+        if not ecpay_check_mac_matches(received_check_mac, response_data):
             raise ValueError(
                 "綠界查詢結果 CheckMacValue 驗證失敗"
             )
@@ -1217,7 +1207,7 @@ def ecpay_return_logistics_status_callback(request):
         return HttpResponse("Method not allowed", status=405)
     received = request.POST.dict()
     received_check_mac = received.pop("CheckMacValue", "")
-    if not received_check_mac or received_check_mac.upper() != generate_ecpay_check_mac_value(received).upper():
+    if not ecpay_check_mac_matches(received_check_mac, received):
         return HttpResponse("0|CheckMacValue Error", status=400)
 
     # 7-ELEVEN 退貨是新開的交貨便，用它自己的物流編號對應；

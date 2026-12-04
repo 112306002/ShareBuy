@@ -91,3 +91,28 @@ jobs:
       - run: npm run build
       - name: 檢查有沒有新增 ESLint 錯誤
         run: node scripts/check-eslint-baseline.mjs
+
+  dependency-audit:
+    name: 套件已知漏洞檢查
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install pip-audit
+      # 有任何已知漏洞就失敗。修法通常是把 requirements.txt 的版本升到報告裡的 fix 版本
+      - name: 後端 Python 套件
+        run: pip-audit -r backend/requirements.txt
+      - name: AI 文案檢測 Python 套件
+        run: pip-audit -r ad-checker/backend/requirements.txt
+      # 只擋 high 以上；修法通常是 npm audit fix
+      - name: 前端 npm 套件
+        working-directory: frontend
+        run: npm audit --audit-level=high
+      # ad-checker/frontend 先不擋：剩下的漏洞只影響 Vite 開發伺服器（npm run dev），
+      # 不影響 build 出來的檔案，但要升 Vite 大版本（5 → 8）才修得掉，交給 Dependabot 開 PR 處理
