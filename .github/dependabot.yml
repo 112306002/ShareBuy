@@ -1,0 +1,46 @@
+# 每週檢查套件有沒有新版本或已知漏洞，有的話自動開 PR，CI 跑過再合併。
+# 有安全漏洞的套件會另外立刻開 PR，不用等每週排程。
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # 小版本和修補版本合成一個 PR，避免一週十幾個 PR
+      backend-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: pip
+    directory: /ad-checker/backend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      ad-checker-backend-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      frontend-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /ad-checker/frontend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      ad-checker-frontend-minor-and-patch:
+        update-types: [minor, patch]
+
+  # CI 用到的 GitHub Actions 版本也要更新
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
