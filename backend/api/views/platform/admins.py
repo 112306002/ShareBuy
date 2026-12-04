@@ -128,8 +128,9 @@ def admin_create_account(request):
     }, status=status.HTTP_201_CREATED)
 
 
-# 操作紀錄 action_type 的中文名稱（平台總覽「最新系統動態」顯示用）
-# 目前還會寫入的操作類型（篩選選單只列這些）。新增操作類型時，前端 admin/auditActionLabels.js 要一起加。
+# 操作紀錄 action_type 的中文名稱（平台總覽「最新系統動態」、操作紀錄頁顯示用）
+# 目前還會寫入的操作類型（篩選選單只列這些）。新增操作類型時，前端 admin/auditActionLabels.js 要一起加；
+# 漏加的話 api/test_audit_action_labels.py 會失敗。
 AUDIT_ACTION_LABELS = {
     'approve_koc': '核准 KOC 申請',
     'reject_koc': '退回 KOC 申請',
@@ -160,6 +161,9 @@ AUDIT_ACTION_LABELS = {
     'unclaimed_record_delete': '刪除買家未取紀錄',
     'unclaimed_refund': '逾期未取訂單退款',
     'unclaimed_manual_refunded': '逾期未取人工退款完成',
+    'update_vendor_shipping_fee_payer': '變更廠商運費負擔方',
+    'approve_campaign_end': '核准廠商提前結束活動',
+    'reject_campaign_end': '退回廠商提前結束活動申請',
 }
 
 # 舊功能留下的紀錄：程式已經不會再寫入，只用來把舊紀錄顯示成中文，不列在篩選選單裡
@@ -200,8 +204,16 @@ AUDIT_TASK_REF_LABELS = {
 }
 
 
+# 找不到中文名稱時顯示這個，不把 update_xxx 這種程式代碼直接給管理員看
+UNKNOWN_AUDIT_ACTION_LABEL = '其他操作'
+
+
 def audit_action_label(action_type):
-    return AUDIT_ACTION_LABELS.get(action_type) or LEGACY_AUDIT_ACTION_LABELS.get(action_type) or action_type
+    return (
+        AUDIT_ACTION_LABELS.get(action_type)
+        or LEGACY_AUDIT_ACTION_LABELS.get(action_type)
+        or UNKNOWN_AUDIT_ACTION_LABEL
+    )
 
 
 # ── 查看管理員操作紀錄 ──
