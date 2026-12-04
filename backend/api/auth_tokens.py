@@ -167,6 +167,17 @@ def current_id(request, role):
     return None
 
 
+def cron_token_valid(request):
+    """排程呼叫（GitHub Actions）帶的 X-Cron-Token 對不對。沒設定 VENDOR_PAYOUT_CRON_TOKEN 時一律不通過。
+    用 constant_time_compare，不要用 == / !=，避免從回應時間猜出 token。"""
+    from django.conf import settings
+    from django.utils.crypto import constant_time_compare
+
+    expected = getattr(settings, 'VENDOR_PAYOUT_CRON_TOKEN', None)
+    received = request.headers.get('X-Cron-Token')
+    return bool(expected) and bool(received) and constant_time_compare(received, expected)
+
+
 def current_user_id(request):
     return current_id(request, USER)
 
@@ -248,6 +259,10 @@ class AuthTokenMiddleware:
 
         path = _api_path(request)
         pairs = _request_values(request) if (path.startswith(tuple(p for p, _ in RULES) + SHARED_PREFIXES)) else []
+        # 共用的 API 只能帶其中一種身分：同時帶的話這裡只會檢查 vendor_id，
+        # view 卻可能用 user_id 查，等於廠商可以看別人的通知
+        if path.startswith(SHARED_PREFIXES) and _claimed_ids(pairs, VENDOR) and _claimed_ids(pairs, USER):
+            return _error('vendor_id 和 user_id 只能帶其中一個', 400)
         required = _required_role(path, pairs)
         if not required:
             return self.get_response(request)
