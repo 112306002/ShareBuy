@@ -9,6 +9,6 @@ boto3==1.43.58
 gunicorn==26.0.0
 python-dotenv==1.2.2
 requests==2.34.2
-pycryptodome==3.23.0
+pycryptodome==4.7.0
 google-analytics-data==0.18.19
 pypinyin==0.53.0
