@@ -3,11 +3,12 @@ import { Store, Sparkles, ChevronRight, Heart, Ticket, Coins } from 'lucide-reac
 import LogoIcon from '../assets/logo.jpg';
 
 // 左側插圖周圍的小標籤
-function FeatureTag({ icon: Icon, children, className = '', gold = false }) {
+function FeatureTag({ icon: Icon, children, className = '', gold = false, small = false }) {
   const tone = gold ? 'bg-gold-soft text-gold-ink' : 'bg-brand text-white';
+  const size = small ? 'gap-1.5 px-3 py-1.5 text-xs' : 'gap-2 px-4 py-2.5 text-sm';
   return (
-    <div className={`absolute flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold shadow-[0_8px_20px_rgba(63,56,112,0.18)] ${tone} ${className}`}>
-      <Icon size={16} strokeWidth={2.4} />
+    <div className={`absolute flex items-center rounded-full font-bold shadow-[0_8px_20px_rgba(63,56,112,0.18)] ${size} ${tone} ${className}`}>
+      <Icon size={small ? 13 : 16} strokeWidth={2.4} />
       {children}
     </div>
   );
@@ -43,7 +44,17 @@ export default function WelcomePage({ onSelectSeller, onSelectKoc, onSkipToShop 
             <span className="font-wordmark text-[26px] leading-none">ShareBuy</span>
           </div>
 
-          {/* 插圖：logo + 三個功能標籤（手機版省略） */}
+          {/* 插圖（手機版）：跟電腦版同一組 logo + 三個功能標籤，縮小置中 */}
+          <div className="relative md:hidden mx-auto h-[150px] w-[290px]" aria-hidden="true">
+            <div className="absolute left-[80px] top-[8px] h-[134px] w-[134px] rounded-full bg-white flex items-center justify-center">
+              <img src={LogoIcon} alt="" className="h-[86px] w-[86px] rounded-full object-cover shadow-[0_10px_24px_rgba(63,56,112,0.2)]" />
+            </div>
+            <FeatureTag small icon={Heart} className="left-0 top-[26px]">分享好物</FeatureTag>
+            <FeatureTag small icon={Ticket} className="right-0 top-[2px]">專屬優惠碼</FeatureTag>
+            <FeatureTag small icon={Coins} gold className="right-[14px] bottom-[10px]">分潤回饋</FeatureTag>
+          </div>
+
+          {/* 插圖（電腦版）：logo + 三個功能標籤 */}
           <div className="relative hidden md:block h-[210px]" aria-hidden="true">
             <div className="absolute left-[70px] top-[10px] h-[190px] w-[190px] rounded-full bg-white flex items-center justify-center">
               <img src={LogoIcon} alt="" className="h-[120px] w-[120px] rounded-full object-cover shadow-[0_12px_30px_rgba(63,56,112,0.2)]" />
