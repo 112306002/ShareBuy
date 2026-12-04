@@ -1,6 +1,5 @@
 """KOC 撥款：撥款申請與批次、電子簽核紀錄、活動分潤結算、勞務報酬單審核"""
 import logging
-from django.conf import settings
 
 from django.utils import timezone
 from django.db import transaction
@@ -394,9 +393,9 @@ def admin_generate_koc_payouts(request):
         if err:
             return err
     else:
-        cron_token = request.headers.get('X-Cron-Token')
-        expected_token = getattr(settings, 'VENDOR_PAYOUT_CRON_TOKEN', None)
-        if not expected_token or cron_token != expected_token:
+        from api.auth_tokens import cron_token_valid
+
+        if not cron_token_valid(request):
             return Response({
                 'success': False,
                 'err': '未授權：需要有效的 Admin_id 或 X-Cron-Token'

@@ -2,7 +2,6 @@
 import logging
 import csv
 import io
-from django.conf import settings
 from django.http import HttpResponse
 from decimal import Decimal, ROUND_HALF_UP
 from datetime import date, timedelta
@@ -983,20 +982,9 @@ def admin_generate_vendor_payout_batch(request):
         if err:
             return err
     else:
-        cron_token = request.headers.get(
-            'X-Cron-Token'
-        )
+        from api.auth_tokens import cron_token_valid
 
-        expected_token = getattr(
-            settings,
-            'VENDOR_PAYOUT_CRON_TOKEN',
-            None
-        )
-
-        if (
-            not expected_token
-            or cron_token != expected_token
-        ):
+        if not cron_token_valid(request):
             return Response({
                 'success': False,
                 'err': (

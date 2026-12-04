@@ -140,11 +140,9 @@ def cron_complete_due_orders(request):
     這個 header 自己驗證，跟 admin_generate_koc_payouts 的 cron 模式一致。
     URL: POST /api/cron/completeDueOrders
     """
-    from django.conf import settings
+    from api.auth_tokens import cron_token_valid
 
-    cron_token = request.headers.get('X-Cron-Token')
-    expected_token = getattr(settings, 'VENDOR_PAYOUT_CRON_TOKEN', None)
-    if not expected_token or cron_token != expected_token:
+    if not cron_token_valid(request):
         return Response({
             'success': False,
             'err': '未授權：需要有效的 X-Cron-Token',
