@@ -219,11 +219,6 @@ export default function AdminOverview({ currentRole }) {
         </div>
       )}
 
-      {/* 審核員（與 super_admin）的待辦清單 */}
-      {(currentRole === 'reviewer' || currentRole === 'super_admin') && <ReviewDesk />}
-      {(currentRole === 'support' || currentRole === 'super_admin') && <SupportDesk />}
-      {(currentRole === 'catalog' || currentRole === 'super_admin') && <CatalogDesk />}
-
       {/* =========================================
           數據卡片區 
       ========================================== */}
@@ -297,6 +292,13 @@ export default function AdminOverview({ currentRole }) {
           </div>
         )}
       </div>
+
+      {/* =========================================
+          各角色的工作台：放在數據卡片下面，可以收合（見 CollapsibleDesk）
+      ========================================== */}
+      {(currentRole === 'reviewer' || currentRole === 'super_admin') && <ReviewDesk />}
+      {(currentRole === 'support' || currentRole === 'super_admin') && <SupportDesk />}
+      {(currentRole === 'catalog' || currentRole === 'super_admin') && <CatalogDesk />}
 
       {/* =========================================
           下方佈局：圖表 (左) 與 系統動態 (右)
