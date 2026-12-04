@@ -40,12 +40,14 @@ RULES = {
     'vendor/auth/resendVerification': SEND_EMAIL,
     'vendor/auth/password/forgot': SEND_EMAIL,
     'platform/password/forgot': SEND_EMAIL,
+    'platform/login/resend': SEND_EMAIL,
 
     'user/verifyEmail': CHECK_CODE,
     'user/password/reset': CHECK_CODE,
     'vendor/auth/verifyEmail': CHECK_CODE,
     'vendor/auth/password/reset': CHECK_CODE,
     'platform/password/reset': CHECK_CODE,
+    'platform/login/verify': CHECK_CODE,
 }
 
 # 平台管理員登入用的欄位是 Email，其他都是 email

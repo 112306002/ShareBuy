@@ -146,7 +146,17 @@ class AdminAndUserTokenTest(TestCase):
         self.assertEqual(res.status_code, 200, res.content)
 
     def test_admin_login_returns_token_and_disabled_admin_is_rejected(self):
+        import re
+
+        from django.core import mail
+
+        # 管理員登入要兩步：密碼對了先寄驗證碼，輸入驗證碼才拿到 token（見 api/admin_mfa.py）
         res = self.client.post('/api/platform/login', {'Email': 'a1@auth.test', 'Password': 'x'},
+                               content_type='application/json')
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertNotIn('token', res.json())
+        code = re.search(r'\b\d{6}\b', mail.outbox[-1].body).group()
+        res = self.client.post('/api/platform/login/verify', {'challenge': res.json()['challenge'], 'code': code},
                                content_type='application/json')
         self.assertEqual(res.status_code, 200, res.content)
         token = res.json()['token']

@@ -1130,6 +1130,30 @@ class AdminPasswordResetCode(models.Model):
         return f"AdminPasswordResetCode for admin {self.admin_id}"
 
 
+class AdminLoginChallenge(models.Model):
+    """平台管理員登入的第二步：密碼正確後寄 email 驗證碼，輸入正確才發登入 token（見 api/admin_mfa.py）。
+
+    challenge 是密碼驗證通過後發給前端的一次性憑證，第二步要帶著它，才能把「密碼正確」和
+    「驗證碼正確」綁在同一次登入。challenge 和驗證碼都只存雜湊。
+    """
+    challenge_id = models.AutoField(primary_key=True)
+    admin = models.ForeignKey(Admins, on_delete=models.CASCADE, db_column='admin_id', related_name='login_challenges')
+    token_hash = models.CharField(max_length=64, unique=True)
+    code = models.CharField(max_length=64)  # 只存雜湊，見 api/verification_codes.py
+    created_at = models.DateTimeField(auto_now_add=True)
+    code_sent_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    failed_attempts = models.PositiveSmallIntegerField(default=0)
+    resend_count = models.PositiveSmallIntegerField(default=0)
+    is_used = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = 'Admin_Login_Challenge'
+
+    def __str__(self):
+        return f"AdminLoginChallenge for admin {self.admin_id}"
+
+
 class AdminLoginHistory(models.Model):
     """平台管理員登入紀錄，給「登入與安全性」頁面顯示最近登入的裝置與 IP"""
     log_id = models.AutoField(primary_key=True)
