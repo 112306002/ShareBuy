@@ -6,7 +6,7 @@ Pillow==13.0.0
 PyMySQL==1.2.0
 cryptography==50.0.2
 boto3==1.43.58
-gunicorn==26.0.0
+gunicorn==27.0.1
 python-dotenv==1.2.2
 requests==2.34.2
 pycryptodome==3.23.0
