@@ -204,6 +204,12 @@ export default function AdminLogin() {
         return;
       }
 
+      // 後端沒開兩步驟驗證（ADMIN_MFA_ENABLED）時，密碼正確就直接拿到 token
+      if (!data.mfa_required) {
+        completeLogin(data);
+        return;
+      }
+
       // 密碼正確，後端已寄出驗證碼：進入第二步
       setMfaChallenge(data.challenge);
       setMfaMaskedEmail(data.masked_email || "");

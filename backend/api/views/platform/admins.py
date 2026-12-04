@@ -45,8 +45,10 @@ def admin_login(request):
             status=status.HTTP_401_UNAUTHORIZED
         )
 
+    from django.conf import settings
+
     # 在函式裡 import：api.admin_mfa 會 import api.views，放最上面會循環 import
-    from api.admin_mfa import start_login_challenge
+    from api.admin_mfa import login_success_response, start_login_challenge
     from api.auth_tokens import is_admin_disabled
 
     if is_admin_disabled(admin):
@@ -55,8 +57,10 @@ def admin_login(request):
             status=status.HTTP_403_FORBIDDEN
         )
 
-    # 密碼正確還不能登入：寄 email 驗證碼，輸入正確（platform/login/verify）才發 token
-    return start_login_challenge(admin, request)
+    # 兩步驟驗證打開時，密碼正確還不能登入：寄 email 驗證碼，輸入正確（platform/login/verify）才發 token
+    if settings.ADMIN_MFA_ENABLED:
+        return start_login_challenge(admin, request)
+    return login_success_response(admin, request)
 
 
 # ── 新增管理員帳號（只有 super_admin 可以） ──

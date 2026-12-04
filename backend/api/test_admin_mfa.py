@@ -7,6 +7,7 @@
 4. 重寄：60 秒冷卻、最多 3 次、錯誤次數不歸零、舊驗證碼失效
 5. 寄信失敗不留下 challenge；寄出後才被停用的帳號不能登入
 6. 資料庫只存雜湊
+7. 開關關閉（預設）時照舊：密碼正確直接發 token、不寄信
 """
 import re
 from datetime import timedelta
@@ -14,7 +15,7 @@ from unittest.mock import patch
 
 from django.contrib.auth.hashers import make_password
 from django.core import mail
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from api.admin_mfa import LOGIN_CODE_MAX_ATTEMPTS, LOGIN_CODE_MAX_RESENDS
@@ -27,6 +28,7 @@ def _latest_code():
     return re.search(r'\b\d{6}\b', mail.outbox[-1].body).group()
 
 
+@override_settings(ADMIN_MFA_ENABLED=True)
 class AdminMfaTests(TestCase):
     def setUp(self):
         self.admin = Admins.objects.create(
@@ -176,3 +178,19 @@ class AdminMfaTests(TestCase):
         res = self._verify(challenge, _latest_code())
         self.assertEqual(res.status_code, 403)
         self.assertNotIn('token', res.json())
+
+
+@override_settings(ADMIN_MFA_ENABLED=False)
+class AdminMfaDisabledTests(TestCase):
+    def test_password_login_issues_token_directly(self):
+        admin = Admins.objects.create(
+            name='客服', email='off@mfa.test', password=make_password(PASSWORD), role='support', status='active',
+        )
+        res = self.client.post('/api/platform/login', {'Email': admin.email, 'Password': PASSWORD},
+                               content_type='application/json')
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIn('token', res.json())
+        self.assertNotIn('mfa_required', res.json())
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertFalse(AdminLoginChallenge.objects.exists())
+        self.assertEqual(AdminLoginHistory.objects.filter(admin=admin).count(), 1)

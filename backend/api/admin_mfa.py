@@ -16,6 +16,9 @@
 - challenge 和驗證碼都只存雜湊；同一個管理員重新登入時，舊的 challenge 一律作廢
 - 驗證碼錯、challenge 過期、已用過都回一樣的訊息，不透露是哪一種
 
+用 ADMIN_MFA_ENABLED（環境變數，預設關閉）開關。關閉時 platform/login 密碼正確就直接發 token，
+跟加這個功能之前一樣；verify、resend 拿不到 challenge，也就用不到。
+
 之後要加 TOTP（驗證器 App）時，只要換掉第二步檢查驗證碼的方式，challenge 流程可以沿用。
 """
 import hashlib
