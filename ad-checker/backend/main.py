@@ -47,9 +47,19 @@ app.add_middleware(
 )
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+# Gemini 中繼站（見 gemini-relay/）：Render 新加坡送出的 Gemini 請求會被 Google 以
+# 「User location is not supported」拒絕，所以改經由部署在美國的中繼站轉送。
+# 有設定時，GEMINI_API_KEY 要填中繼站的 RELAY_SECRET，真正的 Gemini 金鑰只放在中繼站。
+# 只填主機名稱，例如 sharebuy-gemini-relay.vercel.app（不要加 https://）
+GEMINI_API_ENDPOINT = os.getenv("GEMINI_API_ENDPOINT", "").strip().removeprefix("https://").rstrip("/")
 if GEMINI_API_KEY:
-    genai.configure(api_key=GEMINI_API_KEY)
-    
+    if GEMINI_API_ENDPOINT:
+        # 中繼站只轉 REST，不支援 gRPC
+        genai.configure(api_key=GEMINI_API_KEY, transport="rest",
+                        client_options={"api_endpoint": GEMINI_API_ENDPOINT})
+    else:
+        genai.configure(api_key=GEMINI_API_KEY)
+
 NGROK_ENDPOINT = os.getenv("NGROK_ENDPOINT", "")  # e.g. https://xxxx.ngrok-free.dev/api/generate
 QWEN_MODEL = os.getenv("QWEN_MODEL", "qwen2.5:7b-instruct-q4_K_M")
 
@@ -603,6 +613,7 @@ def health():
         "status": "ok",
         "ai_enabled": bool(NGROK_ENDPOINT or GEMINI_API_KEY),
         "ai_provider": "qwen" if NGROK_ENDPOINT else ("gemini" if GEMINI_API_KEY else None),
+        "gemini_via_relay": bool(GEMINI_API_ENDPOINT),
     }
 
 
