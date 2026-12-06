@@ -48,3 +48,33 @@ class EmailLinkTests(SimpleTestCase):
                         'https://sharebuy.example/profile#email-change=new@example.com')
         self.assertLink(lambda: send_email_change_code_email('王經理', 'new@example.com', '123456', '/vendor/settings'),
                         'https://sharebuy.example/vendor/settings#email-change=new@example.com')
+
+
+@override_settings(
+    FRONTEND_BASE_URL='https://sharebuy.example/',
+    EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+)
+class BrandedEmailTests(SimpleTestCase):
+    """信件同時有純文字版和 HTML 版；HTML 版有 logo、驗證碼和按鈕，使用者輸入的內容要 escape。"""
+
+    def test_html_version_has_logo_code_button_and_note(self):
+        send_email_verification_email(USER, '123456')
+        message = mail.outbox[-1]
+        html = dict((mime, body) for body, mime in message.alternatives)['text/html']
+
+        self.assertIn('https://sharebuy.example/email/logo.jpg', html)
+        self.assertIn('123456', html)
+        self.assertIn('href="https://sharebuy.example/login#verify=ming%2B1@example.com"', html)
+        self.assertIn('如果您沒有註冊 ShareBuy 帳號', html)
+        # 純文字版也有同樣的資訊
+        self.assertIn('註冊驗證碼：123456', message.body)
+        self.assertIn('如果您沒有註冊 ShareBuy 帳號', message.body)
+
+    def test_user_content_is_escaped_in_html(self):
+        user = SimpleNamespace(display_name='<script>alert(1)</script>', name='', email='x@example.com')
+
+        send_password_reset_email(user, '123456')
+
+        html = mail.outbox[-1].alternatives[0][0]
+        self.assertNotIn('<script>', html)
+        self.assertIn('&lt;script&gt;', html)

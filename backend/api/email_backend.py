@@ -19,6 +19,18 @@ def _to_recipient_list(addresses):
     return [{"email": address} for address in addresses]
 
 
+def _text_and_html(message):
+    """回傳 (純文字, HTML)。EmailMultiAlternatives 的 HTML 版放在 alternatives；
+    只有 HTML 的信（content_subtype='html'）body 本身就是 HTML。沒有的那個是 None。"""
+    if getattr(message, "content_subtype", "plain") == "html":
+        return None, message.body
+    html = next(
+        (content for content, mimetype in getattr(message, "alternatives", []) if mimetype == "text/html"),
+        None,
+    )
+    return message.body, html
+
+
 class SendGridEmailBackend(BaseEmailBackend):
     """
     透過 SendGrid HTTP API（走 port 443）寄信。
@@ -51,15 +63,17 @@ class SendGridEmailBackend(BaseEmailBackend):
             if message.bcc:
                 personalization["bcc"] = _to_recipient_list(message.bcc)
 
-            content_type = (
-                "text/html" if getattr(message, "content_subtype", "plain") == "html" else "text/plain"
-            )
+            text, html = _text_and_html(message)
+            # SendGrid 規定純文字要排在 HTML 前面
+            content = [{"type": "text/plain", "value": text}] if text is not None else []
+            if html is not None:
+                content.append({"type": "text/html", "value": html})
 
             payload = {
                 "personalizations": [personalization],
                 "from": _split_address(message.from_email),
                 "subject": message.subject,
-                "content": [{"type": content_type, "value": message.body}],
+                "content": content,
             }
 
             if message.reply_to:
@@ -115,13 +129,16 @@ class BrevoEmailBackend(BaseEmailBackend):
 
         sent_count = 0
         for message in email_messages:
-            is_html = getattr(message, "content_subtype", "plain") == "html"
+            text, html = _text_and_html(message)
             payload = {
                 "sender": _split_address(message.from_email),
                 "to": _brevo_recipients(message.to),
                 "subject": message.subject,
-                "htmlContent" if is_html else "textContent": message.body,
             }
+            if text is not None:
+                payload["textContent"] = text
+            if html is not None:
+                payload["htmlContent"] = html
             if message.cc:
                 payload["cc"] = _brevo_recipients(message.cc)
             if message.bcc:
