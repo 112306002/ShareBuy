@@ -260,7 +260,7 @@ EMAIL_USE_SSL = False  # 明確關閉 SSL，避免與 TLS 衝突
 
 # 寄件人必須是在 Brevo（Senders）或 SendGrid（Single Sender Verification）驗證過的信箱，
 # 沒特別設定 DEFAULT_FROM_EMAIL 時就沿用原本 Gmail SMTP 的那個地址。
-DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", f"KOC Platform <{EMAIL_HOST_USER}>")
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", f"ShareBuy <{EMAIL_HOST_USER}>")
 # ==============================================================================
 # ECPay 綠界科技
 # MerchantID / HashKey / HashIV 皆從環境變數讀取，不寫死在程式碼裡；

@@ -6,6 +6,7 @@ import LogoText from '../assets/ShareBuy.png';
 import { formatApiError } from '../errorMessage';
 import Turnstile from './Turnstile';
 import { TURNSTILE_NOT_READY_MESSAGE, useTurnstile } from './useTurnstile';
+import { clearEmailLink, readEmailFromLink } from '../emailLink';
 
 function InputField({ label, hint, icon: Icon, ...props }) {
   return (
@@ -107,22 +108,29 @@ export default function LoginPage({
   const [regSubmitting, setRegSubmitting] = useState(false);
   const [regSuccess, setRegSuccess] = useState(false);
 
-  const [forgotOpen, setForgotOpen] = useState(false);
-  const [forgotStep, setForgotStep] = useState("email");
-  const [forgotEmail, setForgotEmail] = useState("");
+  // 從忘記密碼信的連結進來：直接跳到輸入驗證碼和新密碼那一步（見 emailLink.js）
+  const [linkResetEmail] = useState(() => readEmailFromLink("reset"));
+  const [forgotOpen, setForgotOpen] = useState(Boolean(linkResetEmail));
+  const [forgotStep, setForgotStep] = useState(linkResetEmail ? "reset" : "email");
+  const [forgotEmail, setForgotEmail] = useState(linkResetEmail);
   const [forgotCode, setForgotCode] = useState("");
   const [forgotNewPw, setForgotNewPw] = useState("");
   const [forgotConfirmPw, setForgotConfirmPw] = useState("");
   const [forgotError, setForgotError] = useState("");
   const [forgotSubmitting, setForgotSubmitting] = useState(false);
 
-  const [verifyOpen, setVerifyOpen] = useState(false);
-  const [verifyEmail, setVerifyEmail] = useState("");
+  // 從驗證信的連結進來：直接打開驗證視窗（見 emailLink.js）
+  const [linkVerifyEmail] = useState(() => readEmailFromLink("verify"));
+  const [verifyOpen, setVerifyOpen] = useState(Boolean(linkVerifyEmail));
+  const [verifyEmail, setVerifyEmail] = useState(linkVerifyEmail);
   const [verifyCode, setVerifyCode] = useState("");
   const [verifyError, setVerifyError] = useState("");
   const [verifySubmitting, setVerifySubmitting] = useState(false);
   const [verifyDone, setVerifyDone] = useState(false);
   const [verifyResendMsg, setVerifyResendMsg] = useState("");
+  useEffect(() => {
+    clearEmailLink();
+  }, []);
 
   const switchToLoginAfterRegister = (account) => {
     setIsLogin(true);

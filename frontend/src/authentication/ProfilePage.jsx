@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { X } from "lucide-react";
+import { clearEmailLink, readEmailFromLink } from "../emailLink";
 import api from '../api/index';
 import { formatApiError } from '../errorMessage';
 import BankCodeInput from '../BankCodeInput';
@@ -111,7 +112,11 @@ export default function ProfileInfo({ isKOC = false }) {
   // 改 Email 要重新輸入密碼：Email 是忘記密碼的收件地址
   const [savedEmail, setSavedEmail] = useState("");
   const [emailPassword, setEmailPassword] = useState("");
-  const [pendingEmail, setPendingEmail] = useState("");
+  // 從變更 Email 驗證信的連結進來：直接顯示輸入驗證碼的區塊（見 emailLink.js）
+  const [pendingEmail, setPendingEmail] = useState(() => readEmailFromLink("email-change"));
+  useEffect(() => {
+    clearEmailLink();
+  }, []);
   const [promoHandle, setPromoHandle] = useState("");
   const emailChanged = Boolean(form.email.trim()) && form.email.trim().toLowerCase() !== savedEmail.trim().toLowerCase();
 

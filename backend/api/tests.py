@@ -849,7 +849,7 @@ class SendGridEmailBackendTests(TestCase):
         return EmailMessage(
             subject=kwargs.get("subject", "測試信件"),
             body=kwargs.get("body", "測試內容"),
-            from_email=kwargs.get("from_email", "KOC Platform <sender@example.com>"),
+            from_email=kwargs.get("from_email", "ShareBuy <sender@example.com>"),
             to=kwargs.get("to", ["user@example.com"]),
             cc=kwargs.get("cc"),
             bcc=kwargs.get("bcc"),
@@ -870,7 +870,7 @@ class SendGridEmailBackendTests(TestCase):
         self.assertEqual(headers["Authorization"], "Bearer test-sendgrid-key")
 
         payload = mock_post.call_args.kwargs["json"]
-        self.assertEqual(payload["from"], {"email": "sender@example.com", "name": "KOC Platform"})
+        self.assertEqual(payload["from"], {"email": "sender@example.com", "name": "ShareBuy"})
         self.assertEqual(payload["personalizations"], [{"to": [{"email": "user@example.com"}]}])
         self.assertEqual(payload["subject"], "測試信件")
         self.assertEqual(payload["content"], [{"type": "text/plain", "value": "測試內容"}])
@@ -927,7 +927,7 @@ class BrevoEmailBackendTests(TestCase):
         return EmailMessage(
             subject=kwargs.get("subject", "測試信件"),
             body=kwargs.get("body", "測試內容"),
-            from_email=kwargs.get("from_email", "KOC Platform <sender@example.com>"),
+            from_email=kwargs.get("from_email", "ShareBuy <sender@example.com>"),
             to=kwargs.get("to", ["user@example.com"]),
             cc=kwargs.get("cc"),
             bcc=kwargs.get("bcc"),
@@ -944,7 +944,7 @@ class BrevoEmailBackendTests(TestCase):
         self.assertEqual(mock_post.call_args.args[0], "https://api.brevo.com/v3/smtp/email")
         self.assertEqual(mock_post.call_args.kwargs["headers"]["api-key"], "test-brevo-key")
         self.assertEqual(mock_post.call_args.kwargs["json"], {
-            "sender": {"email": "sender@example.com", "name": "KOC Platform"},
+            "sender": {"email": "sender@example.com", "name": "ShareBuy"},
             "to": [{"email": "user@example.com"}],
             "subject": "測試信件",
             "textContent": "測試內容",
