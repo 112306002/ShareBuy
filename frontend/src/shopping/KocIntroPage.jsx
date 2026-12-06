@@ -318,7 +318,7 @@ export default function KocIntroPage({ onApply, onBack, isKoc = false }) {
             <div className="rounded-[1.6rem] md:rounded-[2rem] bg-white p-2.5 md:p-3 shadow-[0_20px_44px_rgba(63,56,112,0.16)]">
               <video src={KOCVideo} autoPlay loop muted playsInline className="block w-full aspect-video object-cover rounded-[1.1rem] md:rounded-[1.4rem]" />
             </div>
-            <span className="absolute -left-1.5 -top-4 md:-left-6 md:top-5 inline-flex items-center gap-1 rounded-full bg-white px-3.5 py-2 text-xs md:text-[13px] font-bold text-brand shadow-[0_10px_24px_rgba(63,56,112,0.14)] whitespace-nowrap">
+            <span className="absolute -right-1.5 -top-4 md:-right-6 md:top-5 inline-flex items-center gap-1 rounded-full bg-white px-3.5 py-2 text-xs md:text-[13px] font-bold text-brand shadow-[0_10px_24px_rgba(63,56,112,0.14)] whitespace-nowrap">
               <Heart size={13} className="fill-current" /> 朋友說好用
             </span>
           </div>
