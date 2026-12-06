@@ -13,7 +13,7 @@ from django.core.mail import EmailMessage
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
-from api.email_backend import SendGridEmailBackend
+from api.email_backend import BrevoEmailBackend, SendGridEmailBackend
 from api.models import (
     Order, OrderItem, Product, User, Vendor, VendorEmailVerificationCode,
     SupportChatRoom, SupportMessage, KOC, KOCMissionNew, Application, Campaigns,
@@ -917,6 +917,78 @@ class SendGridEmailBackendTests(TestCase):
         sent = SendGridEmailBackend(fail_silently=True).send_messages([message])
 
         self.assertEqual(sent, 0)
+
+
+@override_settings(BREVO_API_KEY="test-brevo-key")
+class BrevoEmailBackendTests(TestCase):
+    """透過 Brevo HTTP API 寄信的 backend —— 全程 mock requests.post，不打真正的 Brevo"""
+
+    def _build_message(self, **kwargs):
+        return EmailMessage(
+            subject=kwargs.get("subject", "測試信件"),
+            body=kwargs.get("body", "測試內容"),
+            from_email=kwargs.get("from_email", "KOC Platform <sender@example.com>"),
+            to=kwargs.get("to", ["user@example.com"]),
+            cc=kwargs.get("cc"),
+            bcc=kwargs.get("bcc"),
+            reply_to=kwargs.get("reply_to"),
+        )
+
+    @patch("api.email_backend.requests.post")
+    def test_send_messages_posts_expected_payload(self, mock_post):
+        mock_post.return_value = _MockResponse(201)
+
+        sent = BrevoEmailBackend().send_messages([self._build_message()])
+
+        self.assertEqual(sent, 1)
+        self.assertEqual(mock_post.call_args.args[0], "https://api.brevo.com/v3/smtp/email")
+        self.assertEqual(mock_post.call_args.kwargs["headers"]["api-key"], "test-brevo-key")
+        self.assertEqual(mock_post.call_args.kwargs["json"], {
+            "sender": {"email": "sender@example.com", "name": "KOC Platform"},
+            "to": [{"email": "user@example.com"}],
+            "subject": "測試信件",
+            "textContent": "測試內容",
+        })
+
+    @patch("api.email_backend.requests.post")
+    def test_send_messages_includes_cc_bcc_and_reply_to(self, mock_post):
+        mock_post.return_value = _MockResponse(201)
+        message = self._build_message(
+            cc=["cc@example.com"], bcc=["bcc@example.com"], reply_to=["客服 <help@example.com>"],
+        )
+
+        BrevoEmailBackend().send_messages([message])
+
+        payload = mock_post.call_args.kwargs["json"]
+        self.assertEqual(payload["cc"], [{"email": "cc@example.com"}])
+        self.assertEqual(payload["bcc"], [{"email": "bcc@example.com"}])
+        self.assertEqual(payload["replyTo"], {"email": "help@example.com", "name": "客服"})
+
+    @patch("api.email_backend.requests.post")
+    def test_html_message_uses_html_content(self, mock_post):
+        mock_post.return_value = _MockResponse(201)
+        message = self._build_message(body="<p>hi</p>")
+        message.content_subtype = "html"
+
+        BrevoEmailBackend().send_messages([message])
+
+        payload = mock_post.call_args.kwargs["json"]
+        self.assertEqual(payload["htmlContent"], "<p>hi</p>")
+        self.assertNotIn("textContent", payload)
+
+    @override_settings(BREVO_API_KEY="")
+    def test_missing_api_key(self):
+        with self.assertRaises(ValueError):
+            BrevoEmailBackend().send_messages([self._build_message()])
+        self.assertEqual(BrevoEmailBackend(fail_silently=True).send_messages([self._build_message()]), 0)
+
+    @patch("api.email_backend.requests.post")
+    def test_http_error(self, mock_post):
+        mock_post.return_value = _MockResponse(401)
+
+        with self.assertRaises(requests.HTTPError):
+            BrevoEmailBackend().send_messages([self._build_message()])
+        self.assertEqual(BrevoEmailBackend(fail_silently=True).send_messages([self._build_message()]), 0)
 
 
 @with_auth_client

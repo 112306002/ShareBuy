@@ -223,17 +223,17 @@ STATIC_URL = "static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # 平台管理員登入的兩步驟驗證（email 驗證碼，見 api/admin_mfa.py）。
-# 預設關閉：要先確認正式環境寄得出信（設定 SENDGRID_API_KEY），否則打開後
+# 預設關閉：要先確認正式環境寄得出信（設定 BREVO_API_KEY 或 SENDGRID_API_KEY），否則打開後
 # 管理員收不到驗證碼，會全部登不進後台。
 ADMIN_MFA_ENABLED = os.getenv("ADMIN_MFA_ENABLED", "False").lower() in ["true", "1", "t"]
 
 # ==============================================================================
 # Email
-# 正式環境（Render）用 SendGrid HTTP API 寄信：Render 免費方案的防火牆會擋掉
-# 傳統 SMTP 587/465 埠，但 SendGrid 走 HTTPS 443 埠不受影響。SendGrid 的
-# Single Sender Verification 只需要驗證單一信箱，不用擁有自己的網域。
-# 本機開發沒填 SENDGRID_API_KEY 時，退回原本的 Gmail SMTP（或都沒填就用 console 印出來）。
+# 正式環境（Render）用 HTTP API 寄信：Render 免費方案的防火牆會擋掉傳統 SMTP 587/465 埠，
+# 走 HTTPS 443 埠的寄信服務不受影響。兩種都只需要驗證單一寄件信箱，不用擁有自己的網域。
+# 優先順序：BREVO_API_KEY → SENDGRID_API_KEY → Gmail SMTP（EMAIL_HOST_USER）→ 都沒填就用 console 印出來。
 # ==============================================================================
+BREVO_API_KEY = os.getenv("BREVO_API_KEY", "").strip("'\" ")
 SENDGRID_API_KEY = os.getenv("SENDGRID_API_KEY", "").strip("'\" ")
 
 EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "").strip("'\" ")
@@ -242,7 +242,9 @@ EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "").strip("'\" ")
 # 清不掉中間的空格，所以密碼這行額外用 replace 把字串裡所有空格都拿掉。
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "").strip("'\" ").replace(" ", "")
 
-if SENDGRID_API_KEY:
+if BREVO_API_KEY:
+    EMAIL_BACKEND = "api.email_backend.BrevoEmailBackend"
+elif SENDGRID_API_KEY:
     EMAIL_BACKEND = "api.email_backend.SendGridEmailBackend"
 elif EMAIL_HOST_USER:
     EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
@@ -256,7 +258,7 @@ EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
 EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True").lower() in ["true", "1", "t"]
 EMAIL_USE_SSL = False  # 明確關閉 SSL，避免與 TLS 衝突
 
-# SendGrid 的寄件人必須是通過 Single Sender Verification 的信箱，
+# 寄件人必須是在 Brevo（Senders）或 SendGrid（Single Sender Verification）驗證過的信箱，
 # 沒特別設定 DEFAULT_FROM_EMAIL 時就沿用原本 Gmail SMTP 的那個地址。
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", f"KOC Platform <{EMAIL_HOST_USER}>")
 # ==============================================================================

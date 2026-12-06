@@ -81,3 +81,66 @@ class SendGridEmailBackend(BaseEmailBackend):
                     raise
 
         return sent_count
+
+
+BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
+
+
+def _brevo_recipients(addresses):
+    return [_split_address(address) for address in addresses]
+
+
+class BrevoEmailBackend(BaseEmailBackend):
+    """
+    透過 Brevo（原 Sendinblue）的 HTTP API 寄信，跟 SendGrid 一樣走 port 443，不受 Render 擋 SMTP 影響。
+
+    寄件人（DEFAULT_FROM_EMAIL）要先在 Brevo 後台 Senders 驗證過，否則 Brevo 會拒絕寄出。
+    """
+
+    def send_messages(self, email_messages):
+        if not email_messages:
+            return 0
+
+        api_key = getattr(settings, "BREVO_API_KEY", "")
+        if not api_key:
+            if not self.fail_silently:
+                raise ValueError("BREVO_API_KEY 未設定，無法透過 Brevo 寄信")
+            return 0
+
+        headers = {
+            "api-key": api_key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+
+        sent_count = 0
+        for message in email_messages:
+            is_html = getattr(message, "content_subtype", "plain") == "html"
+            payload = {
+                "sender": _split_address(message.from_email),
+                "to": _brevo_recipients(message.to),
+                "subject": message.subject,
+                "htmlContent" if is_html else "textContent": message.body,
+            }
+            if message.cc:
+                payload["cc"] = _brevo_recipients(message.cc)
+            if message.bcc:
+                payload["bcc"] = _brevo_recipients(message.bcc)
+            if message.reply_to:
+                payload["replyTo"] = _split_address(message.reply_to[0])
+
+            try:
+                response = requests.post(BREVO_API_URL, json=payload, headers=headers, timeout=10)
+                response.raise_for_status()
+                sent_count += 1
+            except requests.RequestException as e:
+                # Brevo 的錯誤原因（例如寄件人沒驗證、API key 錯誤、額度用完）寫在 response body 裡
+                body = e.response.text if e.response is not None else ""
+                logger.exception(
+                    "透過 Brevo 寄信失敗：subject=%s, response=%s",
+                    message.subject, body,
+                )
+                if not self.fail_silently:
+                    raise
+
+        return sent_count

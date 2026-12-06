@@ -32,7 +32,7 @@ ShareBuy/
 
 - 後端：Python、Django 6、Django REST Framework、MySQL（PyMySQL）、gunicorn
 - 前端：React 19、Vite 7、Tailwind CSS 4、React Router 7、axios、Recharts
-- 外部服務：綠界（金流、物流、電子發票）、Cloudflare R2（圖片與檔案）、Google Analytics 4、SendGrid／SMTP 寄信
+- 外部服務：綠界（金流、物流、電子發票）、Cloudflare R2（圖片與檔案）、Google Analytics 4、Brevo／SendGrid／SMTP 寄信
 
 ## 本機開發
 
@@ -81,7 +81,7 @@ uvicorn main:app --reload --port 8001
 | 綠界物流 | `ECPAY_LOGISTICS_*`（商店代號、金鑰、寄件人、回傳網址等） | 超商與宅配出貨、退貨 |
 | 綠界發票 | `ECPAY_INVOICE_MERCHANT_ID`、`ECPAY_INVOICE_HASH_KEY`、`ECPAY_INVOICE_HASH_IV`、`ECPAY_INVOICE_BASE_URL`、`ECPAY_INVOICE_ENABLED` | 電子發票 |
 | 檔案儲存 | `R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`R2_ENDPOINT_URL`、`R2_BUCKET_NAME`、`R2_PRIVATE_BUCKET_NAME`、`R2_PUBLIC_URL` | 商品圖、退貨照片、勞報單等 |
-| 寄信 | `SENDGRID_API_KEY`，或 `EMAIL_HOST`、`EMAIL_PORT`、`EMAIL_HOST_USER`、`EMAIL_HOST_PASSWORD`、`EMAIL_USE_TLS`、`DEFAULT_FROM_EMAIL` | 通知信 |
+| 寄信 | `BREVO_API_KEY`（優先）或 `SENDGRID_API_KEY`，或 `EMAIL_HOST`、`EMAIL_PORT`、`EMAIL_HOST_USER`、`EMAIL_HOST_PASSWORD`、`EMAIL_USE_TLS`、`DEFAULT_FROM_EMAIL` | 通知信 |
 | 數據 | `GA4_PROPERTY_ID`、`GA4_CREDENTIALS_JSON` | 後台成效分析讀 GA4 |
 | 文案檢測 | `ADGUARD_API_URL`、`AI_CHECK_SHARED_SECRET` | 連 ad-checker 服務 |
 | 費用 | `RETURN_SHIPPING_FEE_HOME`、`RETURN_SHIPPING_FEE_CVS`、`CREDIT_CARD_FEE_RATE_PERCENT` | 退貨運費、刷卡手續費率 |
