@@ -1,5 +1,6 @@
 import { API_BASE_URL } from '../config';
 import React, { useState, useEffect } from "react";
+import { clearEmailLink, readEmailFromLink } from "../emailLink";
 import { useNavigate } from "react-router-dom";
 import { ShieldCheck, Mail, Lock, ArrowRight, KeyRound, ArrowLeft } from 'lucide-react';
 import LogoIcon from '../assets/logo.jpg';
@@ -52,7 +53,9 @@ export default function AdminLogin() {
   });
 
   // 'login' | 'mfa'（登入第二步：email 驗證碼） | 'forgot'（輸入信箱） | 'reset'（輸入驗證碼與新密碼）
-  const [mode, setMode] = useState("login");
+  // 從忘記密碼信的連結進來：直接跳到輸入驗證碼和新密碼那一步（見 emailLink.js）
+  const [linkResetEmail] = useState(() => readEmailFromLink("reset"));
+  const [mode, setMode] = useState(linkResetEmail ? "reset" : "login");
   // 登入第二步：密碼正確後後端寄驗證碼，回傳一次性的 challenge（見後端 api/admin_mfa.py）
   const [mfaChallenge, setMfaChallenge] = useState("");
   const [mfaMaskedEmail, setMfaMaskedEmail] = useState("");
@@ -60,7 +63,7 @@ export default function AdminLogin() {
   const [mfaBusy, setMfaBusy] = useState(false);
   const [mfaError, setMfaError] = useState("");
   const [mfaInfo, setMfaInfo] = useState("");
-  const [resetEmail, setResetEmail] = useState("");
+  const [resetEmail, setResetEmail] = useState(linkResetEmail);
   const [resetCode, setResetCode] = useState("");
   const [resetNewPw, setResetNewPw] = useState("");
   const [resetConfirmPw, setResetConfirmPw] = useState("");
@@ -68,6 +71,10 @@ export default function AdminLogin() {
   const [resetError, setResetError] = useState("");
   const [resetInfo, setResetInfo] = useState("");
   const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    clearEmailLink();
+  }, []);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;

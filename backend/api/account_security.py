@@ -83,7 +83,8 @@ def start_email_change(account, name, new_email):
             expires_at=timezone.now() + timedelta(minutes=EMAIL_CHANGE_CODE_TTL_MINUTES),
             **_owner_filter(account),
         )
-        send_email_change_code_email(name, new_email, code)
+        settings_path = '/vendor/settings' if isinstance(account, Vendor) else '/profile'
+        send_email_change_code_email(name, new_email, code, settings_path)
     return new_email
 
 

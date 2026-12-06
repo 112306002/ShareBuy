@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { confirmVendorEmailChange, getVendorProfile, updateVendorProfile } from '../api/vendor'
 import EmailChangeVerify from '../EmailChangeVerify'
+import { clearEmailLink, readEmailFromLink } from '../emailLink'
 import { updateVendorToken } from '../vendorSession'
 import { API_BASE_URL } from '../config'
 import BankCodeInput from '../BankCodeInput'
@@ -174,7 +175,11 @@ export default function Settings() {
   // 改 Email 要重新輸入密碼：Email 是忘記密碼的收件地址
   const [savedEmail, setSavedEmail] = useState('')
   const [emailPassword, setEmailPassword] = useState('')
-  const [pendingEmail, setPendingEmail] = useState('')
+  // 從變更 Email 驗證信的連結進來：直接顯示輸入驗證碼的區塊（見 emailLink.js）
+  const [pendingEmail, setPendingEmail] = useState(() => readEmailFromLink('email-change'))
+  useEffect(() => {
+    clearEmailLink()
+  }, [])
   const emailChanged = Boolean(profile.email.trim()) && profile.email.trim().toLowerCase() !== savedEmail.trim().toLowerCase()
   const storeWindowRef = useRef(null)
   const pageRef = useRef(null)

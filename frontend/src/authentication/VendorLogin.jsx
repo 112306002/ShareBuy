@@ -1,5 +1,6 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { clearEmailLink, readEmailFromLink } from '../emailLink'
 import {
   ArrowLeft,
   Building2,
@@ -45,13 +46,19 @@ export default function VendorLogin() {
   })
 
   // 註冊信箱驗證：驗證碼寄出後跳出，輸入驗證碼確認信箱真的存在
-  const [verifyOpen, setVerifyOpen] = useState(false)
-  const [verifyEmail, setVerifyEmail] = useState('')
+  // 從驗證信的連結進來：直接打開驗證視窗（見 emailLink.js）
+  const [linkVerifyEmail] = useState(() => readEmailFromLink('verify'))
+  const [verifyOpen, setVerifyOpen] = useState(Boolean(linkVerifyEmail))
+  const [verifyEmail, setVerifyEmail] = useState(linkVerifyEmail)
   const [verifyCode, setVerifyCode] = useState('')
   const [verifyError, setVerifyError] = useState('')
   const [verifySubmitting, setVerifySubmitting] = useState(false)
   const [verifyDone, setVerifyDone] = useState(false)
   const [verifyResendMsg, setVerifyResendMsg] = useState('')
+
+  useEffect(() => {
+    clearEmailLink()
+  }, [])
 
   const openVerifyModal = (email) => {
     setVerifyOpen(true)
@@ -104,9 +111,11 @@ export default function VendorLogin() {
   }
 
   // 忘記密碼：輸入信箱 → 收驗證碼 → 設定新密碼（流程比照前台 LoginPage 的忘記密碼）
-  const [forgotOpen, setForgotOpen] = useState(false)
-  const [forgotStep, setForgotStep] = useState('email') // email → reset → done
-  const [forgotEmail, setForgotEmail] = useState('')
+  // 從忘記密碼信的連結進來：直接跳到輸入驗證碼和新密碼那一步（見 emailLink.js）
+  const [linkResetEmail] = useState(() => readEmailFromLink('reset'))
+  const [forgotOpen, setForgotOpen] = useState(Boolean(linkResetEmail))
+  const [forgotStep, setForgotStep] = useState(linkResetEmail ? 'reset' : 'email') // email → reset → done
+  const [forgotEmail, setForgotEmail] = useState(linkResetEmail)
   const [forgotCode, setForgotCode] = useState('')
   const [forgotNewPw, setForgotNewPw] = useState('')
   const [forgotConfirmPw, setForgotConfirmPw] = useState('')
