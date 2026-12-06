@@ -9,7 +9,7 @@ import requests
 from django.contrib.auth.hashers import make_password
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core import mail
-from django.core.mail import EmailMessage
+from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
@@ -886,6 +886,19 @@ class SendGridEmailBackendTests(TestCase):
         self.assertEqual(personalization["cc"], [{"email": "cc@example.com"}])
         self.assertEqual(personalization["bcc"], [{"email": "bcc@example.com"}])
 
+    @patch("api.email_backend.requests.post")
+    def test_text_with_html_alternative_sends_plain_first(self, mock_post):
+        mock_post.return_value = _MockResponse(202)
+        message = EmailMultiAlternatives("主旨", "純文字", "ShareBuy <sender@example.com>", ["user@example.com"])
+        message.attach_alternative("<p>HTML</p>", "text/html")
+
+        SendGridEmailBackend().send_messages([message])
+
+        self.assertEqual(mock_post.call_args.kwargs["json"]["content"], [
+            {"type": "text/plain", "value": "純文字"},
+            {"type": "text/html", "value": "<p>HTML</p>"},
+        ])
+
     @override_settings(SENDGRID_API_KEY="")
     def test_missing_api_key_raises_when_not_fail_silently(self):
         message = self._build_message()
@@ -975,6 +988,17 @@ class BrevoEmailBackendTests(TestCase):
         payload = mock_post.call_args.kwargs["json"]
         self.assertEqual(payload["htmlContent"], "<p>hi</p>")
         self.assertNotIn("textContent", payload)
+
+    @patch("api.email_backend.requests.post")
+    def test_text_with_html_alternative_sends_both(self, mock_post):
+        mock_post.return_value = _MockResponse(201)
+        message = EmailMultiAlternatives("主旨", "純文字", "ShareBuy <sender@example.com>", ["user@example.com"])
+        message.attach_alternative("<p>HTML</p>", "text/html")
+
+        BrevoEmailBackend().send_messages([message])
+
+        payload = mock_post.call_args.kwargs["json"]
+        self.assertEqual((payload["textContent"], payload["htmlContent"]), ("純文字", "<p>HTML</p>"))
 
     @override_settings(BREVO_API_KEY="")
     def test_missing_api_key(self):

@@ -412,7 +412,7 @@ class PlatformReturnFlowTest(TestCase):
         items = order_invoice_items(order)
         self.assertEqual(sum(row['amount'] for row in items), 2100)
         with patch('api.ecpay_invoice._call', return_value=(True, {'InvoiceNo': 'AB12345678', 'RandomNumber': '1234'}, 'OK')), \
-                patch('api.emails.send_mail'):
+                patch('api.emails.send_branded_mail'):
             ok, _message = issue_order_sales_invoice(order.order_id)
         self.assertTrue(ok)
         order.refresh_from_db()
