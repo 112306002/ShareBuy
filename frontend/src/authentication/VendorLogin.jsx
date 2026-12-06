@@ -651,6 +651,8 @@ export default function VendorLogin() {
                     value={verifyCode}
                     onChange={(event) => setVerifyCode(event.target.value)}
                     placeholder="請輸入 6 位數驗證碼"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                     className="w-full bg-mist border border-edge rounded-xl md:rounded-2xl py-3 md:py-3.5 pl-10 md:pl-12 pr-4 text-sm outline-none focus:border-brand font-medium"
                   />
                 </div>

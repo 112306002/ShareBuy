@@ -601,7 +601,7 @@ export default function LoginPage({
                 <h3 className="mb-2 text-xl md:text-2xl font-display font-bold text-ink">輸入驗證碼</h3>
                 <p className="mb-1 text-xs md:text-sm text-muted font-medium">驗證碼已寄至 <span className="font-bold text-ink break-all">{forgotEmail}</span>，10 分鐘內有效。</p>
                 <p className="mb-6 md:mb-8 text-[10px] md:text-xs text-muted">若未收到，請檢查垃圾郵件匣。</p>
-                <InputField label="驗證碼" icon={ShieldCheck} placeholder="請輸入 6 位數" value={forgotCode} onChange={(e) => setForgotCode(e.target.value)} />
+                <InputField label="驗證碼" icon={ShieldCheck} placeholder="請輸入 6 位數" inputMode="numeric" autoComplete="one-time-code" value={forgotCode} onChange={(e) => setForgotCode(e.target.value)} />
                 <InputField label="新密碼" icon={Lock} hint="至少8位" type="password" autoComplete="new-password" placeholder="請輸入新密碼" value={forgotNewPw} onChange={(e) => setForgotNewPw(e.target.value)} />
                 <InputField label="確認新密碼" icon={ShieldCheck} type="password" autoComplete="new-password" placeholder="再次輸入新密碼" value={forgotConfirmPw} onChange={(e) => setForgotConfirmPw(e.target.value)} />
                 {forgotError && <div className="mb-4 rounded-xl bg-brand-softer px-4 py-3 text-xs md:text-sm text-brand font-bold">{forgotError}</div>}
@@ -635,7 +635,7 @@ export default function LoginPage({
                 <h3 className="mb-2 text-xl md:text-2xl font-display font-bold text-ink">驗證您的 Email</h3>
                 <p className="mb-1 text-xs md:text-sm text-muted font-medium">驗證碼已寄至 <span className="font-bold text-ink break-all">{verifyEmail}</span>，10 分鐘內有效。</p>
                 <p className="mb-6 md:mb-8 text-[10px] md:text-xs text-muted">若未收到，請檢查垃圾郵件匣。</p>
-                <InputField label="驗證碼" icon={ShieldCheck} placeholder="請輸入 6 位數" value={verifyCode} onChange={(e) => setVerifyCode(e.target.value)} />
+                <InputField label="驗證碼" icon={ShieldCheck} placeholder="請輸入 6 位數" inputMode="numeric" autoComplete="one-time-code" value={verifyCode} onChange={(e) => setVerifyCode(e.target.value)} />
                 {verifyResendMsg && <div className="mb-4 rounded-xl bg-cream px-4 py-3 text-xs md:text-sm font-bold text-ink">{verifyResendMsg}</div>}
                 {verifyError && <div className="mb-4 rounded-xl bg-brand-softer px-4 py-3 text-xs md:text-sm font-bold text-brand">{verifyError}</div>}
                 <div className="flex gap-2 md:gap-3 mt-2 md:mt-4">
