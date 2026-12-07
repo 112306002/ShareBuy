@@ -233,7 +233,7 @@ function AnalyticsSection({
 
       <div className="bg-brand-soft border border-brand/20 rounded-xl xl:rounded-2xl px-4 py-3 xl:px-6 xl:py-4 mb-4 xl:mb-6 text-center">
         <p className="text-xs xl:text-sm font-bold text-ink">
-          你的連結每被點擊一次，平均就能幫你賺進 <span className="text-brand font-black">NT\$ {epc}</span> 元！
+          你的連結每被點擊一次，平均就能幫你賺進 <span className="text-brand font-black">NT$ {epc}</span> 元！
         </p>
       </div>
 
